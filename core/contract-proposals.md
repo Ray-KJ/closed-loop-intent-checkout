@@ -1,0 +1,30 @@
+# Proposed contract changes (from Core build)
+
+Gaps found in `docs/contracts.md` while building Core. Nothing here is applied to the contract; each item is for the team to accept, change or reject in the PR #2 review. Status tags: [proposed] · [accepted] · [rejected].
+
+## C1. Passkey challenge: which bytes? [proposed]
+
+**Gap.** §1 says the challenge is `sha256(canonical({...}))`, and Conventions says hashes are written as `"sha256:<hex>"`. WebAuthn takes the challenge as raw bytes, so the frontend and Core must agree whether those bytes are the 32-byte digest or the UTF-8 text `sha256:9c1e...`. If they disagree, every signature fails verification.
+**Proposal.** The challenge is the raw 32-byte digest (base64url inside `clientDataJSON`, as WebAuthn does already). The `"sha256:<hex>"` form is for storage and display only.
+**Affects.** Frontend (passes the challenge to `navigator.credentials.get`), Core (verifies).
+
+## C2. Times inside hashed payloads need one exact string format [proposed]
+
+**Gap.** "ISO 8601 in UTC" allows `2026-10-11T08:00:00Z`, `2026-10-11T08:00:00.000Z` and `2026-10-11T08:00:00+00:00`. All mean the same moment but hash differently. `expires_at` is part of the signed mandate: if Core stores it as a Postgres timestamp and re-renders it with Python's `isoformat()` (which writes `+00:00`), the recomputed challenge no longer matches what the user signed.
+**Proposal.** Every time in a hashed or signed payload is written exactly `YYYY-MM-DDTHH:MM:SSZ`: second precision, literal `Z`. Core keeps the signed payload's strings as signed, or renders times with one shared formatter.
+**Affects.** Core (mandate storage, challenge recomputation), Frontend (any time it sends inside a mandate edit).
+
+## C3. Numbers in hashed payloads: integers only, within ±(2^53 − 1) [proposed]
+
+**Gap.** Conventions forbids floats for money but says nothing about numbers in hashed payloads generally. RFC 8785 allows floats, and formats them in a way that is easy to get subtly wrong across languages; integers above 2^53 silently lose precision in JavaScript.
+**Proposal.** Add to Conventions: numbers in any hashed or signed payload are integers within ±(2^53 − 1). Core's helper (`core/src/core/canonical.py`) already rejects anything else, naming the field (`float 49.99 at $.items[0].unit_price`).
+**Affects.** Anyone adding a field to the mandate or cart shapes.
+
+## C4. Clarify "keys sorted", and publish reference hashes [proposed]
+
+**Gap.** "Keys sorted" reads like ordinary sorting. RFC 8785 sorts by UTF-16 code units, which differs from Python's `sort_keys=True` and from code-point order once keys are non-ASCII. RFC 8785 also does not normalize unicode, so a precomposed `é` and `e` + combining accent hash differently.
+**Proposal.** Reword to "keys sorted by UTF-16 code units, per RFC 8785; use a JCS library (Python `rfc8785`, JS `canonicalize`), never `sort_keys`." Add two reference vectors so every component can test its hashing against the same values:
+- §2 example cart → `sha256:6b88e71b7ee718828711c0ea441b0887732e4538a3e9afc18d511dcbbf87e225`
+- §1 example mandate, signed fields only → `sha256:038bf558eb91877dfa3776de7a6ae5efe85124e3f9028096c67b8283d08528a3`
+
+(Computed with `sha256sum` over the hand-written canonical strings; the same values are asserted in `core/tests/test_canonical.py`.)
