@@ -72,11 +72,12 @@ Shapes and endpoints live in [`contracts.md`](contracts.md); this file holds the
 **Why.** Reruns cost nothing; the same cart gets the same verdict (eval determinism, dispute replay); the demo scenarios survive a slow network or provider. The prompt version is in the key so a prompt change cannot serve stale verdicts. Separately, the verdict an order was checked under is stored with the order and never recomputed.
 **Rejected.** Redis: no workload here needs it. Caching catalog search: not a bottleneck.
 
-## D11. Payment: Stripe for wallet top-up only; escrow is our own ledger [decided 2026-10-04]
+## D11. Payment: Stripe for wallet top-up only, for now; escrow is our own ledger [decided 2026-10-04; scope open to growth]
 
 **Decision.** Stripe test mode handles top-ups (Payment Element + PaymentIntent + a signature-checked, duplicate-safe webhook that credits the ledger). A setting seeds balances instead, as the demo-day fallback. Escrow, release and refund are entries in our own double-entry ledger.
 **Why.** Stripe sits outside the thesis: the check, the hash binding and escrow all happen in our database. Top-up proves real money can enter; everything after is ours.
-**Rejected.** A card hold per order (drops the wallet; card holds expire after about 7 days, which may be shorter than a delivery window). Stripe Connect (real held funds and seller payouts; a week or more of work).
+**Not chosen for now.** A card hold per order (drops the wallet; card holds expire after about 7 days, which may be shorter than a delivery window). Stripe Connect (real held funds and seller payouts; a week or more of work).
+**Revisit if.** Core is ahead of schedule. Top-up only is the floor, not a cap: the Core owner may widen the Stripe scope based on progress and time. Which extension, and what it would displace, is decided then and recorded as a new entry. If the schedule slips instead, Stripe is still the first cut (the seeded-balance fallback).
 **Note.** In production, wallet balances are regulated stored value (in Singapore, the Payment Services Act and a MAS e-money licence), so a licensed processor would hold the funds; we model the ledger.
 
 ## D12. Ledger: append-only, double-entry [decided 2026-10-04]
