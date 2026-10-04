@@ -1,14 +1,18 @@
 # Closed-Loop Intent Checkout
 
-IT5007 course project, group 2.
+Shopping agents buy the wrong thing. Ask for "navy cotton joggers, size M, under $60, machine washable", and an agent that gets four of those five right has still bought the wrong product. One benchmark of 100 purchase requests found about 29% wrong-product purchases when nothing checked the agent's choice ([Delta Network](https://blog.delta.network/); the vendor's own figure, not independently replicated). This project checks the agent's cart against what the shopper actually asked for before any money moves, and holds the payment in escrow until delivery matches. It does not make the agent better at shopping. It stops a wrong pick from becoming a wrong payment.
 
-A shopper hands a purchase to an AI agent on a marketplace with a built-in wallet. Before any money moves, the platform checks the agent's cart against what the shopper actually asked for, and holds payment in escrow until delivery matches.
+**Who it is for:** a shopper handing a single purchase to an agent, on a marketplace that runs the agent, the catalog and the wallet itself.
 
-**Why a closed loop.** A payment network that sits between wallets and merchants it does not own can check *where* the money goes and *how much*, but not *what* is bought; a wrong product surfaces afterwards, as a dispute. A marketplace owns the catalog, so it can check the product itself against the signed request before payment.
+**Why not just a search bar, or trust the agent:** a search bar is enough when the top result fits. Requests with several constraints are where it fails, especially when the deciding detail is buried in the listing text ("dry clean only"). Trusting the agent is the 29% problem above.
 
-> Status: in development. Sections marked TODO are filled as the build lands.
+**Why the marketplace, not the payment network:** a network that sits between wallets and merchants it does not own can check *where* the money goes and *how much*, but not *what* is bought; a wrong product surfaces afterwards, as a dispute. A marketplace owns the catalog, so it can check the product itself before payment.
 
-## Demo scenarios
+---
+
+## See it first
+
+[`demo/`](demo/README.md) walks through three scenarios with screenshots:
 
 | # | Scenario | What it shows |
 |---|---|---|
@@ -16,9 +20,28 @@ A shopper hands a purchase to an AI agent on a marketplace with a built-in walle
 | 2 | Trap blocked (autonomous) | The top search hit says "dry clean only"; the judge fails it, quoting the listing; the agent cannot check out |
 | 3 | Trap flagged (confirm) | The review screen shows the failing constraint; the shopper rejects the cart |
 
-TODO: one command per scenario, plus screenshots.
+**The demo is staged, and says so.** The catalog is a real fashion dataset with generated prices, sizes and planted near-miss listings; the money is Stripe test mode. It is evidence that the mechanism works as designed, not evidence about real shoppers.
 
-## Architecture
+---
+
+## The idea
+
+> **The agent proposes; Core decides.** A model can be fooled. The code that moves money takes no instructions from it.
+
+- **The agent cannot act.** It proposes searches and a final pick; Core runs them. The service that reads seller-written text has no database access and no credentials.
+- **Nothing is paid before it is checked.** Every constraint gets a verdict with evidence, and the cart that gets paid must be byte-for-byte the cart that was checked.
+- **A wrong purchase can still be undone.** Money sits in escrow until delivery matches the request.
+
+Terms the rest of this file assumes:
+- **Mandate:** the shopper's request turned into structured constraints and signed with their device passkey.
+- **Hard constraint:** one with a catalog field to check against (size, colour, category, price, quantity, seller). **Soft constraint:** one without (material, care, fit), so a model judges it from the listing text.
+- **Verdict:** pass, fail or exception (cannot tell; the shopper decides) for each constraint, with its evidence.
+- **Checkout hash:** a fingerprint of the checked cart. Payment is refused for any cart that does not match it.
+- **Modes:** *autonomous* (the check is a gate: a fail blocks checkout) and *confirm* (the shopper sees the verdicts and approves the cart with the passkey).
+
+---
+
+## How it works
 
 ```mermaid
 flowchart TB
@@ -62,8 +85,6 @@ flowchart TB
   CACHE --- DB
 ```
 
-**The agent proposes; Core decides.** Calls go one way, Core to the LLM service. The LLM service reads untrusted seller text, so it holds no database access and no credentials: it can only return proposals and verdicts. Core runs the agent's loop, executes only the two allowed proposal kinds (`search`, `pick`), and is the only part that can check out or move money. A fooled model can produce a bad suggestion, never a bad payment. Why: [`docs/decisions.md`](docs/decisions.md) D5–D7.
-
 Autonomous checkout, end to end:
 
 ```mermaid
@@ -91,7 +112,9 @@ sequenceDiagram
   end
 ```
 
-Data shapes, lifecycle and endpoints: [`docs/contracts.md`](docs/contracts.md).
+Shapes, lifecycle and endpoints: [`docs/contracts.md`](docs/contracts.md). Why it is built this way, including what was rejected: [`docs/decisions.md`](docs/decisions.md).
+
+---
 
 ## Run it
 
@@ -113,20 +136,51 @@ cd frontend && npm install && npm run dev
 
 Why only the database runs in Docker: [`docs/decisions.md`](docs/decisions.md) D21.
 
-## Repo layout
+---
+
+## The check
+
+The check is the point of the system. Each row is enforced in code, not asked for in a prompt.
+
+| What | Example | Checked by | Evidence | If it fails |
+|---|---|---|---|---|
+| Hard constraints | size M, under $60 | Code, against catalog fields | The field's value | Autonomous: checkout blocked. Confirm: shown on the review screen |
+| Soft constraints | machine washable | LLM judge | An exact quote from the listing; no quote found means exception | Same as above |
+| Cart integrity | the paid cart is the checked cart | Checkout hash | Hash match | Payment refused |
+| Mandate state | signed, not expired, not finished | Lifecycle | Signature and state | Request refused |
+
+---
+
+## What it will not do
+
+These are constraints, not gaps:
+
+- **Check out on a fail in autonomous mode.** The agent has no way around the gate; it never calls checkout.
+- **Pass a soft constraint without evidence.** A quote that is not in the listing becomes an exception. An LLM error or timeout becomes an exception, never a pass.
+- **Trust a price the agent wrote.** Carts are priced from the database.
+- **Move real money.** Top-ups use Stripe test mode; escrow is our own ledger.
+- **Check products outside its own catalog.** That is the point of a closed loop. No agent identity checks, no multi-party payment network.
+- **Promise the judge cannot be fooled.** Seller text can mislead a model. Hard constraints are checked in code, escrow refunds a wrong delivery, and listings with injected instructions are part of the evaluation.
+
+---
+
+## Evaluation
+
+TODO after the demo. Three questions, each with its decision rule fixed in advance in the [PRD](docs/prd.md): does the check cut wrong purchases without blocking too many right ones; how often does the judge agree with human labels, for each kind of soft constraint; does an itemised review screen catch planted mismatches better than a one-line summary. Model-judged results are reported as a spread over repeated runs, never as a single run.
+
+---
+
+## Repository layout
 
 ```
 ├── frontend/       React app
 ├── core/           FastAPI: intent, rules, catalog, ledger, Stripe
-├── llm/            FastAPI: parse, agent, judge
+├── llm/            FastAPI: parse, agent step, judge
 ├── eval/           trap set, eval runner, results
+├── demo/           scenario scripts, screenshots, video link
 ├── data/scripts/   dataset download + import
 └── docs/           PRD, contracts, decision log
 ```
-
-## Evaluation
-
-TODO after the demo. The questions: does the intent check cut wrong purchases without blocking too many right ones, how often does the judge agree with human labels for each kind of soft constraint, and does an itemised review screen catch planted mismatches better than a one-line summary.
 
 ## Data
 
@@ -138,4 +192,8 @@ Product catalog built from the H&M Personalized Fashion Recommendations dataset 
 |---|---|
 | Frontend, review screens, demo flows | TODO |
 | LLM service, trap generation, eval | TODO |
-| Core API, ledger, Stripe, deploy, contracts | TODO |
+| Core API, ledger, Stripe, contracts | TODO |
+
+## Status
+
+In development. The design is agreed and recorded in `docs/`; the services are being built. Demo at the NUS School of Computing Term Project Showcase on 11 November; evaluation results follow before the final submission.
