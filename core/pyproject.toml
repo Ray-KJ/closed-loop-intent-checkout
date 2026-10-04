@@ -1,0 +1,28 @@
+[project]
+name = "core"
+version = "0.1.0"
+description = "Core service: database, lifecycle, rules and all money for Closed-Loop Intent Checkout."
+requires-python = ">=3.13"
+dependencies = [
+    "rfc8785>=0.1.4",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.18,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# E/F: pyflakes + pycodestyle errors (the defaults), I: import sorting, B: likely bugs.
+select = ["E", "F", "I", "B"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "ruff>=0.16.10",
+]
