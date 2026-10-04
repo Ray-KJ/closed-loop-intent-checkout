@@ -1,0 +1,138 @@
+# Decision log
+
+Design decisions for Closed-Loop Intent Checkout, including the options we said no to. Each entry: what was decided, why, what was rejected, and what would make us revisit it. Newest decisions are appended at the bottom; a reversed decision is marked [superseded] with a pointer to its replacement, never deleted.
+
+Status tags: [decided] agreed · [proposed] recommended, awaiting team agreement · [open] not yet decided · [superseded] replaced by a later entry.
+
+Shapes and endpoints live in [`contracts.md`](contracts.md); this file holds the reasoning behind them.
+
+---
+
+## D1. Product shape: a marketplace with a built-in wallet [decided 2026-09-16]
+
+**Decision.** Build a marketplace that owns its catalog, checkout, wallet and escrow, not a standalone wallet app.
+**Why.** The intent check needs the catalog as ground truth (to check *what* is bought), and escrow needs control of the money flow. A standalone wallet sees only merchant and amount, which is exactly the limit of payment networks this project argues against.
+**Rejected.** Standalone wallet: it would turn the non-goals (agent identity, outside merchants) into the whole project.
+
+## D2. Frontend: React [decided]
+
+**Decision.** React, built with Vite.
+**Why.** Required by the course.
+
+## D3. Backend language: Python (FastAPI) for both services [decided 2026-10-04]
+
+**Decision.** Core API and LLM service are both FastAPI. The frontend generates its TypeScript types from Core's OpenAPI spec.
+**Why.** One backend member knows no TypeScript; the LLM and eval tooling is Python-first; FastAPI generates the API spec the frontend types come from. The course teaches Node, but the professor confirmed there is no backend requirement.
+**Rejected.** Node/TypeScript backend: shares types with React natively, but leaves one member unable to work in the backend.
+**Revisit if.** Grading turns out to reward the taught stack.
+
+## D4. Core is one application, not microservices [decided 2026-10-04]
+
+**Decision.** Intent store, rules, catalog, ledger, fulfilment simulator and orchestrator are modules inside one Core application with one database.
+**Why.** Checkout must be one atomic database transaction: cart hash matches, mandate moves to FULFILLING, wallet is debited into escrow, all or nothing. Split across services with separate databases, that needs a saga (each step with a compensating undo), which is a week of work and a debugging tax with no benefit for three people and one deploy.
+**Rejected.** A service per module.
+**Revisit if.** Independent teams need independent deploys, or one part needs to scale separately.
+
+## D5. The LLM service is a separate process [decided 2026-10-04]
+
+**Decision.** Parsing, the agent and the judge run in their own service with no database access and no credentials for Core or the wallet.
+**Why.** (1) **Safety boundary:** listing text is seller-written, untrusted input that goes into model prompts. A process with nothing to act on can be fooled into a bad answer but cannot move money; the boundary is enforced by what the process can reach, not by code discipline. (2) **What we evaluate is what we ship:** the eval harness calls the same `/judge` endpoint the product uses. (3) **Failures stay contained:** a slow or failing provider degrades soft checks to `exception` while the rest of Core keeps working.
+**Rejected.** LLM code as a module inside Core: simpler to deploy, but the untrusted-input code would share a process and credentials with the ledger.
+**Cost accepted.** A second deploy, a network hop, a contract to keep in sync.
+
+## D6. Core runs the agent loop; the agent never calls Core [decided 2026-10-04]
+
+**Decision.** Core calls `/agent/step` with the history so far. The LLM service returns a proposed action as data, either "search with these parameters" or "pick this variant and quantity". Core checks it against an allowlist and a step cap, runs the search itself, logs it with `actor: agent`, and calls again.
+**Why.** The earlier design had the agent call Core's search with a token. That put a credential inside the untrusted process (D5's boundary became a permission check instead of no path at all), created a two-way dependency, and made the agent's own self-reported trace the record of what it did. With Core running the loop, the LLM service needs no credentials, the dependency points one way, and Core records every agent action firsthand.
+**Rejected.** Agent-side tool loop with a callback into Core's search.
+**Cost accepted.** About a day of extra work for the LLM owner; an off-the-shelf framework's tool loop cannot be used as-is.
+
+## D7. The orchestrator is plain code, not an agent [decided 2026-10-04]
+
+**Decision.** A deterministic orchestrator in Core runs the fixed procedure: agent loop (capped) → price the cart from the database → rules + judge → combine verdicts → checkout or wait for review. The agent makes judgment calls only inside the first step.
+**Why.** If a model ran the procedure, whether the check runs and whether money moves would depend on the model choosing to do it. The gate would sit inside the thing it gates.
+**Rejected.** Agent-as-orchestrator (the model calls check and checkout as tools).
+
+## D8. Database: Postgres [decided 2026-10-04]
+
+**Decision.** One Postgres database for catalog, mandates, ledger, logs, jobs and the verdict cache.
+**Why.** The ledger needs real transactions and row locks (`SELECT … FOR UPDATE`). JSONB stores mandates and verdicts without a migration each time the shape shifts. Full-text search now and `pgvector` later cover search without a separate search engine. Unique and check constraints enforce guarantees in the database (duplicate-safe Stripe webhooks, no negative amounts).
+**Rejected.** MongoDB (taught in the course): has multi-document transactions, but a double-entry ledger is relational by nature. SQLite: one writer at a time, awkward to deploy; fine only for local dev. MySQL: workable, weaker JSON and vector support.
+**Revisit if.** Search load grows enough to compete with checkout for the database.
+
+## D9. No API gateway [decided 2026-10-04]
+
+**Decision.** Core's API layer is the only public entry point. The LLM service is internal and never exposed.
+**Why.** A gateway earns its place when many services face many clients and need shared auth, rate limits and routing. We have one client and one public service. Stripe is an external dependency, not one of our services: Core calls Stripe's API outbound, the card form talks to Stripe directly, and Stripe's webhook enters through Core's API layer, verified by signature.
+**Revisit if.** A second public service or a third-party client appears.
+
+## D10. Cache: judge verdicts only, in Postgres [decided 2026-10-04]
+
+**Decision.** Cache judge verdicts in a table keyed by a hash of (constraint text, product text, model, prompt version). No Redis.
+**Why.** Reruns cost nothing; the same cart gets the same verdict (eval determinism, dispute replay); the demo scenarios survive a slow network or provider. The prompt version is in the key so a prompt change cannot serve stale verdicts. Separately, the verdict an order was checked under is stored with the order and never recomputed.
+**Rejected.** Redis: no workload here needs it. Caching catalog search: not a bottleneck.
+
+## D11. Payment: Stripe for wallet top-up only; escrow is our own ledger [decided 2026-10-04]
+
+**Decision.** Stripe test mode handles top-ups (Payment Element + PaymentIntent + a signature-checked, duplicate-safe webhook that credits the ledger). A setting seeds balances instead, as the demo-day fallback. Escrow, release and refund are entries in our own double-entry ledger.
+**Why.** Stripe sits outside the thesis: the check, the hash binding and escrow all happen in our database. Top-up proves real money can enter; everything after is ours.
+**Rejected.** A card hold per order (drops the wallet; card holds expire after about 7 days, which may be shorter than a delivery window). Stripe Connect (real held funds and seller payouts; a week or more of work).
+**Note.** In production, wallet balances are regulated stored value (in Singapore, the Payment Services Act and a MAS e-money licence), so a licensed processor would hold the funds; we model the ledger.
+
+## D12. Ledger: append-only, double-entry [decided 2026-10-04]
+
+**Decision.** Every money movement is one entry moving an amount from one account to another (`stripe_in`, `wallet:<user>`, `escrow`, `seller:<seller>`). Balances are sums, never a stored column.
+**Why.** Escrow needs to know where every dollar is (spendable, held for an order, owed to a seller). Disputes need the history. A balance column can be overwritten without a trace; an append-only log cannot.
+**Invariant (tested).** All account balances sum to the total ever topped up. If not, money was created or destroyed.
+
+## D13. Concurrency: row locks + state check + idempotency keys [decided 2026-10-04]
+
+**Decision.** Checkout and approval lock the mandate and wallet rows inside the transaction, re-check the mandate state after acquiring the lock, and accept a client-generated idempotency key on approve and checkout calls.
+**Why.** The lock makes concurrent requests take turns; the re-check makes the second one see the first one's result; the idempotency key makes a retried request return the original success instead of an error.
+
+## D14. No stock reservation [decided 2026-10-04]
+
+**Decision.** No reservation holds. If stock or price changed since the check, checkout fails: the price is part of the cart hash, and the stock check runs inside the checkout transaction.
+**Why.** Synthetic stock and single-user demos make overselling a non-issue; holds would need expiry and cleanup.
+**Revisit if.** Many concurrent buyers compete for the same items.
+
+## D15. Long runs: a job table in Postgres, not a message queue [decided 2026-10-04]
+
+**Decision.** `/run` inserts a job row and returns immediately. A background worker runs the orchestrator and appends progress events to the job. The progress stream reads from the table, so a reconnecting browser resumes from the last event it saw.
+**Why.** Survives reconnects and restarts, doubles as the agent's audit trail, and adds no infrastructure.
+**Rejected.** Redis/Celery queue: needed only at a volume we don't have.
+
+## D16. Expiry is checked on every transition, not by a timer [decided 2026-10-04]
+
+**Decision.** Any transition first checks `expires_at` and moves the mandate to EXPIRED if it has passed.
+**Why.** No scheduler to run, and no window where an expired mandate can still be paid.
+
+## D17. Prompt injection: limited by architecture, measured by eval [decided 2026-10-04]
+
+**Decision.** Four layers. (1) The boundary (D5, D6) means a fooled model cannot act. (2) Hard constraints are checked in code against structured catalog fields, so listing text cannot talk them round. (3) Soft constraints stay exposed: the judge reads seller text. Mitigations: listing text is passed as clearly marked data with structured output, constraint types the judge handles badly move to code checks, and the review screen shows the quoted evidence in confirm mode. (4) Escrow is the backstop: a purchase the judge got wrong is refunded on a delivery mismatch.
+**Measured by.** Injected listings are included as traps in the eval set.
+**Not claimed.** That injection against the judge is prevented. Architecture caps what a fooled model can do; it cannot stop the model being fooled.
+
+## D18. Dataset: H&M with a generated layer [decided 2026-10-04]
+
+**Decision.** Catalog from the H&M Personalized Fashion Recommendations dataset (Kaggle), 300–1,000 products in 2–3 apparel categories. A generated layer adds price, sizes, stock, seller and planted near-miss traps with known answers. Traps are generated by a different model family from the judge.
+**Why.** Least cleaning of the candidates (flat CSV, colour variants built in, fabric in the description). Depth per category matters more than catalog size: the check only shows its value when near-misses exist.
+**Rejected.** DummyJSON (about 8 products per category, no variants; kept as a dev stub only). ABO (clearer licence, more cleaning, less apparel). Pure synthetic data (too clean, and the judge would grade text in its own phrasing).
+**Licence.** Used under the competition's non-commercial academic-research terms. The data is never committed; `data/scripts/` downloads it.
+
+## D19. STePS demo shows the idea; evals come after [decided 2026-10-04]
+
+**Decision.** The Nov 11 demo is three scripted scenarios (happy path; trap blocked in autonomous mode; trap flagged on the confirm-mode review screen). Offline eval, judge agreement and the usability test run after STePS and land in `eval/` before Nov 22.
+**Why.** The repo is the graded deliverable (no write-up), so `eval/` is where the thesis gets tested; but the showcase needs the idea demonstrated, not the numbers.
+
+## D20. Demo hosting: localhost [decided 2026-10-04]
+
+**Options.** Run from localhost on the demo laptop (free; passkeys work on localhost without HTTPS) vs a deployed instance (free tiers exist but may sleep and cold-start; passkeys are tied to the domain they were registered on).
+**Decision.** Demo from localhost on the demo laptop, with passkeys registered there. A deployed instance only if someone needs to try it remotely.
+
+## D21. Dev database: Postgres in Docker; our own code runs natively [decided 2026-10-04]
+
+**Decision.** Each member runs Postgres with pgvector in one Docker container (`pgvector/pgvector:pg16`, port 5432). Core, the LLM service and React run directly on the machine (`uvicorn --reload`, `npm run dev`). A full `docker-compose.yml` for the whole system is deferred to early November and built only if the demo or the professor needs a one-command start.
+**Why.** Postgres with pgvector is the one piece that is painful to install natively and drifts across three machines; one container makes it identical everywhere. Running our own code outside containers keeps reloads fast and avoids learning container tooling under deadline. Not deploying (D20) removes the main reason to containerise everything.
+**Rejected.** Everything in Docker from day one (heavier on Windows, slower edit loop). A hosted free Postgres such as Neon or Supabase (no install, but needs internet, three people share one set of test data, and it breaks a fully local demo). Native Postgres installs (three setups, version drift).
+**Revisit if.** The demo laptop or the professor needs a one-command start, which brings the full compose file forward.
