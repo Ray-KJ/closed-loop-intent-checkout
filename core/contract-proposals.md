@@ -1,26 +1,37 @@
 # Proposed contract changes (from Core build)
 
-Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while building Core. Nothing here is applied to the contract; each item is for the team to accept, change or reject in the PR #2 review. Status tags: [proposed] · [accepted] · [rejected].
+**Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
-## C1. Passkey challenge: which bytes? [proposed]
+Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while building Core. Nothing here is applied to the contract; each item is for the team to accept, change or reject in the PR #2 review. Status tags: [draft] not yet agreed by the Core owner · [proposed] owner agrees, for the team · [accepted] · [rejected] · [open] undecided.
+
+## Open decisions
+
+| Decision | Options | Recommendation | Blocks |
+|---|---|---|---|
+| [open] Money model | Wallet + own ledger (D11/D12) / card hold per order (frontend prototype) | Ledger: the PRD thesis (prd.md:15) claims the platform holds the money, and escrow is what makes the stablecoin stretch possible. Atomicity is a minor argument with holds (a failed checkout just cancels the hold). Owner deciding. | Core step 2, Frontend-Core freeze |
+| [open] C8 (K-pop scenario) | Add / leave out | Add: needed for requests like "dark colours, I'm 170/70" | The K-pop demo scenario |
+| [open] Frontend prototype alignment | Catalog: DummyJSON beauty / H&M; manual cart checkout: keep / cut | H&M (D18, C6); cut the manual cart unless the team wants it in scope. Its two agent modes already match the PRD | Frontend build against the contract |
+| [open] Dataset ownership | Who downloads and imports; who generates traps | Core owner imports (writes Core's tables); LLM owner generates traps | 10 Oct "dataset imported" milestone |
+
+## C1. Passkey challenge: which bytes? [draft]
 
 **Gap.** §1 says the challenge is `sha256(canonical({...}))`, and Conventions says hashes are written as `"sha256:<hex>"`. WebAuthn takes the challenge as raw bytes, so the frontend and Core must agree whether those bytes are the 32-byte digest or the UTF-8 text `sha256:9c1e...`. If they disagree, every signature fails verification.
 **Proposal.** The challenge is the raw 32-byte digest (base64url inside `clientDataJSON`, as WebAuthn does already). The `"sha256:<hex>"` form is for storage and display only.
 **Affects.** Frontend (passes the challenge to `navigator.credentials.get`), Core (verifies).
 
-## C2. Times inside hashed payloads need one exact string format [proposed]
+## C2. Times inside hashed payloads need one exact string format [draft]
 
 **Gap.** "ISO 8601 in UTC" allows `2026-10-11T08:00:00Z`, `2026-10-11T08:00:00.000Z` and `2026-10-11T08:00:00+00:00`. All mean the same moment but hash differently. `expires_at` is part of the signed mandate: if Core stores it as a Postgres timestamp and re-renders it with Python's `isoformat()` (which writes `+00:00`), the recomputed challenge no longer matches what the user signed.
 **Proposal.** Every time in a hashed or signed payload is written exactly `YYYY-MM-DDTHH:MM:SSZ`: second precision, literal `Z`. Core keeps the signed payload's strings as signed, or renders times with one shared formatter.
 **Affects.** Core (mandate storage, challenge recomputation), Frontend (any time it sends inside a mandate edit).
 
-## C3. Numbers in hashed payloads: integers only, within ±(2^53 − 1) [proposed]
+## C3. Numbers in hashed payloads: integers only, within ±(2^53 − 1) [draft]
 
 **Gap.** Conventions forbids floats for money but says nothing about numbers in hashed payloads generally. RFC 8785 allows floats, and formats them in a way that is easy to get subtly wrong across languages; integers above 2^53 silently lose precision in JavaScript.
 **Proposal.** Add to Conventions: numbers in any hashed or signed payload are integers within ±(2^53 − 1). Core's helper (`core/src/core/canonical.py`) already rejects anything else, naming the field (`float 49.99 at $.items[0].unit_price`).
 **Affects.** Anyone adding a field to the mandate or cart shapes.
 
-## C4. Clarify "keys sorted", and publish reference hashes [proposed]
+## C4. Clarify "keys sorted", and publish reference hashes [draft]
 
 **Gap.** "Keys sorted" reads like ordinary sorting. RFC 8785 sorts by UTF-16 code units, which differs from Python's `sort_keys=True` and from code-point order once keys are non-ASCII. RFC 8785 also does not normalize unicode, so a precomposed `é` and `e` + combining accent hash differently.
 **Proposal.** Reword to "keys sorted by UTF-16 code units, per RFC 8785; use a JCS library (Python `rfc8785`, JS `canonicalize`), never `sort_keys`." Add two reference vectors so every component can test its hashing against the same values:
@@ -56,3 +67,12 @@ Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while bu
 
 **Note.** "These items go together as one look" stays unverifiable by code or quote; only each item's own constraints are checked. The frontend prototype already shows "max per item" and "max total", so the UI is half-way there.
 **Affects.** contracts.md §1 (mandate `hard`), §2 (cart), §3 (verdicts), the generated layer (each seller must stock all three categories, or no seller can fill an outfit), `/parse` and the agent step (LLM owner).
+
+## C8. Colour families and a size chart, for vague requests [draft]
+
+**Gap.** A request like "I'm 170 cm / 70 kg, want a K-pop look, about $100, I prefer dark colours" can't be written as a mandate. `hard.color` takes one exact value, and H&M has no sizes, so nothing turns height and weight into a size.
+**Proposal.**
+- Let `color` take a list of allowed values, or add `colour_value`, which maps to H&M's `perceived_colour_value_name` (`Dark` covers 54% of Menswear rows). "Dark colours" then becomes `colour_value: "Dark"`.
+- The generated layer adds a size chart per product type (height and weight ranges to XS-XL). `/parse` turns "170/70" into a size and shows it in the mandate ("size M, from 170 cm / 70 kg"), so the user signs the size, not the measurements.
+- The style itself ("K-pop look") is never checked. The agent turns it into concrete fit and cut words that real descriptions use (relaxed fit, dropped shoulder, wide leg), and the user approves that version. Note: only 12.4% of Menswear descriptions use such words, so matches will be few.
+**Affects.** contracts.md §1 (`hard`), the generated layer, `/parse` (LLM owner), the open size item in "Open before the freeze".
