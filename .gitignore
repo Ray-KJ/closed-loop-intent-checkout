@@ -1,0 +1,12 @@
+# Secrets: never committed. .env.example (keys left blank) is.
+.env
+.env.*
+!.env.example
+
+# Dataset: H&M files are downloaded locally, never committed (D18 licence).
+# Only the download/import scripts live in git.
+data/*
+!data/scripts/
+
+# Windows metadata written when files are copied into WSL
+*:Zone.Identifier
