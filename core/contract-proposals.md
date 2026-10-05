@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Gaps found in `docs/contracts.md` while building Core. Nothing here is applied to the contract; each item is for the team to accept, change or reject in the PR #2 review. Status tags: [proposed] · [accepted] · [rejected].
+Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while building Core. Nothing here is applied to the contract; each item is for the team to accept, change or reject in the PR #2 review. Status tags: [proposed] · [accepted] · [rejected].
 
 ## C1. Passkey challenge: which bytes? [proposed]
 
@@ -28,3 +28,19 @@ Gaps found in `docs/contracts.md` while building Core. Nothing here is applied t
 - §1 example mandate, signed fields only → `sha256:038bf558eb91877dfa3776de7a6ae5efe85124e3f9028096c67b8283d08528a3`
 
 (Computed with `sha256sum` over the hand-written canonical strings; the same values are asserted in `core/tests/test_canonical.py`.)
+
+## C5. Soft-constraint examples: material and fit, not care [proposed]
+
+**Gap.** The contract (§1), PRD scope paragraph and README use "machine washable" as the example soft constraint. A fit check of H&M `articles.csv` found care instructions in 0.0% of garment descriptions (the one regex hit was a false positive about a microplastics laundry bag). The judge must quote catalog text, so this constraint can only ever come back `exception`.
+**Proposal.** Switch the examples to what the text supports: material (mentioned in 71% of garments; T-shirt 90%, Trousers 72%) and fit or cut (77% of Trousers), e.g. "navy cotton joggers, size M, under $60, relaxed fit". Do not generate care text: the judge would then grade our own wording, the weakness D18 gives for rejecting synthetic data, and the eval would flatter itself. Care requests stay unsupported and should show as `exception`, which is honest.
+**Affects.** contracts.md §1 example (`soft` s2), PRD scope paragraph, README examples, trap generation (LLM owner).
+
+## C6. Catalog scope from the fit check (refines D18) [proposed]
+
+**Proposal.** Three categories, adults only, label noise filtered:
+- `product_type_name` in Trousers, T-shirt, Dress; `index_group_name` in Ladieswear, Menswear, Divided. Baby/Children is out (1,648 of 4,701 Trousers products) because it needs a different size set.
+- Drop rows whose description opens as another garment (3.0% of adult Trousers: jumpsuits, leggings, dungarees, shorts; 0.5% of Dress). The dropped list goes to the LLM owner as candidate traps, so traps stay deliberate and labelled (D18).
+- Sample down to D18's 300-1,000 products; supply is ample (adult Trousers alone: 2,890).
+
+**Finding that shapes traps.** Every colour variant of a product shares one description (100% of multi-colour products). Colour near-misses are therefore caught only by the hard `color` check, never by the judge; soft near-misses (cotton vs cotton blend) must come from different products with similar wording.
+**Affects.** Import script, trap generation, D18 (append a refining entry once agreed).
