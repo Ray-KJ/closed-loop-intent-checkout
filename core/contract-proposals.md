@@ -44,3 +44,15 @@ Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while bu
 
 **Finding that shapes traps.** Every colour variant of a product shares one description (100% of multi-colour products). Colour near-misses are therefore caught only by the hard `color` check, never by the judge; soft near-misses (cotton vs cotton blend) must come from different products with similar wording.
 **Affects.** Import script, trap generation, D18 (append a refining entry once agreed).
+
+## C7. Several products from one seller per cart [proposed]
+
+**Gap.** §2 allows one product per cart, and the mandate's `hard` block is one set of constraints (one category, one size, one `max_price`). An outfit ("trousers and a tee, about $100") can't be expressed: it needs constraints per item and a budget for the whole cart, and `max_price` doesn't say whether it is per item or total.
+**Proposal.**
+- `hard` becomes a list of item slots, each with its own `category`, `color`, `size`, `max_price` (per item) and `qty`, plus one mandate-level `max_total`. A single-product mandate is a list of one slot.
+- All items in a cart come from one seller, so a cart is still one order: one checkout, one escrow hold, one delivery, one dispute. Delivery and disputes are all-or-nothing for the order; no partial release or refund.
+- Each verdict names the slot it checks, so the review screen can show which item failed.
+- Several sellers per cart stays out of scope: it splits one intent into several orders, which the single lifecycle (§4) cannot represent, and needs partial escrow release.
+
+**Note.** "These items go together as one look" stays unverifiable by code or quote; only each item's own constraints are checked. The frontend prototype already shows "max per item" and "max total", so the UI is half-way there.
+**Affects.** contracts.md §1 (mandate `hard`), §2 (cart), §3 (verdicts), the generated layer (each seller must stock all three categories, or no seller can fill an outfit), `/parse` and the agent step (LLM owner).
