@@ -12,6 +12,9 @@ Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while bu
 | [open] C8 (K-pop scenario) | Add / leave out | Add: needed for requests like "dark colours, I'm 170/70" | The K-pop demo scenario |
 | [open] Frontend prototype alignment | Catalog: DummyJSON beauty / H&M; manual cart checkout: keep / cut | H&M (D18, C6); cut the manual cart unless the team wants it in scope. Its two agent modes already match the PRD | Frontend build against the contract |
 | [open] Dataset ownership | Who downloads and imports; who generates traps | Core owner imports (writes Core's tables); LLM owner generates traps | 10 Oct "dataset imported" milestone |
+| [open] C9 (expiry boundary) | `now >= expires_at` is expired / `now > expires_at` | `>=`: fails closed at the exact instant; the gate already does this | Contract wording for D16; any frontend countdown |
+| [open] C10 (verdict must be for this cart) | Require matching `intent_id` and `cart_hash` / any pass verdict | Require both: a pass for cart A must not pay for cart B; the gate already does this | Contract wording for §4 checkout |
+| [open] C11 (confirm-mode approval record) | Stored approval record / no separate check (`checkout_hash` written by `/approve-cart` is enough) | Team to decide | Confirm-mode checkout (the gate returns `confirm_not_implemented` until then) |
 
 ## C1. Passkey challenge: which bytes? [draft]
 
@@ -76,3 +79,26 @@ Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while bu
 - The generated layer adds a size chart per product type (height and weight ranges to XS-XL). `/parse` turns "170/70" into a size and shows it in the mandate ("size M, from 170 cm / 70 kg"), so the user signs the size, not the measurements.
 - The style itself ("K-pop look") is never checked. The agent turns it into concrete fit and cut words that real descriptions use (relaxed fit, dropped shoulder, wide leg), and the user approves that version. Note: only 12.4% of Menswear descriptions use such words, so matches will be few.
 **Affects.** contracts.md §1 (`hard`), the generated layer, `/parse` (LLM owner), the open size item in "Open before the freeze".
+
+## C9. Expiry boundary: the exact instant is expired [draft]
+
+**Gap.** §4 moves a mandate to EXPIRED when "`expires_at` passes", without saying whether the exact instant `now == expires_at` counts as expired. Core's gate and transition function (D16) and any frontend countdown must agree, or a checkout at that second is allowed by one and refused by the other.
+**Proposal.** `now >= expires_at` is expired: the check fails closed at the exact instant. Core's checkout gate (`core/src/core/checkout_gate.py`) already does this; the proposal asks the contract to say so.
+**Affects.** Core (the checkout gate and the transition function, D16), Frontend (any countdown it shows).
+
+## C10. Checkout's verdict must be for this cart [draft]
+
+**Gap.** §4 requires `overall = pass` at autonomous checkout, but not that the verdict is for the cart being paid for. Read literally, a pass verdict for cart A would authorize paying for cart B.
+**Proposal.** Checkout requires the verdict's `intent_id` to equal the mandate's, and its `cart_hash` to equal the hash Core recomputes from the cart being paid for. Otherwise checkout is rejected. Core's checkout gate already does this; the proposal asks the contract to say so.
+**Affects.** Core.
+
+## C11. Shape of a confirm-mode approval [draft]
+
+**Gap.** §4 says confirm-mode checkout needs "a valid passkey approval of this exact cart", and §5's `/approve-cart` takes a passkey assertion over the cart hash. Neither section defines the record that checkout reads afterwards, so checkout has nothing to check.
+**Proposal, for the team to decide.**
+- A stored approval record `{intent_id, cart_hash, credential_id, approved_at}`, written only after the assertion has been verified.
+- Also open: whether checkout needs a separate approval check at all, given that `/approve-cart` is what writes `checkout_hash` in confirm mode. If only a verified approval can write `checkout_hash`, the hash comparison may already be the approval check.
+- The passkey challenge bytes are covered by C1.
+
+Nothing here is implemented. Core's checkout gate rejects every confirm-mode mandate that reaches the mode check with `confirm_not_implemented` until this is decided.
+**Affects.** Core (the gate's confirm branch, `/approve-cart`), Frontend (the approval call).

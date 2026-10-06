@@ -1,0 +1,207 @@
+"""The checkout gate (contracts §2-§4, D14, D16).
+
+Every rejection test asserts the specific reason, not only that checkout was rejected:
+otherwise a test could pass because an earlier rule fired, and prove nothing. Each test
+starts from one valid autonomous checkout and changes one thing.
+"""
+
+import copy
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from core.canonical import canonical_hash
+from core.checkout_gate import CheckoutRejected, Reason, check_checkout
+
+# The §2 example cart and its known hash (computed outside Python; see test_canonical.py),
+# used as the stored hash so these tests do not check the helper against itself.
+CART = {
+    "intent_id": "int_7f3a",
+    "seller_id": "sel_03",
+    "items": [
+        {
+            "variant_id": "var_0108775015_M",
+            "product_id": "prd_0108775",
+            "qty": 1,
+            "unit_price": 4999,
+        }
+    ],
+    "total": 4999,
+    "currency": "SGD",
+}
+CART_HASH = "sha256:6b88e71b7ee718828711c0ea441b0887732e4538a3e9afc18d511dcbbf87e225"
+
+MANDATE = {
+    "intent_id": "int_7f3a",
+    "mode": "autonomous",
+    "status": "APPROVED",
+    "expires_at": "2026-10-11T08:00:00Z",
+    "checkout_hash": CART_HASH,
+}
+EXPIRES_AT = datetime(2026, 10, 11, 8, 0, 0, tzinfo=UTC)
+
+VERDICT = {
+    "intent_id": "int_7f3a",
+    "cart_hash": CART_HASH,
+    "overall": "pass",
+    "constraints": [],
+    "checked_at": "2026-10-10T08:02:11Z",
+}
+
+NOW = datetime(2026, 10, 10, 8, 2, 12, tzinfo=UTC)
+
+_DEFAULT = object()
+
+
+def reason_of(mandate=None, cart=None, verdict=_DEFAULT, now=NOW):
+    """Run the gate with the valid defaults, overridden as given; return the Reason."""
+    with pytest.raises(CheckoutRejected) as exc:
+        check_checkout(
+            mandate if mandate is not None else MANDATE,
+            cart if cart is not None else CART,
+            VERDICT if verdict is _DEFAULT else verdict,
+            now=now,
+        )
+    return exc.value.reason
+
+
+# --- Required ---
+
+
+def test_rejects_cart_hash_mismatch():
+    cart = copy.deepcopy(CART)
+    cart["items"][0]["unit_price"] = 4998
+    assert reason_of(cart=cart) == Reason.CART_HASH_MISMATCH
+
+
+@pytest.mark.parametrize(
+    "status", ["COMPLETED", "COMPLETED_WITH_EXCEPTIONS", "FAILED", "REVOKED", "EXPIRED"]
+)
+def test_terminal_states_accept_no_payment(status):
+    assert reason_of(mandate={**MANDATE, "status": status}) == Reason.TERMINAL_STATE
+
+
+@pytest.mark.parametrize(
+    "verdict, reason",
+    [
+        ({**VERDICT, "overall": "fail"}, Reason.VERDICT_NOT_PASS),
+        ({**VERDICT, "overall": "exception"}, Reason.VERDICT_NOT_PASS),
+        (None, Reason.VERDICT_MISSING),
+    ],
+    ids=["fail", "exception", "no_verdict"],
+)
+def test_autonomous_rejects_unless_pass(verdict, reason):
+    assert reason_of(verdict=verdict) == reason
+
+
+# --- Supporting ---
+
+
+def test_allows_valid_autonomous_checkout():
+    assert check_checkout(MANDATE, CART, VERDICT, now=NOW) is None
+
+
+def test_confirm_mode_returns_not_implemented():
+    mandate = {**MANDATE, "mode": "confirm"}
+    assert reason_of(mandate=mandate) == Reason.CONFIRM_NOT_IMPLEMENTED
+
+
+def test_rejects_fulfilling_as_already_fulfilling():
+    mandate = {**MANDATE, "status": "FULFILLING"}
+    assert reason_of(mandate=mandate) == Reason.ALREADY_FULFILLING
+
+
+@pytest.mark.parametrize("status", ["DRAFT", "REGISTERED"])
+def test_rejects_not_approved_states(status):
+    assert reason_of(mandate={**MANDATE, "status": status}) == Reason.NOT_APPROVED
+
+
+@pytest.mark.parametrize(
+    "now", [EXPIRES_AT, EXPIRES_AT + timedelta(seconds=1)], ids=["at", "after"]
+)
+def test_rejects_expired_but_still_approved(now):
+    assert reason_of(now=now) == Reason.EXPIRED
+
+
+def test_rejects_pass_verdict_for_another_cart():
+    # A pass verdict for a cart from another seller; the cart being paid for is unchanged.
+    other_cart_hash = canonical_hash({**CART, "seller_id": "sel_04"})
+    assert other_cart_hash != CART_HASH
+    verdict = {**VERDICT, "cart_hash": other_cart_hash}
+    assert reason_of(verdict=verdict) == Reason.VERDICT_NOT_FOR_THIS_CART
+
+
+def test_rejects_unknown_mode():
+    assert reason_of(mandate={**MANDATE, "mode": "manual"}) == Reason.UNKNOWN_MODE
+
+
+# --- The remaining reasons and rules ---
+
+
+@pytest.mark.parametrize(
+    "expires_at",
+    [
+        "2026-10-11T08:00:00+00:00",
+        "2026-10-11T08:00:00.000Z",
+        "2026-10-11T08:00:00",
+        "2026-10-11 08:00:00Z",
+        "2026-02-30T08:00:00Z",
+        "2026-10-11T08:00:00Z\n",
+        None,
+    ],
+)
+def test_rejects_invalid_expires_at(expires_at):
+    mandate = {**MANDATE, "expires_at": expires_at}
+    assert reason_of(mandate=mandate) == Reason.INVALID_EXPIRES_AT
+
+
+def test_rejects_missing_checkout_hash():
+    mandate = {**MANDATE, "checkout_hash": None}
+    assert reason_of(mandate=mandate) == Reason.NO_CHECKOUT_HASH
+
+
+def test_rejects_pass_verdict_for_another_intent():
+    verdict = {**VERDICT, "intent_id": "int_0000"}
+    assert reason_of(verdict=verdict) == Reason.VERDICT_NOT_FOR_THIS_CART
+
+
+def test_naive_now_is_a_programming_error():
+    with pytest.raises(TypeError):
+        check_checkout(MANDATE, CART, VERDICT, now=datetime(2026, 10, 10, 8, 2, 12))
+
+
+def test_unknown_status_is_a_programming_error():
+    with pytest.raises(ValueError):
+        check_checkout({**MANDATE, "status": "BOGUS"}, CART, VERDICT, now=NOW)
+
+
+@pytest.mark.parametrize(
+    "change, reason",
+    [
+        ({"status": "REVOKED"}, Reason.TERMINAL_STATE),
+        ({"expires_at": "2026-10-10T08:00:00Z"}, Reason.EXPIRED),
+        ({"checkout_hash": None}, Reason.NO_CHECKOUT_HASH),
+    ],
+    ids=["terminal", "expired", "no_hash"],
+)
+def test_state_expiry_and_hash_beat_confirm_mode(change, reason):
+    # Confirm mode reports the more basic reason, and never gets as far as "allowed".
+    mandate = {**MANDATE, "mode": "confirm", **change}
+    assert reason_of(mandate=mandate) == reason
+
+
+def test_reasons_are_exactly_the_brief_list():
+    assert {r.value for r in Reason} == {
+        "terminal_state",
+        "already_fulfilling",
+        "not_approved",
+        "invalid_expires_at",
+        "expired",
+        "no_checkout_hash",
+        "cart_hash_mismatch",
+        "confirm_not_implemented",
+        "unknown_mode",
+        "verdict_missing",
+        "verdict_not_for_this_cart",
+        "verdict_not_pass",
+    }
