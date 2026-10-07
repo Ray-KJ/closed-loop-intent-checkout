@@ -63,6 +63,7 @@ flowchart TB
   LLM["LLM service: parse, agent step, judge. No database, no credentials"]
   FE --> API
   FE -->|card details go straight to Stripe| STRIPE
+  API -->|"create PaymentIntent (secret key)"| STRIPE
   STRIPE -->|webhook| API
   API --> ORCH
   API --> INT
