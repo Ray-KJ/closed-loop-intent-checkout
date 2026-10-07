@@ -15,6 +15,8 @@ Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while bu
 | [open] C9 (expiry boundary) | `now >= expires_at` is expired / `now > expires_at` | `>=`: fails closed at the exact instant; the gate already does this | Contract wording for D16; any frontend countdown |
 | [open] C10 (verdict must be for this cart) | Require matching `intent_id` and `cart_hash` / any pass verdict | Require both: a pass for cart A must not pay for cart B; the gate already does this | Contract wording for §4 checkout |
 | [open] C11 (confirm-mode approval record) | Stored approval record / no separate check (`checkout_hash` written by `/approve-cart` is enough) | Team to decide | Confirm-mode checkout (the gate returns `confirm_not_implemented` until then) |
+| [open] C12 (FULFILLING and expiry) | Only DRAFT, REGISTERED and APPROVED expire / any non-terminal state expires, as §4 says now | Only the three before payment: an expired FULFILLING mandate strands its escrow. Core's lifecycle already builds this, by the owner's call | Contract §4 EXPIRED row; flipping Core back is one constant and one test |
+| [open] C13 (revoking an expired mandate) | `/revoke` returns 200 with status EXPIRED / returns an error | 200 with EXPIRED: what the user wanted (no payment) is true | `/revoke` response, frontend revoke result |
 
 ## C1. Passkey challenge: which bytes? [draft]
 
@@ -102,3 +104,17 @@ Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while bu
 
 Nothing here is implemented. Core's checkout gate rejects every confirm-mode mandate that reaches the mode check with `confirm_not_implemented` until this is decided.
 **Affects.** Core (the gate's confirm branch, `/approve-cart`), Frontend (the approval call).
+
+## C12. FULFILLING does not expire [draft]
+
+**Gap.** §4 lets "any non-terminal" state move to EXPIRED, which includes FULFILLING. A FULFILLING mandate has money in escrow. If it expires, it becomes terminal, so FULFILLING → COMPLETED, FAILED and REVOKED are all rejected afterwards, and no lifecycle move can ever release or refund that escrow. With the proposed 24-hour expiry, any delivery that takes longer than a day would strand the money. D16's own reason ("no window where an expired mandate can still be paid") is about payment, and a FULFILLING mandate has already paid.
+**Proposal.** Expiry applies to DRAFT, REGISTERED and APPROVED only. After checkout, delivery and disputes decide the outcome.
+
+Core's lifecycle (`core/src/core/lifecycle.py`) already builds this, ahead of the contract, by the Core owner's call: FULFILLING → EXPIRED is rejected as `not_allowed`, and a FULFILLING mandate's `expires_at` is not checked. If the team rejects this proposal, Core changes back by adding FULFILLING to `EXPIRING_STATES` and replacing `test_fulfilling_does_not_expire`.
+**Affects.** Core (lifecycle), contracts §4 EXPIRED row.
+
+## C13. Revoking an expired mandate [draft]
+
+**Gap.** §4 and §5 don't say what `/revoke` reports when the mandate has expired but its stored status hasn't caught up (D16: no timer, so the database still says e.g. APPROVED).
+**Proposal.** The lifecycle reports a rejection with reason `expired`, and the mandate moves to EXPIRED, logged with actor `platform_ops`, not REVOKED by the user. The endpoint returns the mandate's new status, EXPIRED, without treating it as an error, because what the user wanted (no payment can happen) is true. The frontend shows "this request had already expired".
+**Affects.** Core (`/revoke`), Frontend (revoke result).
