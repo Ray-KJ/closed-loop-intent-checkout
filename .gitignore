@@ -10,3 +10,7 @@ data/*
 
 # Windows metadata written when files are copied into WSL
 *:Zone.Identifier
+
+# Python caches, regenerated on every run
+__pycache__/
+.pytest_cache/
