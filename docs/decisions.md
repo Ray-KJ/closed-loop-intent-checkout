@@ -137,3 +137,16 @@ Shapes and endpoints live in [`contracts.md`](contracts.md); this file holds the
 **Why.** Postgres with pgvector is the one piece that is painful to install natively and drifts across three machines; one container makes it identical everywhere. Running our own code outside containers keeps reloads fast and avoids learning container tooling under deadline. Not deploying (D20) removes the main reason to containerise everything.
 **Rejected.** Everything in Docker from day one (heavier on Windows, slower edit loop). A hosted free Postgres such as Neon or Supabase (no install, but needs internet, three people share one set of test data, and it breaks a fully local demo). Native Postgres installs (three setups, version drift).
 **Revisit if.** The demo laptop or the professor needs a one-command start, which brings the full compose file forward.
+
+## D22. Expiry applies only before payment [decided 2026-10-07; refines D16]
+
+**Decision.** Expiry (D16) is checked only on transitions out of DRAFT, REGISTERED and APPROVED. After checkout the mandate is FULFILLING with money in escrow, and delivery, dispute or revoke-before-shipment decide the outcome. The boundary is `now >= expires_at`: the exact instant is expired.
+**Why.** D16's own reason ("no window where an expired mandate can still be paid") is about payment, and a FULFILLING mandate has already paid. Expiring it would make it terminal and leave the escrow with no move that can release or refund it. `>=` matches how a user reads "valid until 08:00" and the JWT `exp` convention; the point is that every comparison uses one rule.
+**Rejected.** Expiry on every non-terminal state, as D16 first read: strands escrowed money.
+
+## D23. Confirm-mode approval is a stored record checked at the gate [decided 2026-10-07]
+
+**Decision.** `/approve-cart` writes an approval record with the raw passkey assertion, only after verifying it. Checkout's confirm branch requires a record whose `intent_id` matches the mandate and whose `cart_hash` matches the cart being paid for (contracts section 4).
+**Why.** `checkout_hash` has two writers (the autonomous check-pass and `/approve-cart`). If it alone were the approval, a `/run` bug that wrote it without looking at the mode would pay a confirm-mode cart with no passkey, silently. With the record, the gate refuses: no approval record exists. The cart includes `intent_id`, so an approval cannot be replayed under another mandate. Keeping the raw assertion makes the cart approval re-verifiable in a dispute, as the mandate's signature already is.
+**Rejected.** `checkout_hash` alone as the approval: safe only if no other path writes it in confirm mode, which the gate cannot check. Storing the record without checking it at the gate: pays the cost and keeps that weakness.
+**Cost accepted.** One table (or columns), one writer, and one gate check that mirrors the autonomous verdict check.

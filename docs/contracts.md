@@ -44,6 +44,7 @@ What the user wants, signed by their passkey. Created by `/parse`, edited by the
 - `soft` constraints are anything without a structured catalog field (material, care, fit, style). These go to the LLM judge.
 - **What gets signed:** the passkey challenge is `sha256(canonical({intent_id, user_id, mode, hard, soft, seller_allowlist, expires_at}))`. `status`, `signature` and `checkout_hash` are excluded, because they change after signing.
 - `seller_allowlist`: `null` = any seller.
+- `expires_at` is set by Core when `POST /intents` creates the mandate, to `created_at` + 24 hours. It is never taken from `/parse` or the client, is written exactly as `YYYY-MM-DDTHH:MM:SSZ` (second precision, literal `Z`; proposal C2), and cannot be edited in `DRAFT` (`PATCH` edits only `hard` and `soft`). It is a signed field, so it is fixed before signing.
 
 ## 2. Cart
 
@@ -62,7 +63,7 @@ What the agent proposes. One seller and one product per cart (the PRD scope is s
 ```
 
 - **The agent proposes only `variant_id` and `qty`.** Core fills in `seller_id`, `product_id`, `unit_price` and `total` from the database. Prices the agent writes are never trusted.
-- `checkout_hash = sha256(canonical(cart))`. It is written to the mandate when the cart passes the check (autonomous) or the user approves it (confirm). Checkout is rejected if the cart being paid for hashes differently.
+- `checkout_hash = sha256(canonical(cart))`. It is written to the mandate when the cart passes the check (autonomous), or by `/approve-cart`, after the assertion is verified, together with the approval record (confirm; see section 4). Checkout is rejected if the cart being paid for hashes differently.
 
 ## 3. Verdict
 
@@ -102,16 +103,25 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
 | DRAFT | REGISTERED | user confirms the parsed mandate | user | — |
 | REGISTERED | APPROVED | passkey signature verified | user | signature over the canonical mandate |
 | APPROVED | FULFILLING | checkout | platform_ops | see "Checkout" below |
-| FULFILLING | COMPLETED | delivery matches the mandate | platform_ops | — |
-| FULFILLING | COMPLETED_WITH_EXCEPTIONS | delivered; the user had accepted `exception` constraints | platform_ops | — |
+| FULFILLING | COMPLETED | delivery matches the mandate | platform_ops | escrow released (escrow → seller) |
+| FULFILLING | COMPLETED_WITH_EXCEPTIONS | delivered; the user had accepted `exception` constraints | platform_ops | escrow released (escrow → seller) |
 | FULFILLING | FAILED | delivery mismatch; the dispute refunds | platform_ops | escrow refunded |
 | DRAFT, REGISTERED, APPROVED | REVOKED | user revokes before payment | user | — |
 | FULFILLING | REVOKED | user revokes before the seller ships | user | `order.shipped_at` is null; escrow refunded |
-| any non-terminal | EXPIRED | `expires_at` passes | platform_ops | — |
+| DRAFT, REGISTERED, APPROVED | EXPIRED | `now >= expires_at` (the exact instant is expired) | platform_ops | — |
 
 - **Terminal states** (COMPLETED, COMPLETED_WITH_EXCEPTIONS, FAILED, REVOKED, EXPIRED) never transition again, and no payment is accepted under them.
 - After shipment, revocation is rejected; the order goes to the delivery check or a dispute.
-- **Checkout is one database transaction:** the cart hash equals `checkout_hash`, then the verdict check (autonomous: `overall = pass`; confirm: a valid passkey approval of this exact cart), then the mandate moves APPROVED → FULFILLING, then the wallet is debited into escrow. All of it happens or none of it does.
+- **Checkout is one database transaction:** the cart hash equals `checkout_hash`, then the verdict check (autonomous: a verdict with `overall = pass` whose `intent_id` matches the mandate and whose `cart_hash` matches the cart being paid for; confirm: a stored approval record whose `intent_id` matches the mandate and whose `cart_hash` matches the cart being paid for), then the mandate moves APPROVED → FULFILLING, then the wallet is debited into escrow. All of it happens or none of it does.
+- **Approval record** (confirm mode), read by the confirm branch above:
+
+```json
+{ "intent_id": "int_7f3a", "cart_hash": "sha256:9c1e...", "credential_id": "...",
+  "assertion": { "authenticator_data": "...", "client_data_json": "...", "signature": "..." },
+  "approved_at": "2026-10-10T08:05:00Z" }
+```
+
+  Written only by `/approve-cart`, and only after the assertion is verified. The raw assertion is kept so the approval can be re-verified later, the same as the mandate's `signature` (section 1).
 - Every transition writes a log entry:
 
 ```json
@@ -125,15 +135,15 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
 
 | Method | Path | Does |
 |---|---|---|
-| POST | `/intents` | `{raw_request, mode}` → mandate in `DRAFT` (Core calls `/parse`) |
+| POST | `/intents` | `{raw_request, mode}` → mandate in `DRAFT` (Core calls `/parse`; Core sets `expires_at` = `created_at` + 24 h) |
 | PATCH | `/intents/{id}` | edit `hard` / `soft` while `DRAFT` |
 | POST | `/intents/{id}/register` | → `REGISTERED`; returns the passkey challenge |
 | POST | `/intents/{id}/sign` | passkey assertion → `APPROVED` |
 | POST | `/intents/{id}/run` | starts the agent → check → (autonomous) checkout |
 | GET | `/intents/{id}/events` | live progress stream (server-sent events) for the agent screen |
 | GET | `/intents/{id}` | mandate + latest cart + verdict + log |
-| POST | `/intents/{id}/approve-cart` | confirm mode: passkey assertion over the cart hash → checkout |
-| POST | `/intents/{id}/revoke` | revoke (rules in section 4) |
+| POST | `/intents/{id}/approve-cart` | confirm mode: verifies the passkey assertion over the cart hash, writes the approval record and `checkout_hash`, then runs checkout. Checks before writing: the mandate is in confirm mode and `APPROVED`; `credential_id` belongs to the mandate's `user_id` (any of the user's passkeys, not necessarily the one that signed the mandate); the challenge is the cart hash as the raw 32-byte digest, not the `"sha256:<hex>"` text (proposal C1). Accepts an idempotency key (D13) |
+| POST | `/intents/{id}/revoke` | revoke (rules in section 4). If `expires_at` has passed but the stored status hasn't caught up, returns 200 with the new status `EXPIRED`, not an error: no payment can happen, which is what the user wanted. Core persists and logs the move to `EXPIRED` with actor `platform_ops` (not `REVOKED` by the user, since time ran out first); the frontend shows "this request had already expired" |
 | GET | `/catalog/search` | `q, category, color, size, max_price` → products with variants |
 | GET | `/catalog/products/{id}` | one product, with variants and text fields |
 | GET | `/wallet` | balance + ledger entries |
@@ -198,6 +208,6 @@ Planted near-misses are both seed data and the eval's correct answers, so their 
 
 - [open] Auth: a demo user switcher (recommended; the passkey is for signing, not login) vs real login.
 - [open] Size: H&M has no sizes. The generated layer adds a size set per product type (`XS–XL`, shoe sizes); agree the set.
-- [open] Mandate expiry default (proposal: 24 h).
+- [done] Mandate expiry default: 24 h from creation, set by Core (section 1).
 - [open] Do `COMPLETED_WITH_EXCEPTIONS` semantics need a user "accept exception" step on the review screen, or is approving the cart with exceptions shown enough? (Proposal: approval is enough.)
 - [open] Which judge model, and which family generates traps.
