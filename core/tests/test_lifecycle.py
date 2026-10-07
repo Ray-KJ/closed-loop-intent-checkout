@@ -182,9 +182,20 @@ def test_invalid_expires_at_is_rejected(expires_at):
     )
 
 
-def test_naive_now_is_a_programming_error():
+@pytest.mark.parametrize(
+    "status, to, actor",
+    [
+        ("DRAFT", "REGISTERED", "user"),
+        # Neither compares `now` with the deadline (FULFILLING does not expire; terminal
+        # is checked first), so only the explicit check can raise TypeError here.
+        ("FULFILLING", "COMPLETED", "platform_ops"),
+        ("COMPLETED", "REVOKED", "user"),
+    ],
+    ids=["expiring", "fulfilling", "terminal"],
+)
+def test_naive_now_is_a_programming_error(status, to, actor):
     with pytest.raises(TypeError):
-        transition("DRAFT", "REGISTERED", "user", now=datetime(2026, 10, 10, 8, 0, 0))
+        transition(status, to, actor, now=datetime(2026, 10, 10, 8, 0, 0))
 
 
 def test_fulfilling_does_not_expire():
