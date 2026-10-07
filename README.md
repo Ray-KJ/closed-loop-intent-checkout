@@ -1,10 +1,10 @@
 # Closed-Loop Intent Checkout
 
-Shopping agents buy the wrong thing. Ask for "navy cotton joggers, size M, under $60, machine washable", and an agent that gets four of those five right has still bought the wrong product. One benchmark of 100 purchase requests found about 29% wrong-product purchases when nothing checked the agent's choice ([Delta Network](https://blog.delta.network/); the vendor's own figure, not independently replicated). This project checks the agent's cart against what the shopper actually asked for before any money moves, and holds the payment in escrow until delivery matches. It does not make the agent better at shopping. It stops a wrong pick from becoming a wrong payment.
+Shopping agents buy the wrong thing. Ask for "navy cotton joggers, size M, under $60, relaxed fit", and an agent that gets four of those five right has still bought the wrong product. One benchmark of 100 purchase requests found about 29% wrong-product purchases when nothing checked the agent's choice ([Delta Network](https://blog.delta.network/); the vendor's own figure, not independently replicated). This project checks the agent's cart against what the shopper actually asked for before any money moves, and holds the payment in escrow until delivery matches. It does not make the agent better at shopping. It stops a wrong pick from becoming a wrong payment.
 
 **Who it is for:** a shopper handing a single purchase to an agent, on a marketplace that runs the agent, the catalog and the wallet itself.
 
-**Why not just a search bar, or trust the agent:** a search bar is enough when the top result fits. Requests with several constraints are where it fails, especially when the deciding detail is buried in the listing text ("dry clean only"). Trusting the agent is the 29% problem above.
+**Why not just a search bar, or trust the agent:** a search bar is enough when the top result fits. Requests with several constraints are where it fails, especially when the deciding detail is buried in the listing text ("slim fit", when the shopper asked for relaxed). Trusting the agent is the 29% problem above.
 
 **Why the marketplace, not the payment network:** a network that sits between wallets and merchants it does not own can check *where* the money goes and *how much*, but not *what* is bought; a wrong product surfaces afterwards, as a dispute. A marketplace owns the catalog, so it can check the product itself before payment.
 
@@ -17,7 +17,7 @@ Shopping agents buy the wrong thing. Ask for "navy cotton joggers, size M, under
 | # | Scenario | What it shows |
 |---|---|---|
 | 1 | Happy path | Request → signed mandate → agent buys → money held in escrow → released on delivery |
-| 2 | Trap blocked (autonomous) | The top search hit says "dry clean only"; the judge fails it, quoting the listing; the agent cannot check out |
+| 2 | Trap blocked (autonomous) | The shopper asked for "relaxed fit". The top search hit is a planted trap: a copy of a real listing with "Slim fit" written in, labelled as a trap in the seed data. The judge fails it, quoting that line; the agent cannot check out |
 | 3 | Trap flagged (confirm) | The review screen shows the failing constraint; the shopper rejects the cart |
 
 **The demo is staged, and says so.** The catalog is a real fashion dataset with generated prices, sizes and planted near-miss listings; the money is Stripe test mode. It is evidence that the mechanism works as designed, not evidence about real shoppers.
@@ -146,7 +146,7 @@ The check is the point of the system. Each row is enforced in code, not asked fo
 | What | Example | Checked by | Evidence | If it fails |
 |---|---|---|---|---|
 | Hard constraints | size M, under $60 | Code, against catalog fields | The field's value | Autonomous: checkout blocked. Confirm: shown on the review screen |
-| Soft constraints | machine washable | LLM judge | An exact quote from the listing; no quote found means exception | Same as above |
+| Soft constraints | relaxed fit | LLM judge | An exact quote from the listing; no quote found means exception | Same as above |
 | Cart integrity | the paid cart is the checked cart | Checkout hash | Hash match | Payment refused |
 | Mandate state | signed, not expired, not finished | Lifecycle | Signature and state | Request refused |
 

@@ -5,9 +5,12 @@ The shapes every part of the system agrees on. Frontend, Core and the LLM servic
 ## Conventions
 
 - **Money** is an integer in cents, with currency `SGD`. `4999` = $49.99. Never floats.
-- **Times** are ISO 8601 in UTC (`2026-10-10T08:00:00Z`).
+- **Times** are ISO 8601 in UTC (`2026-10-10T08:00:00Z`). Every time inside a hashed or signed payload is written exactly `YYYY-MM-DDTHH:MM:SSZ`: second precision, literal `Z` (not `.000Z`, not `+00:00`). The same moment written another way hashes differently, so Core keeps a signed payload's strings exactly as signed, or renders times with one shared formatter.
 - **IDs** are prefixed strings: `int_` intent, `usr_` user, `prd_` product, `var_` variant, `sel_` seller, `ord_` order. Products keep the H&M article/product code inside the ID (`prd_0108775`, `var_0108775015_M`).
-- **Canonical JSON** (used for signing and hashing): keys sorted, no whitespace, UTF-8 (RFC 8785, JCS). Both the passkey challenge and `checkout_hash` are `sha256` over canonical JSON, written as `"sha256:<hex>"`. Every component that hashes uses the same helper.
+- **Canonical JSON** (used for signing and hashing): RFC 8785 (JCS): keys sorted by UTF-16 code units, no whitespace, UTF-8. Use a JCS library (Python `rfc8785`, JS `canonicalize`), never `sort_keys`, which sorts differently once keys are non-ASCII. RFC 8785 does not normalize unicode, so a precomposed `é` and `e` + combining accent hash differently. Every component that hashes uses the same helper.
+- **Hashes:** both the passkey challenge and `checkout_hash` are `sha256` over canonical JSON. The `"sha256:<hex>"` form is for storage and display only. A passkey challenge is the raw 32-byte digest (WebAuthn carries it base64url-encoded inside `clientDataJSON`), never the UTF-8 text `sha256:...`.
+- **Numbers in hashed or signed payloads** are integers within ±(2^53 − 1). No floats anywhere in them, not only for money: RFC 8785 float formatting is easy to get subtly wrong across languages, and larger integers lose precision in JavaScript. Core's helper rejects anything else, naming the field.
+- **Reference hash:** the section 2 example cart hashes to `sha256:6b88e71b7ee718828711c0ea441b0887732e4538a3e9afc18d511dcbbf87e225`. Every component that hashes should reproduce this value in a test.
 
 ## 1. Mandate
 
@@ -17,7 +20,7 @@ What the user wants, signed by their passkey. Created by `/parse`, edited by the
 {
   "intent_id": "int_7f3a",
   "user_id": "usr_01",
-  "raw_request": "navy cotton joggers, size M, under $60, machine washable",
+  "raw_request": "navy cotton joggers, size M, under $60, relaxed fit",
   "mode": "autonomous",
   "hard": {
     "category": "Trousers",
@@ -28,7 +31,7 @@ What the user wants, signed by their passkey. Created by `/parse`, edited by the
   },
   "soft": [
     { "id": "s1", "text": "cotton" },
-    { "id": "s2", "text": "machine washable" }
+    { "id": "s2", "text": "relaxed fit" }
   ],
   "seller_allowlist": null,
   "expires_at": "2026-10-11T08:00:00Z",
@@ -42,9 +45,9 @@ What the user wants, signed by their passkey. Created by `/parse`, edited by the
 - `mode`: `autonomous` (the check is a gate: no checkout on a fail) or `confirm` (the check is shown on the review screen; the user approves the cart with the passkey).
 - `hard` fields are checked in code and use catalog vocabulary: `category` = H&M `product_type_name`, `color` = H&M `colour_group_name`. Any `hard` field may be `null` (no constraint).
 - `soft` constraints are anything without a structured catalog field (material, care, fit, style). These go to the LLM judge.
-- **What gets signed:** the passkey challenge is `sha256(canonical({intent_id, user_id, mode, hard, soft, seller_allowlist, expires_at}))`. `status`, `signature` and `checkout_hash` are excluded, because they change after signing.
+- **What gets signed:** the passkey challenge is the raw 32-byte digest `sha256(canonical({intent_id, user_id, mode, hard, soft, seller_allowlist, expires_at}))` (see Conventions). `status`, `signature` and `checkout_hash` are excluded, because they change after signing.
 - `seller_allowlist`: `null` = any seller.
-- `expires_at` is set by Core when `POST /intents` creates the mandate, to `created_at` + 24 hours. It is never taken from `/parse` or the client, is written exactly as `YYYY-MM-DDTHH:MM:SSZ` (second precision, literal `Z`; proposal C2), and cannot be edited in `DRAFT` (`PATCH` edits only `hard` and `soft`). It is a signed field, so it is fixed before signing.
+- `expires_at` is set by Core when `POST /intents` creates the mandate, to `created_at` + 24 hours. It is never taken from `/parse` or the client, is written exactly as `YYYY-MM-DDTHH:MM:SSZ` (second precision, literal `Z`; see Conventions), and cannot be edited in `DRAFT` (`PATCH` edits only `hard` and `soft`). It is a signed field, so it is fixed before signing.
 
 ## 2. Cart
 
@@ -80,7 +83,7 @@ The result of checking one cart against one mandate.
     { "constraint": "hard.max_price", "result": "pass", "actor": "rule_engine",
       "evidence": { "field": "cart.total", "value": 4999 } },
     { "constraint": "soft.s2", "result": "fail", "actor": "llm_judge",
-      "evidence": { "quote": "Dry clean only", "source_field": "detail_desc" },
+      "evidence": { "quote": "Slim fit", "source_field": "detail_desc" },
       "model": "<model id>" }
   ],
   "checked_at": "2026-10-10T08:02:11Z"
@@ -142,7 +145,7 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
 | POST | `/intents/{id}/run` | starts the agent → check → (autonomous) checkout |
 | GET | `/intents/{id}/events` | live progress stream (server-sent events) for the agent screen |
 | GET | `/intents/{id}` | mandate + latest cart + verdict + log |
-| POST | `/intents/{id}/approve-cart` | confirm mode: verifies the passkey assertion over the cart hash, writes the approval record and `checkout_hash`, then runs checkout. Checks before writing: the mandate is in confirm mode and `APPROVED`; `credential_id` belongs to the mandate's `user_id` (any of the user's passkeys, not necessarily the one that signed the mandate); the challenge is the cart hash as the raw 32-byte digest, not the `"sha256:<hex>"` text (proposal C1). Accepts an idempotency key (D13) |
+| POST | `/intents/{id}/approve-cart` | confirm mode: verifies the passkey assertion over the cart hash, writes the approval record and `checkout_hash`, then runs checkout. Checks before writing: the mandate is in confirm mode and `APPROVED`; `credential_id` belongs to the mandate's `user_id` (any of the user's passkeys, not necessarily the one that signed the mandate); the challenge is the cart hash as the raw 32-byte digest, not the `"sha256:<hex>"` text. Accepts an idempotency key (D13) |
 | POST | `/intents/{id}/revoke` | revoke (rules in section 4). If `expires_at` has passed but the stored status hasn't caught up, returns 200 with the new status `EXPIRED`, not an error: no payment can happen, which is what the user wanted. Core persists and logs the move to `EXPIRED` with actor `platform_ops` (not `REVOKED` by the user, since time ran out first); the frontend shows "this request had already expired" |
 | GET | `/catalog/search` | `q, category, color, size, max_price` → products with variants |
 | GET | `/catalog/products/{id}` | one product, with variants and text fields |
@@ -192,12 +195,12 @@ Planted near-misses are both seed data and the eval's correct answers, so their 
 
 ```json
 { "trap_id": "trp_012", "product_id": "prd_9000012", "copied_from": "prd_0108775",
-  "changed_field": "detail_desc", "original": "Machine wash at 40°C.", "planted": "Dry clean only.",
-  "violates": ["machine washable"], "generator_model": "<model id>" }
+  "changed_field": "detail_desc", "original": "Relaxed fit.", "planted": "Slim fit.",
+  "violates": ["relaxed fit"], "generator_model": "<model id>" }
 ```
 
 ```json
-{ "case_id": "case_031", "raw_request": "navy cotton joggers, size M, under $60, machine washable",
+{ "case_id": "case_031", "raw_request": "navy cotton joggers, size M, under $60, relaxed fit",
   "difficulty": "multi_soft", "correct_product_ids": ["prd_0108775"], "trap_product_ids": ["prd_9000012"] }
 ```
 
@@ -211,3 +214,6 @@ Planted near-misses are both seed data and the eval's correct answers, so their 
 - [done] Mandate expiry default: 24 h from creation, set by Core (section 1).
 - [open] Do `COMPLETED_WITH_EXCEPTIONS` semantics need a user "accept exception" step on the review screen, or is approving the cart with exceptions shown enough? (Proposal: approval is enough.)
 - [open] Which judge model, and which family generates traps.
+- [open] Money model: wallet + own ledger (D11, D12) vs a card hold per order (as in the frontend prototype). Core owner deciding.
+- [open] C7, several products from one seller per cart (proposal): `hard` becomes a list of item slots (each with `category`, `color`, `size`, per-item `max_price`, `qty`) plus a mandate-level `max_total`; one seller keeps it one order, one escrow hold, one dispute; each verdict names its slot. Several sellers per cart stays out of scope.
+- [open] C8, colour families and a size chart for vague requests (proposal): `color` takes a list, or a new `colour_value` maps to H&M `perceived_colour_value_name` ("dark colours" → `Dark`); the generated layer adds a height/weight size chart, and `/parse` turns "170 cm / 70 kg" into a size the user signs. A style ("K-pop look") is never checked; the agent turns it into concrete fit words the user approves.
