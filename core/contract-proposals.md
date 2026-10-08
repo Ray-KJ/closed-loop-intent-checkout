@@ -17,6 +17,7 @@ Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while bu
 | [open] C11 (confirm-mode approval record) | Stored approval record / no separate check (`checkout_hash` written by `/approve-cart` is enough) | Team to decide | Confirm-mode checkout (the gate returns `confirm_not_implemented` until then) |
 | [open] C12 (FULFILLING and expiry) | Only DRAFT, REGISTERED and APPROVED expire / any non-terminal state expires, as §4 says now | Only the three before payment: an expired FULFILLING mandate strands its escrow. Core's lifecycle already builds this, by the owner's call | Contract §4 EXPIRED row; flipping Core back is one constant and one test |
 | [open] C13 (revoking an expired mandate) | `/revoke` returns 200 with status EXPIRED / returns an error | 200 with EXPIRED: what the user wanted (no payment) is true | `/revoke` response, frontend revoke result |
+| [open] C14 (`/health` in the contract) | List it in §5 / leave it out as ops-only | List it: the frontend sees its response through the generated OpenAPI types (D3) | Contract §5 wording; nothing in Core's build |
 
 ## C1. Passkey challenge: which bytes? [draft]
 
@@ -118,3 +119,11 @@ Core's lifecycle (`core/src/core/lifecycle.py`) already builds this, ahead of th
 **Gap.** §4 and §5 don't say what `/revoke` reports when the mandate has expired but its stored status hasn't caught up (D16: no timer, so the database still says e.g. APPROVED).
 **Proposal.** The lifecycle reports a rejection with reason `expired`, and the mandate moves to EXPIRED, logged with actor `platform_ops`, not REVOKED by the user. The endpoint returns the mandate's new status, EXPIRED, without treating it as an error, because what the user wanted (no payment can happen) is true. The frontend shows "this request had already expired".
 **Affects.** Core (`/revoke`), Frontend (revoke result).
+
+## C14. Health route [draft]
+
+**Gap.** §5 lists no health route. Core's skeleton adds `GET /health`, and because the frontend's types are generated from Core's OpenAPI spec (D3), its response shape reaches the frontend whether or not the contract names it.
+**Proposal.** Add to §5, Frontend ↔ Core: `GET /health` runs `SELECT 1` against Core's database. Reachable: 200 `{"status": "ok", "database": "reachable"}`. Unreachable: 503 `{"status": "error", "database": "unreachable"}`, within about 3 s (connect timeout and pool wait are both 3 s). No auth, no business data.
+
+Core's skeleton (`core/src/core/routes/health.py`) already builds this shape. If the team names it differently, Core changes the one model there and its two tests.
+**Affects.** Contracts §5, Core (`/health`), Frontend (generated types; a "backend down" banner if wanted).
