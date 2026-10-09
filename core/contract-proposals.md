@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to bf5e4e7) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C15.
+Proposals moved into PR #2 (docs/design, up to bf5e4e7) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C16.
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -35,3 +35,17 @@ Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while bu
 - The generated layer adds a size chart per product type (height and weight ranges to XS-XL). `/parse` turns "170/70" into a size and shows it in the mandate ("size M, from 170 cm / 70 kg"), so the user signs the size, not the measurements.
 - The style itself ("K-pop look") is never checked. The agent turns it into concrete fit and cut words that real descriptions use (relaxed fit, dropped shoulder, wide leg), and the user approves that version. Note: only 12.4% of Menswear descriptions use such words, so matches will be few.
 **Affects.** contracts.md §1 (`hard`), the generated layer, `/parse` (LLM owner), the open size item in "Open before the freeze".
+
+## C15. Catalog search results [draft]
+
+**Gap.** §5 gives `/catalog/search` (and the agent's `search` proposal) its five inputs, `q, category, color, size, max_price`, and nothing else. It does not say: the output shape; how many results come back; whether out-of-stock variants appear; whether `max_price` is inclusive; what a blank value means; what happens to an unknown parameter; or what happens to a `category` or `color` outside the catalog vocabulary.
+**Proposal.** What Core builds on `core/catalog-search`:
+- Output: `{"products": [{product_id, prod_name, category, detail_desc, seller_id, variants: [{variant_id, color, size, price}]}]}`. `price` is integer cents from the database; stock is not exposed. A product carries only its matching variants.
+- At most 20 products (products, not variants), ordered by relevance (`ts_rank`) when `q` is given, then by `product_id`; variants by `variant_id`. No paging or `limit` parameter.
+- Only variants with stock > 0 are returned. Every given filter must hold on the same variant, so "Black, size M" never matches a product that is Black only in S.
+- `max_price` is inclusive (`price <= max_price`) and must be >= 0.
+- A blank or whitespace-only value means "no filter".
+- An unknown parameter or key is rejected (422), so the agent can't believe it filtered on something Core ignored.
+- `category` and `color` are exact, case-sensitive H&M values (`product_type_name`, `colour_group_name`), the same values the rule engine checks. A category outside D24's three is a 422 (FastAPI's default body); a colour no variant has is a 422 with `{"detail": {"field": "color", "allowed": [...]}}`, so the agent can correct it on its next step instead of reading an empty result as "no such product". Sizes stay unchecked while sizes are [open].
+- `q` is English full-text over `prod_name` and `detail_desc`, every word required. A stop-word-only `q` matches nothing, and any word not in the text (such as "navy") empties the result, so the agent prompt should put colour, size and price in their own fields and use `q` only for listing words.
+**Affects.** contracts.md §5 (`search` proposal and `/catalog/search`), the agent prompt (LLM owner), the frontend search.

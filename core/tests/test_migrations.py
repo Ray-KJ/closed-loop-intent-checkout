@@ -37,7 +37,7 @@ def test_migrations_apply_to_empty_database(scratch_database_url):
 
     testdb.migrate(scratch_database_url)
 
-    assert _versions(scratch_database_url) == ["0001"]
+    assert _versions(scratch_database_url) == ["0002"]
     assert _has_vector(scratch_database_url)
 
 
@@ -49,7 +49,7 @@ def test_second_migration_run_changes_nothing(scratch_database_url):
     after = testdb.schema_snapshot(scratch_database_url)
 
     # Guard against two empty snapshots comparing equal.
-    assert "alembic_version 0001" in before.splitlines()
+    assert "alembic_version 0002" in before.splitlines()
     assert any(line.startswith("extension vector ") for line in before.splitlines())
     assert after == before
 
@@ -62,7 +62,7 @@ def test_caller_url_overrides_database_url(scratch_database_url):
 
     command.upgrade(testdb.alembic_config(scratch_database_url), "head")
 
-    assert _versions(scratch_database_url) == ["0001"]
+    assert _versions(scratch_database_url) == ["0002"]
     assert _has_vector(scratch_database_url)
 
 
@@ -78,7 +78,7 @@ def test_database_url_used_when_no_url_given(scratch_database_url):
         timeout=60,
     )
 
-    assert _versions(scratch_database_url) == ["0001"]
+    assert _versions(scratch_database_url) == ["0002"]
 
 
 def test_downgrade_is_refused(scratch_database_url):
@@ -89,5 +89,5 @@ def test_downgrade_is_refused(scratch_database_url):
         command.downgrade(testdb.alembic_config(scratch_database_url), "-1")
 
     # The failed downgrade ran in Alembic's transaction, so nothing changed.
-    assert _versions(scratch_database_url) == ["0001"]
+    assert _versions(scratch_database_url) == ["0002"]
     assert testdb.schema_snapshot(scratch_database_url) == before
