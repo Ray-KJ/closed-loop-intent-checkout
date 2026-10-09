@@ -5,11 +5,13 @@ library defaults: connect_timeout bounds one connection attempt, and the pool's 
 bounds how long getconn waits for a free connection. A down database therefore costs a
 caller about CONNECT_TIMEOUT_S seconds, not a hang.
 
-Transactions belong to the caller (D13). get_conn hands out a connection with autocommit
-off and returns it with putconn, which rolls back anything left open. It does not use
-pool.connection(), which commits on a clean exit: a route that forgets to finish its
-transaction must lose its writes, not save them. Routes write
-`with conn.transaction(): ...` themselves.
+Connections are autocommit, and transactions are explicit (D13): every multi-statement or
+locking operation runs inside `with conn.transaction(): ...`, which sends BEGIN and COMMIT
+(or ROLLBACK on an exception). Autocommit is what makes that block the real transaction.
+With autocommit off, any earlier statement (even a read) opens an implicit transaction,
+and psycopg then turns the block into a savepoint that only RELEASEs, so its writes are
+never committed. Functions that move money or state call require_transaction(conn) first,
+so running one outside a block raises instead of committing statement by statement.
 
 Nothing here assumes a request: the background worker (D15) can call make_pool and
 getconn directly.
@@ -19,10 +21,25 @@ from collections.abc import Iterator
 
 from fastapi import Request
 from psycopg import Connection
+from psycopg.pq import TransactionStatus
 from psycopg_pool import ConnectionPool
 
 CONNECT_TIMEOUT_S = 3
 POOL_TIMEOUT_S = 3
+# Every connection the pool opens is made with these.
+CONNECT_KWARGS = {"connect_timeout": CONNECT_TIMEOUT_S, "autocommit": True}
+
+
+class NotInTransactionError(RuntimeError):
+    """A function that must run inside conn.transaction() was called outside one."""
+
+
+def require_transaction(conn: Connection) -> None:
+    """Raise unless conn is inside a transaction. Money and state functions call it first."""
+    if conn.info.transaction_status != TransactionStatus.INTRANS:
+        raise NotInTransactionError(
+            "must run inside `with conn.transaction():` (connections are autocommit)"
+        )
 
 
 def make_pool(conninfo: str, min_size: int = 4) -> ConnectionPool:
@@ -36,7 +53,7 @@ def make_pool(conninfo: str, min_size: int = 4) -> ConnectionPool:
         min_size=min_size,
         open=False,
         timeout=POOL_TIMEOUT_S,
-        kwargs={"connect_timeout": CONNECT_TIMEOUT_S},
+        kwargs=CONNECT_KWARGS,
         check=ConnectionPool.check_connection,
     )
 
@@ -47,7 +64,11 @@ def get_pool(request: Request) -> ConnectionPool:
 
 
 def get_conn(request: Request) -> Iterator[Connection]:
-    """FastAPI dependency: a connection for one request, autocommit off."""
+    """FastAPI dependency: an autocommit connection for one request.
+
+    putconn rolls back a connection returned inside a transaction, which only happens if a
+    `with conn.transaction():` block was left without its exit running.
+    """
     pool = get_pool(request)
     conn = pool.getconn()
     try:

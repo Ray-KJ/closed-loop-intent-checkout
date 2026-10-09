@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 import psycopg
 import pytest
+from psycopg import sql
 
 from core import testdb
 from core.testdb import NoBranchError, NotATestDatabaseError, branch_database_name
@@ -60,16 +61,21 @@ def test_branch_name_becomes_valid_database_name():
 
 
 def test_drop_refuses_non_test_database(dev_url):
-    dev_name = urlsplit(dev_url).path.lstrip("/")
-    for name in (dev_name, "postgres", "my_checkout_test_x"):
-        with pytest.raises(NotATestDatabaseError):
-            testdb.drop_test_database(dev_url, name)
+    # A throwaway database stands in for one the guard must protect. The dev database's
+    # name is never passed to a drop function; dev_url only names the server.
+    probe = "guard_probe"
+    maintenance = testdb.with_database(dev_url, "postgres")
+    with psycopg.connect(maintenance, autocommit=True, connect_timeout=3) as conn:
+        conn.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(probe)))
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(probe)))
+    try:
+        for name in (probe, "postgres", "my_checkout_test_x"):
+            with pytest.raises(NotATestDatabaseError):
+                testdb.drop_test_database(dev_url, name)
 
-    # The guard runs before any connection: against a server that refuses every connect,
-    # the refusal is still the guard's, not a connection error.
-    with pytest.raises(NotATestDatabaseError):
-        testdb.drop_test_database("postgresql://postgres:dev@127.0.0.1:1/x", dev_name)
-
-    with psycopg.connect(testdb.with_database(dev_url, "postgres"), connect_timeout=3) as conn:
-        row = conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (dev_name,))
-        assert row.fetchone() is not None, f"dev database {dev_name!r} is gone"
+        with psycopg.connect(maintenance, connect_timeout=3) as conn:
+            row = conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (probe,))
+            assert row.fetchone() is not None, f"{probe!r} is gone: the guard did not stop it"
+    finally:
+        with psycopg.connect(maintenance, autocommit=True, connect_timeout=3) as conn:
+            conn.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(probe)))

@@ -11,6 +11,7 @@ import sys
 from urllib.parse import urlsplit
 
 import psycopg
+import pytest
 from alembic import command
 
 from core import settings, testdb
@@ -78,3 +79,15 @@ def test_database_url_used_when_no_url_given(scratch_database_url):
     )
 
     assert _versions(scratch_database_url) == ["0001"]
+
+
+def test_downgrade_is_refused(scratch_database_url):
+    testdb.migrate(scratch_database_url)
+    before = testdb.schema_snapshot(scratch_database_url)
+
+    with pytest.raises(NotImplementedError):
+        command.downgrade(testdb.alembic_config(scratch_database_url), "-1")
+
+    # The failed downgrade ran in Alembic's transaction, so nothing changed.
+    assert _versions(scratch_database_url) == ["0001"]
+    assert testdb.schema_snapshot(scratch_database_url) == before

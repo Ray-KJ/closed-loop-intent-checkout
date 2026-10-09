@@ -6,6 +6,8 @@ host and port; it never skips (Q5). No fixture changes the environment: the test
 URL is DATABASE_URL with only the database name swapped, passed explicitly.
 """
 
+import socket
+
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
@@ -65,3 +67,16 @@ def scratch_database_url(dev_url: str, branch: str) -> str:
         return testdb.recreate_test_database(dev_url, name)
     except psycopg.OperationalError as e:
         _unreachable(dev_url, e)
+
+
+@pytest.fixture
+def silent_url():
+    """A URL whose server accepts TCP but never answers, so a connect hangs until its timeout.
+
+    A closed port would refuse at once and prove nothing about the timeout. It binds
+    127.0.0.1, not localhost: psycopg applies connect_timeout per address it tries.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as silent:
+        silent.bind(("127.0.0.1", 0))
+        silent.listen(1)
+        yield f"postgresql://postgres:dev@127.0.0.1:{silent.getsockname()[1]}/x"
