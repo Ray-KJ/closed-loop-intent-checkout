@@ -159,12 +159,12 @@ def test_mandate_signed_fields_vector_from_contracts():
             "max_price": 6000,
             "qty": 1,
         },
-        "soft": [{"id": "s1", "text": "cotton"}, {"id": "s2", "text": "machine washable"}],
+        "soft": [{"id": "s1", "text": "cotton"}, {"id": "s2", "text": "relaxed fit"}],
         "seller_allowlist": None,
         "expires_at": "2026-10-11T08:00:00Z",
     }
     assert canonical_hash(signed) == (
-        "sha256:038bf558eb91877dfa3776de7a6ae5efe85124e3f9028096c67b8283d08528a3"
+        "sha256:88dbabe40153f9da36ec3d42c246b44fc8acdb3e58b0c7affd2142c4c3e0bef2"
     )
 
 
