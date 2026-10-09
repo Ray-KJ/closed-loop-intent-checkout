@@ -119,21 +119,25 @@ Shapes, lifecycle and endpoints: [`docs/contracts.md`](docs/contracts.md). Why i
 
 ## Run it
 
-TODO once the skeleton exists. Target:
-
 ```bash
-cp .env.example .env              # add keys; .env is never committed
+cp .env.example .env              # target: add keys; .env is never committed
 
-# database: Postgres + pgvector in Docker (the only containerised part)
+# database, one-time: Postgres + pgvector in Docker (the only containerised part)
 docker run -d --name checkout-db -p 5432:5432 -e POSTGRES_PASSWORD=dev pgvector/pgvector:pg16
+docker exec checkout-db createdb -U postgres checkout
 
 python data/scripts/fetch_hm.py   # downloads the dataset locally (not committed)
 
+# Core, one-time: local config (dev-only password, not a secret), dependencies, schema
+cd core && cp .env.example .env && uv sync && uv run alembic upgrade head
+
 # each in its own terminal
-uvicorn core.main:app --reload --port 8000
+uv run uvicorn core.app:app --reload --port 8000   # from core/
 uvicorn llm.main:app --reload --port 8001
 cd frontend && npm install && npm run dev
 ```
+
+The dataset script, the LLM service and the frontend aren't built yet; the database and Core lines work today.
 
 Why only the database runs in Docker: [`docs/decisions.md`](docs/decisions.md) D21.
 

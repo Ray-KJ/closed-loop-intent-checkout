@@ -155,6 +155,7 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
 | GET | `/orders/{id}` | order + escrow status |
 | POST | `/orders/{id}/ship` | demo simulator: mark shipped |
 | POST | `/orders/{id}/deliver` | demo simulator: `{matches: bool}` → release or dispute |
+| GET | `/health` | runs `SELECT 1` against Core's database. Reachable: 200 `{"status": "ok", "database": "reachable"}`. Unreachable: 503 `{"status": "error", "database": "unreachable"}`, within about 3 s (connect timeout and pool wait are both 3 s). No auth, no business data |
 
 The OpenAPI spec FastAPI generates is the source of truth once code exists; this table is the plan it must match. The frontend generates its TypeScript types from it.
 
