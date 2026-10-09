@@ -1,64 +1,19 @@
 # Proposed contract changes (from Core build)
 
+Proposals moved into PR #2 (docs/design, up to bf5e4e7) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C15.
+
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
-Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while building Core. Items tagged [accepted] are applied to `docs/contracts.md` on `docs/design`, in the commit named under each; the rest are for the team to accept, change or reject in the PR #2 review. Status tags: [draft] not yet agreed by the Core owner · [proposed] owner agrees, for the team · [accepted] · [rejected] · [open] undecided.
+Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while building Core. Each item is for the team to accept, change or reject in the PR #2 review. Status tags: [draft] not yet agreed by the Core owner · [proposed] owner agrees, for the team · [accepted] · [rejected] · [open] undecided.
 
 ## Open decisions
 
 | Decision | Options | Recommendation | Blocks |
 |---|---|---|---|
-| [open] Money model | Wallet + own ledger (D11/D12) / card hold per order (frontend prototype) | Ledger: the PRD thesis (prd.md:15) claims the platform holds the money, and escrow is what makes the stablecoin stretch possible. Atomicity is a minor argument with holds (a failed checkout just cancels the hold). Owner deciding. | Core step 2, Frontend-Core freeze |
+| [proposed] Money model | Wallet + own ledger (D11/D12) / card hold per order (frontend prototype) | Decided by the Core owner 2026-10-09: wallet + own ledger (D11/D12), for the team on 9 Oct | Core step 2, Frontend-Core freeze |
 | [open] C8 (K-pop scenario) | Add / leave out | Add: needed for requests like "dark colours, I'm 170/70" | The K-pop demo scenario |
-| [open] Frontend prototype alignment | Catalog: DummyJSON beauty / H&M; manual cart checkout: keep / cut | H&M (D18, C6); cut the manual cart unless the team wants it in scope. Its two agent modes already match the PRD | Frontend build against the contract |
+| [open] Frontend prototype alignment | Catalog: DummyJSON beauty / H&M; manual cart checkout: keep / cut | H&M (D18, D24); cut the manual cart unless the team wants it in scope. Its two agent modes already match the PRD | Frontend build against the contract |
 | [open] Dataset ownership | Who downloads and imports; who generates traps | Core owner imports (writes Core's tables); LLM owner generates traps | 10 Oct "dataset imported" milestone |
-
-## C1. Passkey challenge: which bytes? [accepted]
-
-**Gap.** §1 says the challenge is `sha256(canonical({...}))`, and Conventions says hashes are written as `"sha256:<hex>"`. WebAuthn takes the challenge as raw bytes, so the frontend and Core must agree whether those bytes are the 32-byte digest or the UTF-8 text `sha256:9c1e...`. If they disagree, every signature fails verification.
-**Proposal.** The challenge is the raw 32-byte digest (base64url inside `clientDataJSON`, as WebAuthn does already). The `"sha256:<hex>"` form is for storage and display only.
-**Affects.** Frontend (passes the challenge to `navigator.credentials.get`), Core (verifies).
-**Applied** in `10d898b` (Conventions, §1) and `1ef668f` (§5 `/approve-cart`).
-
-## C2. Times inside hashed payloads need one exact string format [accepted]
-
-**Gap.** "ISO 8601 in UTC" allows `2026-10-11T08:00:00Z`, `2026-10-11T08:00:00.000Z` and `2026-10-11T08:00:00+00:00`. All mean the same moment but hash differently. `expires_at` is part of the signed mandate: if Core stores it as a Postgres timestamp and re-renders it with Python's `isoformat()` (which writes `+00:00`), the recomputed challenge no longer matches what the user signed.
-**Proposal.** Every time in a hashed or signed payload is written exactly `YYYY-MM-DDTHH:MM:SSZ`: second precision, literal `Z`. Core keeps the signed payload's strings as signed, or renders times with one shared formatter.
-**Affects.** Core (mandate storage, challenge recomputation), Frontend (any time it sends inside a mandate edit).
-**Applied** in `10d898b` (Conventions) and `1ef668f` (§1 `expires_at`).
-
-## C3. Numbers in hashed payloads: integers only, within ±(2^53 − 1) [accepted]
-
-**Gap.** Conventions forbids floats for money but says nothing about numbers in hashed payloads generally. RFC 8785 allows floats, and formats them in a way that is easy to get subtly wrong across languages; integers above 2^53 silently lose precision in JavaScript.
-**Proposal.** Add to Conventions: numbers in any hashed or signed payload are integers within ±(2^53 − 1). Core's helper (`core/src/core/canonical.py`) already rejects anything else, naming the field (`float 49.99 at $.items[0].unit_price`).
-**Affects.** Anyone adding a field to the mandate or cart shapes.
-**Applied** in `10d898b` (Conventions).
-
-## C4. Clarify "keys sorted", and publish reference hashes [draft]
-
-**Gap.** "Keys sorted" reads like ordinary sorting. RFC 8785 sorts by UTF-16 code units, which differs from Python's `sort_keys=True` and from code-point order once keys are non-ASCII. RFC 8785 also does not normalize unicode, so a precomposed `é` and `e` + combining accent hash differently.
-**Proposal.** Reword to "keys sorted by UTF-16 code units, per RFC 8785; use a JCS library (Python `rfc8785`, JS `canonicalize`), never `sort_keys`." Add two reference vectors so every component can test its hashing against the same values:
-- §2 example cart → `sha256:6b88e71b7ee718828711c0ea441b0887732e4538a3e9afc18d511dcbbf87e225`
-- §1 example mandate, signed fields only → `sha256:88dbabe40153f9da36ec3d42c246b44fc8acdb3e58b0c7affd2142c4c3e0bef2`
-
-(Computed with `sha256sum` over the hand-written canonical strings; the same values are asserted in `core/tests/test_canonical.py`.)
-
-## C5. Soft-constraint examples: material and fit, not care [accepted]
-
-**Gap.** The contract (§1), PRD scope paragraph and README use "machine washable" as the example soft constraint. A fit check of H&M `articles.csv` found care instructions in 0.0% of garment descriptions (the one regex hit was a false positive about a microplastics laundry bag). The judge must quote catalog text, so this constraint can only ever come back `exception`.
-**Proposal.** Switch the examples to what the text supports: material (mentioned in 71% of garments; T-shirt 90%, Trousers 72%) and fit or cut (77% of Trousers), e.g. "navy cotton joggers, size M, under $60, relaxed fit". Do not generate care text: the judge would then grade our own wording, the weakness D18 gives for rejecting synthetic data, and the eval would flatter itself. Care requests stay unsupported and should show as `exception`, which is honest.
-**Affects.** contracts.md §1 example (`soft` s2), PRD scope paragraph, README examples, trap generation (LLM owner).
-**Applied** in `10d898b` (§1, §3 and §7 examples).
-
-## C6. Catalog scope from the fit check (refines D18) [proposed]
-
-**Proposal.** Three categories, adults only, label noise filtered:
-- `product_type_name` in Trousers, T-shirt, Dress; `index_group_name` in Ladieswear, Menswear, Divided. Baby/Children is out (1,648 of 4,701 Trousers products) because it needs a different size set.
-- Drop rows whose description opens as another garment (3.0% of adult Trousers: jumpsuits, leggings, dungarees, shorts; 0.5% of Dress). The dropped list goes to the LLM owner as candidate traps, so traps stay deliberate and labelled (D18).
-- Sample down to D18's 300-1,000 products; supply is ample (adult Trousers alone: 2,890).
-
-**Finding that shapes traps.** Every colour variant of a product shares one description (100% of multi-colour products). Colour near-misses are therefore caught only by the hard `color` check, never by the judge; soft near-misses (cotton vs cotton blend) must come from different products with similar wording.
-**Affects.** Import script, trap generation, D18 (append a refining entry once agreed).
 
 ## C7. Several products from one seller per cart [proposed]
 
@@ -80,54 +35,3 @@ Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while bu
 - The generated layer adds a size chart per product type (height and weight ranges to XS-XL). `/parse` turns "170/70" into a size and shows it in the mandate ("size M, from 170 cm / 70 kg"), so the user signs the size, not the measurements.
 - The style itself ("K-pop look") is never checked. The agent turns it into concrete fit and cut words that real descriptions use (relaxed fit, dropped shoulder, wide leg), and the user approves that version. Note: only 12.4% of Menswear descriptions use such words, so matches will be few.
 **Affects.** contracts.md §1 (`hard`), the generated layer, `/parse` (LLM owner), the open size item in "Open before the freeze".
-
-## C9. Expiry boundary: the exact instant is expired [accepted]
-
-**Gap.** §4 moves a mandate to EXPIRED when "`expires_at` passes", without saying whether the exact instant `now == expires_at` counts as expired. Core's gate and transition function (D16) and any frontend countdown must agree, or a checkout at that second is allowed by one and refused by the other.
-**Proposal.** `now >= expires_at` is expired: the check fails closed at the exact instant. Core's checkout gate (`core/src/core/checkout_gate.py`) already does this; the proposal asks the contract to say so.
-**Affects.** Core (the checkout gate and the transition function, D16), Frontend (any countdown it shows).
-**Applied** in `1ef668f` (§4 EXPIRED row; D22).
-
-## C10. Checkout's verdict must be for this cart [accepted]
-
-**Gap.** §4 requires `overall = pass` at autonomous checkout, but not that the verdict is for the cart being paid for. Read literally, a pass verdict for cart A would authorize paying for cart B.
-**Proposal.** Checkout requires the verdict's `intent_id` to equal the mandate's, and its `cart_hash` to equal the hash Core recomputes from the cart being paid for. Otherwise checkout is rejected. Core's checkout gate already does this; the proposal asks the contract to say so.
-**Affects.** Core.
-**Applied** in `1ef668f` (§4 Checkout).
-
-## C11. Shape of a confirm-mode approval [accepted]
-
-**Gap.** §4 says confirm-mode checkout needs "a valid passkey approval of this exact cart", and §5's `/approve-cart` takes a passkey assertion over the cart hash. Neither section defines the record that checkout reads afterwards, so checkout has nothing to check.
-**Proposal, for the team to decide.**
-- A stored approval record `{intent_id, cart_hash, credential_id, approved_at}`, written only after the assertion has been verified.
-- Also open: whether checkout needs a separate approval check at all, given that `/approve-cart` is what writes `checkout_hash` in confirm mode. If only a verified approval can write `checkout_hash`, the hash comparison may already be the approval check.
-- The passkey challenge bytes are covered by C1.
-
-Nothing here is implemented. Core's checkout gate rejects every confirm-mode mandate that reaches the mode check with `confirm_not_implemented` until this is decided.
-**Affects.** Core (the gate's confirm branch, `/approve-cart`), Frontend (the approval call).
-**Applied** in `1ef668f`, as the stored approval record, which also keeps the raw assertion (§4 approval record, §5 `/approve-cart`; D23).
-
-## C12. FULFILLING does not expire [accepted]
-
-**Gap.** §4 lets "any non-terminal" state move to EXPIRED, which includes FULFILLING. A FULFILLING mandate has money in escrow. If it expires, it becomes terminal, so FULFILLING → COMPLETED, FAILED and REVOKED are all rejected afterwards, and no lifecycle move can ever release or refund that escrow. With the proposed 24-hour expiry, any delivery that takes longer than a day would strand the money. D16's own reason ("no window where an expired mandate can still be paid") is about payment, and a FULFILLING mandate has already paid.
-**Proposal.** Expiry applies to DRAFT, REGISTERED and APPROVED only. After checkout, delivery and disputes decide the outcome.
-
-Core's lifecycle (`core/src/core/lifecycle.py`) already builds this, ahead of the contract, by the Core owner's call: FULFILLING → EXPIRED is rejected as `not_allowed`, and a FULFILLING mandate's `expires_at` is not checked. If the team rejects this proposal, Core changes back by adding FULFILLING to `EXPIRING_STATES` and replacing `test_fulfilling_does_not_expire`.
-**Affects.** Core (lifecycle), contracts §4 EXPIRED row.
-**Applied** in `1ef668f` (§4 EXPIRED row; D22).
-
-## C13. Revoking an expired mandate [accepted]
-
-**Gap.** §4 and §5 don't say what `/revoke` reports when the mandate has expired but its stored status hasn't caught up (D16: no timer, so the database still says e.g. APPROVED).
-**Proposal.** The lifecycle reports a rejection with reason `expired`, and the mandate moves to EXPIRED, logged with actor `platform_ops`, not REVOKED by the user. The endpoint returns the mandate's new status, EXPIRED, without treating it as an error, because what the user wanted (no payment can happen) is true. The frontend shows "this request had already expired".
-**Affects.** Core (`/revoke`), Frontend (revoke result).
-**Applied** in `1ef668f` (§5 `/revoke`).
-
-## C14. Health route [accepted]
-
-**Gap.** §5 lists no health route. Core's skeleton adds `GET /health`, and because the frontend's types are generated from Core's OpenAPI spec (D3), its response shape reaches the frontend whether or not the contract names it.
-**Proposal.** Add to §5, Frontend ↔ Core: `GET /health` runs `SELECT 1` against Core's database. Reachable: 200 `{"status": "ok", "database": "reachable"}`. Unreachable: 503 `{"status": "error", "database": "unreachable"}`, within about 3 s (connect timeout and pool wait are both 3 s). No auth, no business data.
-
-Core's skeleton (`core/src/core/routes/health.py`) already builds this shape. If the team names it differently, Core changes the one model there and its two tests.
-**Affects.** Contracts §5, Core (`/health`), Frontend (generated types; a "backend down" banner if wanted).
-**Applied** in `bf5e4e7` (§5).
