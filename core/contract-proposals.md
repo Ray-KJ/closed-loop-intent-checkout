@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to bf5e4e7) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C16.
+Proposals moved into PR #2 (docs/design, up to bf5e4e7) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C17.
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -50,3 +50,12 @@ Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while bu
 - `category` and `color` are exact, case-sensitive H&M values (`product_type_name`, `colour_group_name`), the same values the rule engine checks. A category outside D24's three is a 422 (FastAPI's default body); a colour no variant has is a 422 with `{"detail": {"field": "color", "allowed": [...]}}`, so the agent can correct it on its next step instead of reading an empty result as "no such product". Sizes stay unchecked while sizes are [open].
 - `q` is English full-text over `prod_name` and `detail_desc`, every word required. A stop-word-only `q` matches nothing, and any word not in the text (such as "navy") empties the result, so the agent prompt should put colour, size and price in their own fields and use `q` only for listing words.
 **Affects.** contracts.md §5 (`search` proposal and `/catalog/search`), the agent prompt (LLM owner), the frontend search.
+
+## C16. A `seed` account for the demo balance [draft]
+
+**Gap.** D11 makes a seeded wallet balance the demo fallback when Stripe is not used, but §6's account list (`wallet:<user_id>`, `escrow`, `seller:<seller_id>`, `stripe_in`) has no source for that money, and D12's invariant ("all balances sum to total top-ups") counts only Stripe top-ups. Booking seeds from `stripe_in` would make the dispute history show a demo seed as a Stripe top-up.
+**Proposal.** What Core builds on `core/payment`:
+- A `seed` account in §6's account list, and a `seed` transfer kind next to `credit` (Stripe top-up), `hold`, `release` and `refund`. A seed moves `seed → wallet:<user_id>`; a top-up moves `stripe_in → wallet:<user_id>`.
+- Seeds and top-ups share one idempotency-key space; replaying a key with a different kind, wallet or amount is refused (`idempotency_key_reused`).
+- D12's invariant restated as "all balances sum to total top-ups plus total seeds". In signed form, which Core tests: every transfer's two entries sum to 0, so all entries together sum to 0, with `stripe_in` and `seed` carrying the negative side.
+**Affects.** contracts.md §6, decisions D12.
