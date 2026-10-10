@@ -201,7 +201,8 @@ def test_search_q_ranks_by_relevance(catalog_conn):
 def test_search_caps_products_not_rows(catalog_conn):
     extra = [f"prd_0000{n}" for n in range(101, 122)]
     # Inserted in reverse ID order, so scan order disagrees with ID order; the cap keeps
-    # products by their ranked position (pos <= limit), not by the order rows arrive (rule: cap, D10).
+    # products by their ranked position (pos <= limit), not by the order rows arrive
+    # (rule: cap, D10).
     for product_id in reversed(extra):
         _product(catalog_conn, product_id)
         n = product_id[-3:]
