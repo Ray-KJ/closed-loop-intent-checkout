@@ -104,7 +104,7 @@ def _search_query(filters: SearchFilters) -> tuple[sql.Composed, dict]:
         ("p.product_id", True),  # rule: id_order
     ]
     picked_tail = [
-        "ORDER BY pos",
+        "ORDER BY pos",  # rule: rank_before_cap
         "LIMIT %(limit)s",  # rule: cap
     ]
     row_order = [

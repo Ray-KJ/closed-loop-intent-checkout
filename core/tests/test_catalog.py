@@ -200,7 +200,8 @@ def test_search_q_ranks_by_relevance(catalog_conn):
 
 def test_search_caps_products_not_rows(catalog_conn):
     extra = [f"prd_0000{n}" for n in range(101, 122)]
-    for product_id in extra:
+    # Inserted in reverse ID order, so the cap must sort before it cuts (D23).
+    for product_id in reversed(extra):
         _product(catalog_conn, product_id)
         n = product_id[-3:]
         _variant(catalog_conn, f"var_0000{n}001_M", product_id)
@@ -334,6 +335,18 @@ def test_color_vocab_includes_out_of_stock_colours(catalog_conn):
     with pytest.raises(UnknownFilterValueError) as e:
         _search(catalog_conn, color="Navy")
     assert e.value.allowed == ["Black", "Dark Blue", "Red", "White"]
+
+
+def test_search_empty_catalog_rejects_color(catalog_conn):
+    assert _ids(_search(catalog_conn, color="Black")) == [P1]
+
+    # A missing catalog fails loudly instead of looking like "no matches" (Q5).
+    catalog_conn.execute("TRUNCATE variants")
+    assert catalog_conn.execute("SELECT count(*) FROM variants").fetchone()[0] == 0
+    with pytest.raises(UnknownFilterValueError) as e:
+        _search(catalog_conn, color="Black")
+    assert e.value.field == "color"
+    assert e.value.allowed == []
 
 
 def test_search_route_reports_unknown_color(catalog_conn, client):
