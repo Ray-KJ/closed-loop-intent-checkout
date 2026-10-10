@@ -42,6 +42,7 @@ Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while bu
 **Proposal.** What Core builds on `core/catalog-search`:
 - Output: `{"products": [{product_id, prod_name, category, detail_desc, seller_id, variants: [{variant_id, color, size, price}]}]}`. `price` is integer cents from the database; stock is not exposed. A product carries only its matching variants.
 - At most 20 products (products, not variants), ordered by relevance (`ts_rank`) when `q` is given, then by `product_id`; variants by `variant_id`. No paging or `limit` parameter.
+- Tie order: ties break on `product_id`, then `variant_id`, both text. IDs are fixed-format ASCII (`prd_` + 7-digit H&M code; `var_` + 10 digits + size), so `C` and `en_US.UTF-8` give the same order. If the ID format ever changes, sort with `COLLATE "C"` so the 20-product cut stays the same on every database.
 - Only variants with stock > 0 are returned. Every given filter must hold on the same variant, so "Black, size M" never matches a product that is Black only in S.
 - `max_price` is inclusive (`price <= max_price`) and must be >= 0.
 - A blank or whitespace-only value means "no filter".
