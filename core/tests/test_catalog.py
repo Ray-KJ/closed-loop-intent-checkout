@@ -324,6 +324,18 @@ def test_search_rejects_unknown_color(catalog_conn):
         assert e.value.allowed == ["Black", "Dark Blue", "White"]
 
 
+def test_color_vocab_includes_out_of_stock_colours(catalog_conn):
+    catalog_conn.execute(INSERT_VARIANT, ("var_0000001003_M", P1, "Red", "M", 4999, 0))
+    rows = catalog_conn.execute("SELECT stock FROM variants WHERE color = 'Red'").fetchall()
+    assert rows == [(0,)]
+
+    # A colour that exists only out of stock is known: an empty result, not an error.
+    assert _search(catalog_conn, color="Red") == []
+    with pytest.raises(UnknownFilterValueError) as e:
+        _search(catalog_conn, color="Navy")
+    assert e.value.allowed == ["Black", "Dark Blue", "Red", "White"]
+
+
 def test_search_route_reports_unknown_color(catalog_conn, client):
     ok = client.get("/catalog/search?color=White")
     assert ok.status_code == 200

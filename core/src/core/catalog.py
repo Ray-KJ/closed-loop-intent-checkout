@@ -74,7 +74,8 @@ def _check_color(conn: psycopg.Connection, color: str | None) -> None:
     """Raise UnknownFilterValueError unless color is a colour some variant has, in stock or not."""
     if color is None:
         return
-    known = {row[0] for row in conn.execute("SELECT DISTINCT color FROM variants")}
+    rows = conn.execute("SELECT DISTINCT color FROM variants")  # rule: color_any_stock
+    known = {row[0] for row in rows}
     if color not in known:
         raise UnknownFilterValueError("color", sorted(known))
 
