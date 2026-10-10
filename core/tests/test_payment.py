@@ -107,28 +107,23 @@ def test_every_movement_writes_entries_that_sum_to_zero(conn):
         [buyer_acct, seller_acct],
     ) == 0
 
-    with conn.transaction():
-        credit = credit_wallet(conn, buyer, 10000, idempotency_key=_id("key"))
-    with conn.transaction():
-        seed = seed_wallet(conn, buyer, 5000, idempotency_key=_id("key"))
-    hold_a = _hold(conn, a, buyer, seller, 3000)
-    hold_b = _hold(conn, b, buyer, seller, 2000)
-    rel = _settle(conn, release, a)
-    ref = _settle(conn, refund, b)
-
-    expected = {
-        credit: ("stripe_in", buyer_acct, 10000),
-        seed: ("seed", buyer_acct, 5000),
-        hold_a: (buyer_acct, ESCROW, 3000),
-        hold_b: (buyer_acct, ESCROW, 2000),
-        rel: (ESCROW, seller_acct, 3000),
-        ref: (ESCROW, buyer_acct, 2000),
-    }
-    for transfer_id, (source, destination, amount) in expected.items():
+    def check(transfer_id, source, destination, amount):
+        # Checked right after each movement, so a missing leg shows on the first transfer.
         entries = _entries(conn, transfer_id)
         assert len(entries) == 2, (transfer_id, entries)
         assert sum(e[1] for e in entries) == 0
         assert entries == [(source, -amount), (destination, amount)]
+
+    with conn.transaction():
+        credit = credit_wallet(conn, buyer, 10000, idempotency_key=_id("key"))
+    check(credit, "stripe_in", buyer_acct, 10000)
+    with conn.transaction():
+        seed = seed_wallet(conn, buyer, 5000, idempotency_key=_id("key"))
+    check(seed, "seed", buyer_acct, 5000)
+    check(_hold(conn, a, buyer, seller, 3000), buyer_acct, ESCROW, 3000)
+    check(_hold(conn, b, buyer, seller, 2000), buyer_acct, ESCROW, 2000)
+    check(_settle(conn, release, a), ESCROW, seller_acct, 3000)
+    check(_settle(conn, refund, b), ESCROW, buyer_acct, 2000)
 
     assert _count(conn, "SELECT coalesce(sum(amount), 0) FROM ledger_entries", []) == 0
 

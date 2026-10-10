@@ -45,6 +45,8 @@ _INSERT_HOLD = (
 _LOCK_HOLD = (
     "SELECT buyer_user_id, seller_id, amount FROM escrow_holds WHERE order_id = %s FOR UPDATE"
 )
+# The §6 escrow status each settlement kind leaves behind.
+_SETTLED_STATUS = {"release": "RELEASED", "refund": "REFUNDED"}
 _SETTLEMENT = (
     "SELECT kind FROM ledger_transfers WHERE order_id = %s AND kind IN ('release', 'refund')"
 )
@@ -95,7 +97,7 @@ def escrow_status(conn: Connection, order_id: str) -> str | None:
     """
     if conn.execute("SELECT 1 FROM escrow_holds WHERE order_id = %s", [order_id]).fetchone():
         row = conn.execute(_SETTLEMENT, [order_id]).fetchone()
-        return row[0].upper() if row else "HELD"
+        return _SETTLED_STATUS[row[0]] if row else "HELD"
     return None
 
 
