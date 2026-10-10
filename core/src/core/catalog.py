@@ -81,7 +81,7 @@ def _check_color(conn: psycopg.Connection, color: str | None) -> None:
 
 
 def _search_query(filters: SearchFilters) -> tuple[sql.Composed, dict]:
-    """One statement: matching variants, then their products ranked and capped, then joined."""
+    """One statement: matching variants, then their products ranked, then joined and capped."""
     params = {
         "q": filters.q,
         "category": filters.category,
@@ -103,9 +103,8 @@ def _search_query(filters: SearchFilters) -> tuple[sql.Composed, dict]:
         ("ts_rank(p.search, plainto_tsquery('english', %(q)s)) DESC", has_q),  # rule: rank
         ("p.product_id", True),  # rule: id_order
     ]
-    picked_tail = [
-        "ORDER BY pos",  # rule: rank_before_cap
-        "LIMIT %(limit)s",  # rule: cap
+    kept = [  # the cap reads the ranked position, so plan order can't pick the 20
+        "picked.pos <= %(limit)s",  # rule: cap
     ]
     row_order = [
         "picked.pos",
@@ -126,17 +125,17 @@ def _search_query(filters: SearchFilters) -> tuple[sql.Composed, dict]:
                    row_number() OVER ({over}) AS pos
             FROM products p
             WHERE p.product_id IN (SELECT product_id FROM matching)
-            {picked_tail}
         )
         SELECT picked.product_id, picked.prod_name, picked.category, picked.detail_desc,
                picked.seller_id, m.variant_id, m.color, m.size, m.price
         FROM picked JOIN matching m ON m.product_id = picked.product_id
+        WHERE {kept}
         ORDER BY {row_order}
         """
     ).format(
         where=sql.SQL(" AND ").join(where) if where else sql.SQL("TRUE"),
         over=over,
-        picked_tail=sql.SQL(" ").join(sql.SQL(t) for t in picked_tail),
+        kept=sql.SQL(" AND ").join(sql.SQL(t) for t in kept) if kept else sql.SQL("TRUE"),
         row_order=sql.SQL(", ").join(sql.SQL(t) for t in row_order),
     )
     return query, params
