@@ -33,11 +33,13 @@ _INSERT_ENTRY = "INSERT INTO ledger_entries (transfer_id, account, amount) VALUE
 _CREATE_WALLET = "INSERT INTO wallets (user_id) VALUES (%s) ON CONFLICT DO NOTHING"
 _LOCK_WALLET = "SELECT user_id FROM wallets WHERE user_id = %s FOR UPDATE"  # rule: wallet_lock
 # The stored transfer for a key, with its credited (positive) entry.
-_FIND_KEY = (
+_FIND_KEY = sql.SQL(
     "SELECT t.transfer_id, t.kind, e.account, e.amount FROM ledger_transfers t"
-    " LEFT JOIN ledger_entries e ON e.transfer_id = t.transfer_id AND e.amount > 0"
-    " WHERE t.idempotency_key = %s"
+    " LEFT JOIN ledger_entries e ON e.transfer_id = t.transfer_id"
 )
+_FIND_KEY += sql.SQL(" AND e.amount > 0")  # rule: replay_credited_leg
+# Without the filter above, the debit leg sorts first, so a replay can never match by luck.
+_FIND_KEY += sql.SQL(" WHERE t.idempotency_key = %s ORDER BY e.amount")
 _INSERT_HOLD = (
     "INSERT INTO escrow_holds (order_id, buyer_user_id, seller_id, amount, transfer_id)"
     " VALUES (%s, %s, %s, %s, %s)"
@@ -47,9 +49,8 @@ _LOCK_HOLD = (
 )
 # The §6 escrow status each settlement kind leaves behind.
 _SETTLED_STATUS = {"release": "RELEASED", "refund": "REFUNDED"}
-_SETTLEMENT = (
-    "SELECT kind FROM ledger_transfers WHERE order_id = %s AND kind IN ('release', 'refund')"
-)
+_SETTLEMENT = sql.SQL("SELECT kind FROM ledger_transfers WHERE order_id = %s")
+_SETTLEMENT += sql.SQL(" AND kind IN ('release', 'refund')")  # rule: settlement_kinds
 
 
 class Reason(StrEnum):
@@ -139,7 +140,11 @@ def _replay(existing: tuple, kind: str, user_id: str, amount: int) -> int:
     be replayed as a top-up.
     """
     transfer_id, stored_kind, account, stored_amount = existing
-    if (stored_kind, account, stored_amount) != (kind, wallet_account(user_id), amount):
+    if stored_kind != kind:  # rule: replay_same_kind
+        raise PaymentRejected(Reason.IDEMPOTENCY_KEY_REUSED)
+    if stored_amount != amount:  # rule: replay_same_amount
+        raise PaymentRejected(Reason.IDEMPOTENCY_KEY_REUSED)
+    if account != wallet_account(user_id):  # rule: replay_same_wallet
         raise PaymentRejected(Reason.IDEMPOTENCY_KEY_REUSED)
     return transfer_id
 
@@ -203,7 +208,7 @@ def _settle(conn: Connection, order_id: str, kind: str) -> int:
     """Move the whole held amount out of escrow, once per order: release or refund."""
     require_transaction(conn)  # rule: settle_in_transaction
     row = conn.execute(_LOCK_HOLD, [order_id]).fetchone()
-    if row is None:
+    if row is None:  # rule: settle_needs_hold
         raise PaymentRejected(Reason.NOT_HELD)
     if _settled(conn, order_id):  # rule: settle_once
         raise PaymentRejected(Reason.ALREADY_SETTLED)

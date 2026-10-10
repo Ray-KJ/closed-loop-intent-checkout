@@ -451,3 +451,24 @@ def test_amounts_must_be_positive_integer_cents(conn):
         assert _keyed(conn, key) == 0
     assert wallet_balance(conn, user) == 5000
     assert escrow_status(conn, a) is None
+
+
+def test_key_reused_for_another_wallet_is_refused(conn):
+    a, b = _id("usr"), _id("usr")
+    k = _id("key")
+    assert wallet_balance(conn, a) == 0
+    assert wallet_balance(conn, b) == 0
+    assert _keyed(conn, k) == 0
+
+    with conn.transaction():
+        credit_wallet(conn, a, 5000, idempotency_key=k)
+
+    # Same kind and amount: only the wallet differs.
+    with pytest.raises(PaymentRejected) as e:
+        with conn.transaction():
+            credit_wallet(conn, b, 5000, idempotency_key=k)
+    assert e.value.reason == Reason.IDEMPOTENCY_KEY_REUSED
+
+    assert wallet_balance(conn, b) == 0
+    assert wallet_balance(conn, a) == 5000
+    assert _keyed(conn, k) == 1
