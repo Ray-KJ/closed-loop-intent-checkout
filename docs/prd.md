@@ -1,6 +1,6 @@
 # Closed-Loop Intent Checkout — scope + PRD
 
-Status: v2, agreed direction (2026-09-16), updated 2026-10-04 with the payment, catalog and milestone decisions. Still open: the decision thresholds in the experiments table. Where this file and [`decisions.md`](decisions.md) or [`contracts.md`](contracts.md) differ, those two win: this file says what and why, they say how.
+Status: v2, agreed direction (2026-09-16), updated 2026-10-04 with the payment, catalog and milestone decisions, and 2026-10-12 with multi-item carts (C7, D25). Still open: the decision thresholds in the experiments table. Where this file and [`decisions.md`](decisions.md) or [`contracts.md`](contracts.md) differ, those two win: this file says what and why, they say how.
 
 ---
 
@@ -16,7 +16,7 @@ We build a closed-loop marketplace with its own in-app wallet, where a shopper c
 
 **Problem.** An agent that meets four of five constraints still buys the wrong product. One benchmark reports 29% wrong-product purchases without intent enforcement (100 intents, two agents, a vendor's own figure; to be replicated, not cited) [2]. In a closed loop, the platform eats the return and loses the shopper's willingness to delegate.
 
-**User.** A consumer on the marketplace delegating a single-product purchase. Secondary: the platform's dispute desk.
+**User.** A consumer on the marketplace delegating a purchase of up to three items from one seller. Secondary: the platform's dispute desk.
 
 **Core flow.**
 1. Intent capture: natural language becomes a structured mandate, which the user reviews.
@@ -30,7 +30,7 @@ We build a closed-loop marketplace with its own in-app wallet, where a shopper c
 
 | Component | Spec |
 |---|---|
-| Mandate | `intent_id`, `user_id`, `raw_request`, hard constraints (`max_price`, `category`, `size`, `color`, `qty`), soft constraints (free-text attributes), `seller_allowlist`, `expires_at`, `mode` (confirm-before-pay / autonomous), `signature` (passkey), `checkout_hash`, `status` |
+| Mandate | `intent_id`, `user_id`, `raw_request`, 1 to 3 item slots, each with hard constraints (`max_price` per unit, `category`, `size`, `color`, `qty`) and soft constraints (free-text attributes), `max_total` for the whole cart, `seller_allowlist`, `expires_at`, `mode` (confirm-before-pay / autonomous), `signature` (passkey), `checkout_hash`, `status` |
 | Intent lifecycle | DRAFT → REGISTERED → APPROVED (signed) → FULFILLING → COMPLETED / COMPLETED_WITH_EXCEPTIONS / FAILED / REVOKED / EXPIRED. Every transition is logged; the record can't be changed after signing (tamper-evident). **Terminal states** (COMPLETED, COMPLETED_WITH_EXCEPTIONS, FAILED, REVOKED, EXPIRED) never transition again, and no payment is accepted under a terminal mandate. |
 | Intent check | Hard constraints are checked in code. Soft constraints go to an LLM judge that must quote catalog text. Output is a per-constraint verdict plus the evidence. The judge is checked against human labels. **Role by mode:** a gate in autonomous mode; a reviewing aid in confirm-before-pay mode, where the human approves. |
 | Checkout binding | When a cart passes the check (autonomous) or the user approves it (confirm-before-pay), the hash of that cart (items, seller, amount) is written to `checkout_hash`. Payment is rejected if the cart being paid for hashes differently. |
