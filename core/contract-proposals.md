@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to bf5e4e7) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C17.
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C17.
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -10,31 +10,16 @@ Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while bu
 
 | Decision | Options | Recommendation | Blocks |
 |---|---|---|---|
-| [proposed] Money model | Wallet + own ledger (D11/D12) / card hold per order (frontend prototype) | Decided by the Core owner 2026-10-09: wallet + own ledger (D11/D12), for the team on 9 Oct | Core step 2, Frontend-Core freeze |
-| [open] C8 (K-pop scenario) | Add / leave out | Add: needed for requests like "dark colours, I'm 170/70" | The K-pop demo scenario |
+| [open] C8 size half (K-pop scenario) | Add / leave out | Add: needed for requests like "I'm 170/70" | The K-pop demo scenario |
 | [open] Frontend prototype alignment | Catalog: DummyJSON beauty / H&M; manual cart checkout: keep / cut | H&M (D18, D24); cut the manual cart unless the team wants it in scope. Its two agent modes already match the PRD | Frontend build against the contract |
 | [open] Dataset ownership | Who downloads and imports; who generates traps | Core owner imports (writes Core's tables); LLM owner generates traps | 10 Oct "dataset imported" milestone |
 
-## C7. Several products from one seller per cart [proposed]
+## C8. A size chart, for vague requests (size half) [draft]
 
-**Gap.** §2 allows one product per cart, and the mandate's `hard` block is one set of constraints (one category, one size, one `max_price`). An outfit ("trousers and a tee, about $100") can't be expressed: it needs constraints per item and a budget for the whole cart, and `max_price` doesn't say whether it is per item or total.
+**Gap.** A request like "I'm 170 cm / 70 kg, want a K-pop look, about $100" can't be written as a mandate: H&M has no sizes, so nothing turns height and weight into a size.
 **Proposal.**
-- `hard` becomes a list of item slots, each with its own `category`, `color`, `size`, `max_price` (per item) and `qty`, plus one mandate-level `max_total`. A single-product mandate is a list of one slot.
-- All items in a cart come from one seller, so a cart is still one order: one checkout, one escrow hold, one delivery, one dispute. Delivery and disputes are all-or-nothing for the order; no partial release or refund.
-- Each verdict names the slot it checks, so the review screen can show which item failed.
-- Several sellers per cart stays out of scope: it splits one intent into several orders, which the single lifecycle (§4) cannot represent, and needs partial escrow release.
-
-**Note.** "These items go together as one look" stays unverifiable by code or quote; only each item's own constraints are checked. The frontend prototype already shows "max per item" and "max total", so the UI is half-way there.
-**Affects.** contracts.md §1 (mandate `hard`), §2 (cart), §3 (verdicts), the generated layer (each seller must stock all three categories, or no seller can fill an outfit), `/parse` and the agent step (LLM owner).
-
-## C8. Colour families and a size chart, for vague requests [draft]
-
-**Gap.** A request like "I'm 170 cm / 70 kg, want a K-pop look, about $100, I prefer dark colours" can't be written as a mandate. `hard.color` takes one exact value, and H&M has no sizes, so nothing turns height and weight into a size.
-**Proposal.**
-- Let `color` take a list of allowed values, or add `colour_value`, which maps to H&M's `perceived_colour_value_name` (`Dark` covers 54% of Menswear rows). "Dark colours" then becomes `colour_value: "Dark"`.
 - The generated layer adds a size chart per product type (height and weight ranges to XS-XL). `/parse` turns "170/70" into a size and shows it in the mandate ("size M, from 170 cm / 70 kg"), so the user signs the size, not the measurements.
-- The style itself ("K-pop look") is never checked. The agent turns it into concrete fit and cut words that real descriptions use (relaxed fit, dropped shoulder, wide leg), and the user approves that version. Note: only 12.4% of Menswear descriptions use such words, so matches will be few.
-**Affects.** contracts.md §1 (`hard`), the generated layer, `/parse` (LLM owner), the open size item in "Open before the freeze".
+**Affects.** contracts.md §1 (`hard.size`), the generated layer, `/parse` (LLM owner), the open size item in "Open before the freeze".
 
 ## C15. Catalog search results [draft]
 

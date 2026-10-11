@@ -133,8 +133,9 @@ def test_cart_vector_from_contracts():
         "seller_id": "sel_03",
         "items": [
             {
-                "variant_id": "var_0108775015_M",
-                "product_id": "prd_0108775",
+                "slot": "slot1",
+                "variant_id": "var_0525500003_M",
+                "product_id": "prd_0525500",
                 "qty": 1,
                 "unit_price": 4999,
             }
@@ -143,7 +144,7 @@ def test_cart_vector_from_contracts():
         "currency": "SGD",
     }
     assert canonical_hash(cart) == (
-        "sha256:6b88e71b7ee718828711c0ea441b0887732e4538a3e9afc18d511dcbbf87e225"
+        "sha256:c99a2cc9be87064e560e49e007026819bca8bbb934cf74fa50299138e2ce60b9"
     )
 
 
@@ -152,19 +153,75 @@ def test_mandate_signed_fields_vector_from_contracts():
         "intent_id": "int_7f3a",
         "user_id": "usr_01",
         "mode": "autonomous",
-        "hard": {
-            "category": "Trousers",
-            "color": "Dark Blue",
-            "size": "M",
-            "max_price": 6000,
-            "qty": 1,
-        },
-        "soft": [{"id": "s1", "text": "cotton"}, {"id": "s2", "text": "relaxed fit"}],
+        "slots": [
+            {
+                "id": "slot1",
+                "hard": {
+                    "category": "Trousers",
+                    "color": ["Dark Blue"],
+                    "size": "M",
+                    "max_price": 6000,
+                    "qty": 1,
+                },
+                "soft": [{"id": "s1", "text": "cotton"}, {"id": "s2", "text": "relaxed fit"}],
+            }
+        ],
+        "max_total": None,
         "seller_allowlist": None,
         "expires_at": "2026-10-11T08:00:00Z",
     }
     assert canonical_hash(signed) == (
-        "sha256:88dbabe40153f9da36ec3d42c246b44fc8acdb3e58b0c7affd2142c4c3e0bef2"
+        "sha256:86b80bd58404f09406dee327dfbb0d639e8f0771fedfe6d5b6b889aad2685e88"
+    )
+
+
+# The section 1 two-slot outfit, signed fields only: the one vector with more than one slot.
+OUTFIT_SIGNED = {
+    "intent_id": "int_8b21",
+    "user_id": "usr_01",
+    "mode": "confirm",
+    "slots": [
+        {
+            "id": "slot1",
+            "hard": {
+                "category": "Trousers",
+                "color": ["Dark Blue"],
+                "size": "M",
+                "max_price": None,
+                "qty": 1,
+            },
+            "soft": [{"id": "s1", "text": "relaxed fit"}],
+        },
+        {
+            "id": "slot2",
+            "hard": {
+                "category": "T-shirt",
+                "color": ["Black"],
+                "size": "M",
+                "max_price": None,
+                "qty": 1,
+            },
+            "soft": [{"id": "s1", "text": "cotton"}],
+        },
+    ],
+    "max_total": 10000,
+    "seller_allowlist": ["sel_03", "sel_07"],
+    "expires_at": "2026-10-11T09:00:00Z",
+}
+
+
+def test_outfit_signed_fields_vector_from_contracts():
+    assert canonical_hash(OUTFIT_SIGNED) == (
+        "sha256:3b3fff0f0dff920404bd8d4e740f54d01af26878ecb2e38772bf72f6623c9ac7"
+    )
+
+
+def test_outfit_slot_order_changes_the_hash():
+    # `slots` is a sequence (contracts Conventions): the same slots in another order are a
+    # different mandate, so a component that reorders arrays fails this vector.
+    reversed_slots = {**OUTFIT_SIGNED, "slots": OUTFIT_SIGNED["slots"][::-1]}
+    assert canonical_hash(reversed_slots) == (
+        "sha256:0cc03c0f0e72b07025cba3fe8b077550842cfeecfca21e00b6c3b5fcea99d17b"
     )
 
 
