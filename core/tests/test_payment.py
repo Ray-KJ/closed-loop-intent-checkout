@@ -101,11 +101,14 @@ def test_every_movement_writes_entries_that_sum_to_zero(conn):
     buyer, seller = _id("usr"), _id("sel")
     a, b = _id("ord"), _id("ord")
     buyer_acct, seller_acct = wallet_account(buyer), seller_account(seller)
-    assert _count(
-        conn,
-        "SELECT count(*) FROM ledger_entries WHERE account IN (%s, %s)",
-        [buyer_acct, seller_acct],
-    ) == 0
+    assert (
+        _count(
+            conn,
+            "SELECT count(*) FROM ledger_entries WHERE account IN (%s, %s)",
+            [buyer_acct, seller_acct],
+        )
+        == 0
+    )
 
     def check(transfer_id, source, destination, amount):
         # Checked right after each movement, so a missing leg shows on the first transfer.
@@ -318,9 +321,9 @@ def test_racing_holds_cannot_overdraw(connect):
     assert isinstance(errors[0], PaymentRejected)
     assert errors[0].reason == Reason.INSUFFICIENT_FUNDS
     assert wallet_balance(observer, user) == 4000
-    assert _count(
-        observer, "SELECT count(*) FROM escrow_holds WHERE buyer_user_id = %s", [user]
-    ) == 1
+    assert (
+        _count(observer, "SELECT count(*) FROM escrow_holds WHERE buyer_user_id = %s", [user]) == 1
+    )
 
 
 def test_hold_takes_one_order_total(conn):
@@ -337,11 +340,14 @@ def test_hold_takes_one_order_total(conn):
     assert wallet_balance(conn, user) == 2003
     holds = conn.execute("SELECT amount FROM escrow_holds WHERE order_id = %s", [a]).fetchall()
     assert holds == [(7997,)]
-    assert _count(
-        conn,
-        "SELECT count(*) FROM ledger_transfers WHERE order_id = %s AND kind = 'hold'",
-        [a],
-    ) == 1
+    assert (
+        _count(
+            conn,
+            "SELECT count(*) FROM ledger_transfers WHERE order_id = %s AND kind = 'hold'",
+            [a],
+        )
+        == 1
+    )
 
     with pytest.raises(PaymentRejected) as e:
         _hold(conn, a, user, seller, 1999)
