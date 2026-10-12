@@ -1,0 +1,103 @@
+name: relay-dev
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.2-pg16-bookworm@sha256:00ba258a66dac104fd5171074a0084462a64a1369d8513f3d0a634e2f24d15bc
+    environment:
+      POSTGRES_USER: ${CORE_DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${CORE_DB_PASSWORD:-dev}
+      POSTGRES_DB: ${CORE_DB_NAME:-checkout}
+    ports:
+      - "127.0.0.1:${CORE_DB_PORT:-5434}:5432"
+    volumes:
+      - core_postgres_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    networks: [database, database_access]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  core:
+    build: ./core
+    working_dir: /workspace/core
+    command: ["uv", "run", "--frozen", "uvicorn", "core.app:app", "--reload", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      DATABASE_URL: postgresql://${CORE_DB_USER:-postgres}:${CORE_DB_PASSWORD:-dev}@db:5432/${CORE_DB_NAME:-checkout}
+      LLM_SERVICE_URL: http://llm:8001
+      UV_OFFLINE: "1"
+    ports:
+      - "127.0.0.1:${CORE_PORT:-8000}:8000"
+    volumes:
+      - ./core:/workspace/core
+      - core_venv:/workspace/core/.venv
+    networks: [database, llm, application]
+    depends_on:
+      db:
+        condition: service_healthy
+      llm:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 5s
+      timeout: 6s
+      retries: 20
+      start_period: 10s
+
+  llm:
+    build: ./llm
+    working_dir: /workspace/llm
+    command: ["uv", "run", "--frozen", "uvicorn", "llm_service.app:app", "--reload", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      UV_OFFLINE: "1"
+    ports:
+      - "127.0.0.1:${LLM_PORT:-8001}:8001"
+    volumes:
+      - ./llm:/workspace/llm
+      - llm_venv:/workspace/llm/.venv
+    networks: [llm, llm_egress]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=5)"]
+      interval: 5s
+      timeout: 6s
+      retries: 20
+      start_period: 10s
+
+  frontend:
+    build: ./frontend
+    working_dir: /workspace/frontend
+    command: ["sh", "-c", "npm ci --offline --no-audit --no-fund && npm run dev -- --host 0.0.0.0"]
+    environment:
+      CORE_PROXY_TARGET: http://core:8000
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-5173}:5173"
+    volumes:
+      - ./frontend:/workspace/frontend
+      - frontend_node_modules:/workspace/frontend/node_modules
+    networks: [application]
+    depends_on:
+      core:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 6s
+      retries: 20
+      start_period: 10s
+
+networks:
+  database:
+    internal: true
+  llm:
+    internal: true
+  # Dedicated bridges for localhost debug ports and future provider calls.
+  database_access:
+  llm_egress:
+  application:
+
+volumes:
+  core_postgres_data:
+  core_venv:
+  llm_venv:
+  frontend_node_modules:
