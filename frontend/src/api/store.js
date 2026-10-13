@@ -28,11 +28,28 @@ function readStored() {
 let state = readStored() || initialState()
 let queue = Promise.resolve()
 export const newId = (prefix) => `${prefix}_${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`
+export function addEvent(mandate, actor, reason, from = mandate.status, to = mandate.status) {
+  mandate.log ??= []
+  mandate.log.push({ intent_id: mandate.intent_id, from, to, actor, reason, at: isoTime() })
+}
+export function transition(mandate, to, actor, reason) {
+  const from = mandate.status
+  mandate.status = to
+  addEvent(mandate, actor, reason, from, to)
+}
+function reconcile(snapshot) {
+  for (const mandate of snapshot.authorizations) {
+    if (['DRAFT', 'REGISTERED', 'APPROVED'].includes(mandate.status) && Date.now() >= Date.parse(mandate.expires_at)) {
+      transition(mandate, 'EXPIRED', 'platform_ops', 'Authorization expired before checkout.')
+    }
+  }
+}
 /** Mock of a Core transaction: rejected operations never persist partial writes. */
 export function request(operation) {
   const execute = async () => {
     await new Promise((resolve) => setTimeout(resolve, 80))
     const latest = readStored() || state
+    reconcile(latest)
     state = latest
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch { /* In-memory fallback. */ }
     const working = structuredClone(state)

@@ -1,4 +1,5 @@
-import { useId } from 'react'
+import { useEffect, useId, useRef } from 'react'
+import { statusLabels, statusTones } from '../lib/status'
 import { Link } from 'react-router'
 import { Icon } from './Icon'
 
@@ -25,10 +26,11 @@ export function EmptyState({ title, children, action }) {
   </div>
 }
 
-export function StatusPill({ tone = 'neutral', children }) {
-  return <span className={`status-pill tone-${tone}`}><span className="status-dot" />{children}</span>
+export function StatusPill({ status, tone, children }) {
+  return <span className={`status-pill tone-${tone || statusTones[status] || 'neutral'}`}>
+    <span className="status-dot" />{children || statusLabels[status] || status}
+  </span>
 }
-
 export function InfoCallout({ children, tone = 'info', title }) {
   return <div className={`info-callout tone-${tone}`} role={tone === 'danger' ? 'alert' : undefined}>
     <Icon name={tone === 'success' ? 'check' : 'shield'} />
@@ -65,4 +67,29 @@ export function AsyncState({ resource, children, allowEmpty = false }) {
 }
 export function ActionError({ error }) {
   return error ? <InfoCallout tone="danger">{error}</InfoCallout> : null
+}
+
+export function Modal({ title, children, onClose }) {
+  const dialog = useRef(null)
+  const titleId = useId()
+  useEffect(() => {
+    const element = dialog.current
+    element.showModal()
+    return () => element.close()
+  }, [])
+  return <dialog ref={dialog} className="modal" aria-labelledby={titleId}
+    onCancel={(event) => { event.preventDefault(); onClose() }}
+    onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    <div className="modal-inner">
+      <div className="card-heading"><h2 id={titleId}>{title}</h2>
+        <button className="icon-button" onClick={onClose} aria-label="Close dialog"><Icon name="close" /></button>
+      </div>
+      {children}
+    </div>
+  </dialog>
+}
+export function KeyValueGrid({ entries }) {
+  return <dl className="key-value-grid">{entries.map(([label, value]) => <div key={label}>
+    <dt>{label}</dt><dd>{value ?? '—'}</dd>
+  </div>)}</dl>
 }

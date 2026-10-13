@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
-import { useSearchParams } from 'react-router'
-import { getAgentSetup, sendAgentMessage, saveAgentDraft } from '../api'
+import { useNavigate, useSearchParams } from 'react-router'
+import { getAgentSetup, sendAgentMessage, saveAgentDraft, createAuthorization } from '../api'
 import { useAction, useResource } from '../hooks/useResource'
 import { Button, Card, FormField, InfoCallout, PageIntro, AsyncState, ActionError } from '../components/ui'
 import { ProductVisual } from '../components/ProductVisual'
@@ -29,6 +29,7 @@ function AgentWorkspace({ setup }) {
   const chat = useAction()
   const action = useAction()
   const [saved, setSaved] = useState(false)
+  const navigate = useNavigate()
   const update = (key, value) => { setSaved(false); setDraft((current) => ({ ...current, [key]: value })) }
   const updateHard = (key, value) => { setSaved(false); setDraft((current) => ({ ...current, hard: { ...current.hard, [key]: value } })) }
   const updateExpiry = (event) => { setExpiryLocal(event.currentTarget.value); setSaved(false) }
@@ -48,6 +49,10 @@ function AgentWorkspace({ setup }) {
     event.preventDefault()
     const result = await action.run(() => saveAgentDraft({ ...draft, expires_at: expiryFromInput(expiryLocal) }, messages))
     if (result) setSaved(true)
+  }
+  async function review() {
+    const mandate = await action.run(() => createAuthorization({ ...draft, expires_at: expiryFromInput(expiryLocal) }))
+    if (mandate) navigate(`/approve/${mandate.intent_id}`)
   }
   return <div className="agent-layout">
     <Card className="chat-panel"><div className="chat-heading"><span className="agent-avatar"><Icon name="spark" size={22} /></span><div><h2>Your buying agent</h2><p><span className="online-dot" />Demo parser · No live AI connection</p></div></div>
@@ -77,7 +82,8 @@ function AgentWorkspace({ setup }) {
         </fieldset>
         <InfoCallout title="You choose when permission ends">Permission ends at midnight after your selected date in Singapore time. Confirming the brief locks the expiry; signing does not extend it. Wallet funds move into escrow only at checkout.</InfoCallout>
         {saved && <div role="status"><InfoCallout tone="success" title="Purchase brief saved">Your requirements and permissions are saved on this device. You can return to edit them. No authorization has been signed.</InfoCallout></div>}
-        <ActionError error={action.error} /><Button type="submit" disabled={action.pending || chat.pending || draft.seller_allowlist?.length === 0}><Icon name="key" size={18} />{action.pending ? 'Saving…' : 'Save purchase brief'}</Button>
+        <ActionError error={action.error} /><Button type="submit" disabled={action.pending || chat.pending || draft.seller_allowlist?.length === 0}><Icon name="key" size={18} />{action.pending ? 'Please wait…' : 'Save purchase brief'}</Button>
+        <Button onClick={review} disabled={action.pending || chat.pending || draft.seller_allowlist?.length === 0}><Icon name="key" size={18} />Review authorization</Button>
       </form>
     </Card>
   </div>
