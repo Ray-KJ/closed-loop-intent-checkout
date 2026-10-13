@@ -1,5 +1,8 @@
 import { request, newId } from './store'
 import { categories } from '../mocks/products'
+import { makeDraft, welcomeMessage } from '../mocks/agent'
+import { parseRequirements, validateRequirements } from './requirements'
+import { isoTime, validateExpiry } from '../lib/authorization'
 
 function requireUser(state) {
   if (!state.user) throw new Error('Sign in to your demo account first.')
@@ -34,7 +37,7 @@ export const getSellers = () => request((state) => ({ sellers: state.sellers }))
 /** Initial demo funds only; purchase and escrow transfers arrive with the wallet flow. */
 function seedDemoWallet(state, userId) {
   const ref = newId('txn')
-  const at = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
+  const at = isoTime()
   state.transfers.push({ transfer_id: ref, kind: 'seed', order_id: null,
     idempotency_key: `seed:${userId}`, from: 'seed', to: `wallet:${userId}`, amount: 20000 })
   state.ledger.push(
@@ -75,3 +78,34 @@ export const getCatalogueOptions = () => request((state) => ({ categories,
   sizes: [...new Set(state.products.flatMap((product) => product.variants.map((variant) => variant.size)))].sort() }))
 export const getProducts = (filters = {}) => request((state) => ({ products: searchProducts(state, filters).map((product) => publicProduct(state, product)) }))
 export const getProduct = (productId) => request((state) => publicProduct(state, find(state.products, 'product_id', productId, 'Product')))
+
+export const getAgentSetup = (productId, variantId) => request((state) => {
+  const original = productId ? find(state.products, 'product_id', productId, 'Product') : null
+  if (variantId && !original) throw new Error('Choose a product for this variant.')
+  const variant = original && (variantId ? find(original.variants, 'variant_id', variantId, 'Variant') : original.variants.find((item) => item.stock > 0))
+  if (original && (!variant || variant.stock <= 0)) throw new Error('This starting variant is out of stock. Choose another product.')
+  const product = original ? { ...original, variants: [variant] } : null
+  const saved = state.agentDraft && state.user && state.agentDraft.user_id === state.user.user_id &&
+    (state.agentDraft.draft.referenceProductId ?? null) === (productId || null) &&
+    (state.agentDraft.draft.referenceVariantId ?? null) === (variant?.variant_id ?? null) ? state.agentDraft : null
+  return { draft: saved?.draft || makeDraft(product), messages: saved?.messages,
+    product: product ? publicProduct(state, product) : null, message: welcomeMessage, categories, sellers: state.sellers,
+    colors: [...new Set(state.products.flatMap((item) => item.variants.map((entry) => entry.color)))].sort() }
+})
+export const saveAgentDraft = (draft, messages) => request((state) => {
+  const user = requireUser(state)
+  validateRequirements(draft)
+  validateExpiry(draft.expires_at)
+  if (draft.seller_allowlist !== null) for (const sellerId of draft.seller_allowlist) find(state.sellers, 'seller_id', sellerId, 'Store')
+  if (draft.referenceProductId) {
+    const product = find(state.products, 'product_id', draft.referenceProductId, 'Product')
+    if (draft.referenceVariantId) find(product.variants, 'variant_id', draft.referenceVariantId, 'Variant')
+  } else if (draft.referenceVariantId) throw new Error('Choose a product for this variant.')
+  if (!Array.isArray(messages) || messages.some((entry) => !['agent', 'user'].includes(entry.role) || typeof entry.text !== 'string')) throw new Error('Invalid conversation.')
+  state.agentDraft = { user_id: user.user_id, draft: structuredClone(draft), messages: structuredClone(messages) }
+  return true
+})
+export const sendAgentMessage = (message, draft) => request(() => {
+  if (!message.trim()) throw new Error('Write a request first.')
+  return { patch: parseRequirements(message, draft), reply: 'I’ve separated your structured limits from the requirements that need evidence. Review both before signing. This is a simulated parser.' }
+})

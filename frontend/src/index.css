@@ -195,10 +195,6 @@ svg { flex-shrink: 0; vertical-align: middle; }
 .product-card .button { width: 100%; font-size: 10px; padding-inline: 10px; justify-content: space-between; }
 .variant-options { margin-bottom: 16px; }
 .clothing-filters { grid-template-columns: 1.5fr repeat(4, 1fr); }
-.product-starting-point { display: flex; align-items: center; gap: 20px; margin-bottom: 24px; }
-.product-starting-point > div { min-width: 0; }
-.product-starting-point h2 { font-size: 18px; margin: 8px 0; }
-.product-starting-point p { font-size: 12px; overflow-wrap: anywhere; }
 @media (max-width: 1100px) {
   .product-grid { grid-template-columns: repeat(3, 1fr); }
   .catalogue-hero { gap: 36px; }
@@ -227,4 +223,70 @@ svg { flex-shrink: 0; vertical-align: middle; }
   .product-card h3 { min-height: 0; font-size: 16px; }
   .product-description { min-height: 0; font-size: 12px; }
   .product-card .button { font-size: 12px; padding: 12px 16px; }
+}
+
+/* Purchase brief editor and store permissions. */
+.agent-layout { display: grid; grid-template-columns: .95fr 1.05fr; gap: 24px; align-items: start; }
+.chat-panel { padding: 0; height: 740px; display: flex; flex-direction: column; position: sticky; top: 24px; overflow: hidden; }
+.chat-heading { padding: 24px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--border); }
+.chat-heading h2 { font-size: 16px; }
+.chat-heading p { font-size: 10px; color: var(--muted); margin-top: 3px; }
+.agent-avatar { width: 42px; height: 42px; border-radius: 12px; background: var(--blue); color: white; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.online-dot { display: inline-block; width: 5px; height: 5px; background: #4aa983; border-radius: 50%; margin-right: 4px; }
+.chat-product { display: flex; align-items: center; gap: 14px; margin: 20px 24px 0; padding: 14px; border-radius: 10px; border: 1px solid var(--border); }
+.chat-product > div:last-child { display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
+.chat-product small { font-size: 8px; letter-spacing: 1px; }
+.chat-product .product-visual.small { width: 56px; height: 56px; }
+.chat-product .product-visual svg { width: 44px; height: 44px; }
+.chat-messages { flex: 1; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 20px; }
+.message { width: 90%; }
+.message > span { font-size: 8px; letter-spacing: 1.2px; color: #8694ad; font-weight: 700; }
+.message p { font-size: 12px; padding: 16px; border-radius: 0 12px 12px 12px; margin-top: 8px; background: #f0f4fc; color: #596b88; }
+.message-user { align-self: flex-end; text-align: right; }
+.message-user p { color: white; background: var(--blue); border-radius: 12px 0 12px 12px; text-align: left; }
+.chat-compose { border-top: 1px solid var(--border); padding: 20px 24px; }
+.chat-compose > .row-between { margin-top: 10px; }
+.chat-compose .small { font-size: 9px; }
+.chat-compose .button { width: 44px; padding: 8px; }
+.chat-compose .info-callout { margin-top: 12px; }
+.authorization-draft h2 { font-size: 21px; }
+.draft-label { font-size: 10px; background: #f2f4f8; color: #7c8798; border-radius: 5px; padding: 5px 10px; }
+.field-label { margin-bottom: 10px; }
+.editable-conditions, .condition-list { list-style: none; padding: 0; margin: 10px 0; display: flex; flex-direction: column; gap: 8px; }
+.editable-conditions li { display: flex; align-items: center; gap: 8px; padding: 0 4px 0 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 11px; color: #62728d; }
+.editable-conditions li > span { flex: 1; overflow-wrap: anywhere; }
+.editable-conditions li > svg { color: #5f91b5; }
+.add-condition { display: grid; grid-template-columns: 1fr 44px; gap: 8px; align-items: end; }
+.add-condition .form-field label { font-weight: 500; font-size: 10px; color: var(--muted); }
+.add-condition .button { padding: 10px; }
+.mode-fieldset { padding: 0; border: 0; margin: 0; min-width: 0; }
+.mode-fieldset legend { margin-bottom: 10px; }
+.mode-option { display: flex; align-items: center; gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 9px; margin-bottom: 8px; cursor: pointer; }
+.mode-option:last-child { margin-bottom: 0; }
+.mode-option.selected { background: #f5f8ff; border-color: #b9cbfa; }
+.mode-option input { accent-color: var(--blue); width: 16px; height: 16px; flex-shrink: 0; }
+.mode-option span { display: flex; flex-direction: column; gap: 4px; }
+.mode-option strong { font-size: 11px; }
+.mode-option small { font-size: 10px; color: var(--muted); line-height: 1.5; }
+.store-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.store-fieldset legend { font-size: 12px; font-weight: 700; margin-bottom: 12px; }
+.store-scope { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+.store-option { display: flex; align-items: center; gap: 10px; font-size: 12px; cursor: pointer; }
+.store-option input { width: 16px; height: 16px; flex-shrink: 0; accent-color: var(--blue); }
+.store-options { display: grid; gap: 8px; margin-top: 12px; }
+.store-checkbox { border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+.store-checkbox:has(input:checked) { border-color: var(--blue); background: #f3f6ff; }
+.store-fieldset > p { margin-top: 10px; }
+
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.mode-fieldset legend { font-size: 11px; font-weight: 700; color: #4d5970; }
+.error-text { color: #bf4354; }
+@media (max-width: 900px) {
+  .agent-layout { grid-template-columns: 1fr; }
+  .chat-panel { position: static; height: 540px; }
+}
+@media (max-width: 640px) {
+  .chat-heading, .chat-messages, .chat-compose { padding: 20px; }
+  .chat-product { margin: 16px 20px 0; }
+  .chat-panel { padding: 0; }
 }
