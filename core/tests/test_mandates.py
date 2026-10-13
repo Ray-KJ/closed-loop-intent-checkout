@@ -8,6 +8,7 @@ leftovers. Rejections are caught with try/except and asserted with a plain `asse
 the failure message is a fixed string a deletion test can name.
 """
 
+import secrets
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -20,6 +21,7 @@ from core import lifecycle
 from core.db import CONNECT_KWARGS
 from core.lifecycle import TransitionRejected
 from core.mandates import (
+    MandateNotFound,
     MandateRejected,
     PickItem,
     Reason,
@@ -310,6 +312,16 @@ def _absent(conn, intent_id: str) -> bool:
     return conn.execute(query, [intent_id]).fetchone()[0] == 0
 
 
+def _log_count(conn, intent_id: str) -> int:
+    query = "SELECT count(*) FROM mandate_log WHERE intent_id = %s"
+    return conn.execute(query, [intent_id]).fetchone()[0]
+
+
+def _log_reasons(conn, intent_id: str) -> list[str]:
+    query = "SELECT reason FROM mandate_log WHERE intent_id = %s ORDER BY log_id"
+    return [row[0] for row in conn.execute(query, [intent_id]).fetchall()]
+
+
 def test_joggers_challenge_matches_pinned_vector(conn):
     assert _absent(conn, "int_7f3a")
     create_mandate(
@@ -429,3 +441,65 @@ def test_duplicate_soft_id_rejected(conn):
     slots = _base_slots()
     slots[0]["soft"][1]["id"] = "s1"
     _assert_rejected(conn, slots, "duplicate soft id", "duplicate soft id")
+
+
+# --- register error paths (nothing written) ---
+
+
+def test_register_unknown_intent_raises_not_found(conn):
+    intent_id = "int_" + secrets.token_hex(8)
+    assert _absent(conn, intent_id) and _log_count(conn, intent_id) == 0, (
+        "fresh intent_id already exists"
+    )
+
+    error = None
+    try:
+        register_mandate(conn, intent_id)
+    except MandateNotFound as e:
+        error = e
+    assert error is not None, "unknown intent_id did not raise MandateNotFound"
+    assert _absent(conn, intent_id) and _log_count(conn, intent_id) == 0, (
+        "register wrote a row for an unknown intent_id"
+    )
+
+
+def test_second_register_rejected_without_writes(conn):
+    marker = _marker()
+    intent_id = _create(conn, [_slot("slot1")], marker)
+    assert _rows_with(conn, intent_id, marker) == 1
+    assert _column(conn, intent_id, "status") == "DRAFT"
+    register_mandate(conn, intent_id)
+
+    error = None
+    try:
+        # REGISTERED -> REGISTERED is not a §4 move; the default clock is 24 h from expiry.
+        register_mandate(conn, intent_id)
+    except TransitionRejected as e:
+        error = e
+    assert error is not None, "second register was not rejected"
+    # An expiry rejection carries a move, so it can't pass here.
+    assert error.reason == lifecycle.Reason.NOT_ALLOWED and error.move is None, (
+        "second register rejected for the wrong reason"
+    )
+    assert _column(conn, intent_id, "status") == "REGISTERED", (
+        "status changed on a rejected register"
+    )
+    assert _log_reasons(conn, intent_id) == ["created", "registered"], (
+        "rejected register wrote a log row"
+    )
+
+
+def test_register_with_naive_now_raises_type_error(conn):
+    marker = _marker()
+    intent_id = _create(conn, [_slot("slot1")], marker)
+    assert _rows_with(conn, intent_id, marker) == 1
+    assert _column(conn, intent_id, "status") == "DRAFT"
+
+    error = None
+    try:
+        register_mandate(conn, intent_id, now=datetime(2026, 10, 10, 8, 0, 1))
+    except TypeError as e:
+        error = e
+    assert error is not None, "naive now was accepted"
+    assert _column(conn, intent_id, "status") == "DRAFT", "status changed on a naive now"
+    assert _log_reasons(conn, intent_id) == ["created"], "naive now wrote a log row"

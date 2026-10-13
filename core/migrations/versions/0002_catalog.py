@@ -50,12 +50,12 @@ def upgrade() -> None:
     op.execute("CREATE INDEX products_search_idx ON products USING gin (search)")
     op.execute("CREATE INDEX variants_product_id_idx ON variants (product_id)")
 
-    op.execute("ALTER TABLE variants ADD CONSTRAINT variants_price_positive CHECK (price > 0)")  # noqa: E501  # rule: price_positive
-    op.execute("ALTER TABLE variants ADD CONSTRAINT variants_stock_nonnegative CHECK (stock >= 0)")  # noqa: E501  # rule: stock_nonnegative
-    op.execute("ALTER TABLE products ADD CONSTRAINT products_category_d24 CHECK (category IN ('Trousers', 'T-shirt', 'Dress'))")  # noqa: E501  # rule: category_d24
-    op.execute("ALTER TABLE products ADD CONSTRAINT products_index_group_d24 CHECK (index_group IN ('Ladieswear', 'Menswear', 'Divided'))")  # noqa: E501  # rule: index_group_d24
-    op.execute("ALTER TABLE variants ADD CONSTRAINT variants_product_fk FOREIGN KEY (product_id) REFERENCES products")  # noqa: E501  # rule: variant_fk
-    op.execute("ALTER TABLE products ADD CONSTRAINT products_seller_fk FOREIGN KEY (seller_id) REFERENCES sellers")  # noqa: E501  # rule: seller_fk
+    op.execute("ALTER TABLE variants ADD CONSTRAINT variants_price_positive CHECK (price > 0)")  # noqa: E501  # fmt: skip  # rule: price_positive
+    op.execute("ALTER TABLE variants ADD CONSTRAINT variants_stock_nonnegative CHECK (stock >= 0)")  # noqa: E501  # fmt: skip  # rule: stock_nonnegative
+    op.execute("ALTER TABLE products ADD CONSTRAINT products_category_d24 CHECK (category IN ('Trousers', 'T-shirt', 'Dress'))")  # noqa: E501  # fmt: skip  # rule: category_d24
+    op.execute("ALTER TABLE products ADD CONSTRAINT products_index_group_d24 CHECK (index_group IN ('Ladieswear', 'Menswear', 'Divided'))")  # noqa: E501  # fmt: skip  # rule: index_group_d24
+    op.execute("ALTER TABLE variants ADD CONSTRAINT variants_product_fk FOREIGN KEY (product_id) REFERENCES products")  # noqa: E501  # fmt: skip  # rule: variant_fk
+    op.execute("ALTER TABLE products ADD CONSTRAINT products_seller_fk FOREIGN KEY (seller_id) REFERENCES sellers")  # noqa: E501  # fmt: skip  # rule: seller_fk
 
 
 def downgrade() -> None:
