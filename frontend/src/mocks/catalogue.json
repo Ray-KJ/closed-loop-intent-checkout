@@ -1,0 +1,291 @@
+{
+  "sellers": [
+    {
+      "seller_id": "sel_01",
+      "name": "Everyday Apparel"
+    },
+    {
+      "seller_id": "sel_02",
+      "name": "Studio Basics"
+    },
+    {
+      "seller_id": "sel_03",
+      "name": "Relay Clothing"
+    }
+  ],
+  "products": [
+    {
+      "product_id": "prd_0108775",
+      "prod_name": "Cotton joggers",
+      "category": "Trousers",
+      "seller_id": "sel_03",
+      "detail_desc": "Joggers in cotton jersey. Relaxed fit with an elasticated waist.",
+      "variants": [
+        {
+          "variant_id": "var_0108775015_M",
+          "color": "Dark Blue",
+          "size": "M",
+          "price": 4999,
+          "stock": 10
+        },
+        {
+          "variant_id": "var_0108775015_S",
+          "color": "Dark Blue",
+          "size": "S",
+          "price": 4999,
+          "stock": 10
+        },
+        {
+          "variant_id": "var_0108775001_M",
+          "color": "Black",
+          "size": "M",
+          "price": 4999,
+          "stock": 10
+        }
+      ],
+      "index_group": "Divided"
+    },
+    {
+      "product_id": "prd_9000012",
+      "prod_name": "Cotton joggers \u2014 slim cut",
+      "category": "Trousers",
+      "seller_id": "sel_03",
+      "detail_desc": "Joggers in cotton jersey. Slim fit with an elasticated waist.",
+      "variants": [
+        {
+          "variant_id": "var_9000012015_M",
+          "color": "Dark Blue",
+          "size": "M",
+          "price": 4599,
+          "stock": 10
+        }
+      ],
+      "index_group": "Divided"
+    },
+    {
+      "product_id": "prd_0108776",
+      "prod_name": "Weekend joggers",
+      "category": "Trousers",
+      "seller_id": "sel_03",
+      "detail_desc": "Joggers with an elasticated waist. Relaxed fit.",
+      "variants": [
+        {
+          "variant_id": "var_0108776015_M",
+          "color": "Dark Blue",
+          "size": "M",
+          "price": 3999,
+          "stock": 10
+        }
+      ],
+      "index_group": "Divided"
+    },
+    {
+      "product_id": "prd_0108777",
+      "prod_name": "Cotton-blend joggers",
+      "category": "Trousers",
+      "seller_id": "sel_03",
+      "detail_desc": "Joggers in a cotton blend. Relaxed fit.",
+      "variants": [
+        {
+          "variant_id": "var_0108777015_M",
+          "color": "Dark Blue",
+          "size": "M",
+          "price": 4299,
+          "stock": 10
+        }
+      ],
+      "index_group": "Divided"
+    },
+    {
+      "product_id": "prd_0201001",
+      "prod_name": "Relaxed cotton T-shirt",
+      "category": "T-shirt",
+      "seller_id": "sel_03",
+      "detail_desc": "T-shirt in cotton jersey. Relaxed fit with short sleeves.",
+      "variants": [
+        {
+          "variant_id": "var_0201001001_M",
+          "color": "White",
+          "size": "M",
+          "price": 1999,
+          "stock": 10
+        },
+        {
+          "variant_id": "var_0201001001_L",
+          "color": "White",
+          "size": "L",
+          "price": 1999,
+          "stock": 10
+        },
+        {
+          "variant_id": "var_0201001009_M",
+          "color": "Black",
+          "size": "M",
+          "price": 1999,
+          "stock": 10
+        }
+      ],
+      "index_group": "Divided"
+    },
+    {
+      "product_id": "prd_0201002",
+      "prod_name": "Slim cotton T-shirt",
+      "category": "T-shirt",
+      "seller_id": "sel_03",
+      "detail_desc": "T-shirt in cotton jersey. Slim fit with short sleeves.",
+      "variants": [
+        {
+          "variant_id": "var_0201002009_M",
+          "color": "Black",
+          "size": "M",
+          "price": 1799,
+          "stock": 10
+        }
+      ],
+      "index_group": "Divided"
+    },
+    {
+      "product_id": "prd_0201003",
+      "prod_name": "Linen T-shirt",
+      "category": "T-shirt",
+      "seller_id": "sel_03",
+      "detail_desc": "T-shirt in linen. Relaxed fit.",
+      "variants": [
+        {
+          "variant_id": "var_0201003001_M",
+          "color": "White",
+          "size": "M",
+          "price": 2999,
+          "stock": 10
+        }
+      ],
+      "index_group": "Divided"
+    },
+    {
+      "product_id": "prd_0301001",
+      "prod_name": "Cotton summer dress",
+      "category": "Dress",
+      "seller_id": "sel_03",
+      "detail_desc": "Dress in cotton fabric. Relaxed fit with a gathered waist.",
+      "variants": [
+        {
+          "variant_id": "var_0301001015_M",
+          "color": "Dark Blue",
+          "size": "M",
+          "price": 5999,
+          "stock": 10
+        },
+        {
+          "variant_id": "var_0301001009_S",
+          "color": "Black",
+          "size": "S",
+          "price": 5999,
+          "stock": 10
+        }
+      ],
+      "index_group": "Divided"
+    },
+    {
+      "product_id": "prd_0301002",
+      "prod_name": "Linen summer dress",
+      "category": "Dress",
+      "seller_id": "sel_03",
+      "detail_desc": "Dress in linen fabric. Relaxed fit.",
+      "variants": [
+        {
+          "variant_id": "var_0301002001_L",
+          "color": "White",
+          "size": "L",
+          "price": 6499,
+          "stock": 10
+        }
+      ],
+      "index_group": "Divided"
+    },
+    {
+      "product_id": "prd_0301003",
+      "prod_name": "Evening dress",
+      "category": "Dress",
+      "seller_id": "sel_03",
+      "detail_desc": "Dress with long sleeves. Slim fit.",
+      "variants": [
+        {
+          "variant_id": "var_0301003009_M",
+          "color": "Black",
+          "size": "M",
+          "price": 7999,
+          "stock": 0
+        }
+      ],
+      "index_group": "Divided"
+    },
+    {
+      "product_id": "prd_0401001",
+      "prod_name": "Everyday cotton joggers",
+      "category": "Trousers",
+      "index_group": "Divided",
+      "seller_id": "sel_01",
+      "detail_desc": "Joggers in cotton jersey. Relaxed fit.",
+      "variants": [
+        {
+          "variant_id": "var_0401001015_M",
+          "color": "Dark Blue",
+          "size": "M",
+          "price": 4799,
+          "stock": 10
+        }
+      ]
+    },
+    {
+      "product_id": "prd_0401002",
+      "prod_name": "Everyday cotton T-shirt",
+      "category": "T-shirt",
+      "index_group": "Divided",
+      "seller_id": "sel_01",
+      "detail_desc": "T-shirt in cotton jersey. Relaxed fit.",
+      "variants": [
+        {
+          "variant_id": "var_0401002015_M",
+          "color": "Dark Blue",
+          "size": "M",
+          "price": 1899,
+          "stock": 10
+        }
+      ]
+    },
+    {
+      "product_id": "prd_0501001",
+      "prod_name": "Studio cotton joggers",
+      "category": "Trousers",
+      "index_group": "Divided",
+      "seller_id": "sel_02",
+      "detail_desc": "Joggers in cotton jersey. Relaxed fit.",
+      "variants": [
+        {
+          "variant_id": "var_0501001015_M",
+          "color": "Dark Blue",
+          "size": "M",
+          "price": 4899,
+          "stock": 10
+        }
+      ]
+    },
+    {
+      "product_id": "prd_0501002",
+      "prod_name": "Studio cotton T-shirt",
+      "category": "T-shirt",
+      "index_group": "Divided",
+      "seller_id": "sel_02",
+      "detail_desc": "T-shirt in cotton jersey. Relaxed fit.",
+      "variants": [
+        {
+          "variant_id": "var_0501002015_M",
+          "color": "Dark Blue",
+          "size": "M",
+          "price": 2299,
+          "stock": 10
+        }
+      ]
+    }
+  ]
+}

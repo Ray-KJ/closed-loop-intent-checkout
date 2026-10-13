@@ -10,9 +10,18 @@ npm ci
 npm run dev
 ```
 
-The initial UI provides the application shell, navigation, responsive styles, common
-controls, route placeholders and a not-found page. Catalogue, account access, purchase
-briefs, authorization, wallet and order features are added in subsequent changes.
+The UI provides navigation, demo sign-in/sign-out, account settings and a simulated
+signing passkey. Catalogue, purchase briefs, authorization, wallet and order screens
+remain placeholders until their respective feature changes.
 
-Run `make frontend-check` to check lint, the test runner and the production build.
-The current shell has no automated feature tests; those accompany later feature work.
+Demo access accepts any email and an 8-character password. Passwords are never stored
+or verified against an account. This is a local identity switcher, not authentication.
+The passkey flag is simulated; no WebAuthn credential is created.
+
+Mock state is stored in `localStorage` under `relay.demo.v2`, with an in-memory fallback
+when storage is unavailable. Existing version-2 records are retained. Shared fixtures
+include three stores, clothing products and variants. Each new identity receives
+SGD 200 in demo seed entries, once; wallet operations arrive with the wallet screen.
+These API helpers do not call Core or the LLM service.
+
+Run `make frontend-check` for lint, identity/storage tests and the production build.
