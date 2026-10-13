@@ -1,0 +1,41 @@
+import { categories } from '../mocks/products'
+
+export function parseRequirements(message, draft) {
+  const hard = { ...draft.hard }
+  const category = /\b(joggers?|trousers?|pants)\b/i.test(message) ? 'Trousers'
+    : /\b(t-shirts?|tee|tees)\b/i.test(message) ? 'T-shirt' : /\bdress(?:es)?\b/i.test(message) ? 'Dress' : null
+  if (category) hard.category = category
+  const color = /\b(navy|dark blue)\b/i.test(message) ? 'Dark Blue'
+    : /\bblack\b/i.test(message) ? 'Black' : /\bwhite\b/i.test(message) ? 'White' : null
+  if (color) hard.color = color
+  const size = message.match(/\bsize\s+(XS|XL|S|M|L)\b/i)
+  if (size) hard.size = size[1].toUpperCase()
+  const budget = message.match(/(?:under|budget|up to|max)\s*(?:SGD|\$)?\s*(\d+(?:\.\d{1,2})?)/i)
+  if (budget) hard.max_price = Math.round(Number(budget[1]) * 100)
+  const features = ['cotton', 'linen', 'relaxed fit', 'slim fit'].filter((text) => message.toLowerCase().includes(text))
+  let soft = category ? [] : draft.soft.map((item) => item.text)
+  for (const text of features) {
+    const alternatives = text.includes('fit') ? ['relaxed fit', 'slim fit'] : ['cotton', 'linen']
+    soft = [...soft.filter((item) => !alternatives.includes(item)), text]
+  }
+  // Preserve text we cannot parse as an explicit unresolved requirement.
+  const residue = message.toLowerCase()
+    .replace(/(?:under|budget|up to|max)\s*(?:sgd|\$)?\s*\d+(?:\.\d{1,2})?/g, '')
+    .replace(/\bsize\s+(?:xs|xl|s|m|l)\b/g, '')
+    .replace(/\b(?:joggers?|trousers?|pants|t-shirts?|tees?|dresses|dress|navy|dark blue|black|white|cotton|linen|relaxed fit|slim fit)\b/g, '')
+    .replace(/\b(?:i|want|would|like|buy|a|an|the|please|some|in|with|and|for|me)\b/g, '')
+    .replace(/[\s,.!;:—-]/g, '')
+  const unknown = Boolean(residue) || /\b(?:not|no|except|avoid)\b/i.test(message)
+  if (unknown || (!category && !color && !size && !budget && !features.length)) soft.push(message.trim())
+  return { raw_request: message.trim(), hard, soft: [...new Set(soft)].map((text, index) => ({ id: `s${index + 1}`, text })) }
+}
+export function validateRequirements({ hard, soft, raw_request, mode, seller_allowlist }) {
+  if (!raw_request?.trim()) throw new Error('Describe what you want to buy.')
+  if (!hard || ![null, ...categories].includes(hard.category)) throw new Error('Choose a valid clothing category.')
+  if (hard.qty !== null && (!Number.isSafeInteger(hard.qty) || hard.qty < 1 || hard.qty > 99)) throw new Error('Quantity must be a whole number between 1 and 99.')
+  if (hard.max_price !== null && (!Number.isSafeInteger(hard.max_price) || hard.max_price <= 0)) throw new Error('Enter a positive total budget in integer cents.')
+  if (![hard.color, hard.size].every((value) => value === null || typeof value === 'string' && value.trim())) throw new Error('Choose valid color and size values.')
+  if (!['autonomous', 'confirm'].includes(mode)) throw new Error('Choose a valid buying mode.')
+  if (seller_allowlist !== null && (!Array.isArray(seller_allowlist) || !seller_allowlist.length || new Set(seller_allowlist).size !== seller_allowlist.length || seller_allowlist.some((value) => typeof value !== 'string' || !value.trim() || value !== value.trim()))) throw new Error('Choose one or more valid stores, or allow any store.')
+  if (!Array.isArray(soft) || soft.some((item) => !item.id || !item.text?.trim()) || new Set(soft.map((item) => item.id)).size !== soft.length) throw new Error('Each soft requirement must have a unique ID and text.')
+}

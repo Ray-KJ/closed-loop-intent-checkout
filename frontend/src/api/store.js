@@ -1,6 +1,6 @@
 import { products, sellers } from '../mocks/products'
 import { user } from '../mocks/user'
-const isoTime = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
+import { isoTime } from '../lib/authorization'
 export const STORAGE_KEY = 'relay.demo.v2'
 const INITIAL_BALANCE = 20000
 function initialState() {
