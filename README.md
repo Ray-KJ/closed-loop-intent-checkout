@@ -22,7 +22,7 @@ project and preserves database/dependency volumes.
 
 | Service | Local address | Baseline behavior |
 |---|---|---|
-| Frontend | http://localhost:5173 | Minimal React start page; `/api/*` proxy to Core |
+| Frontend | http://localhost:5173 | Shared application shell and navigation; `/api/*` proxy to Core |
 | Core | http://localhost:8000/docs | `/health` checks its PostgreSQL connection |
 | LLM | http://localhost:8001/docs | `/health` reports `model: not_configured`; model routes return 501 |
 | Database | `127.0.0.1:5434` | PostgreSQL 16 / pgvector; no business tables |
