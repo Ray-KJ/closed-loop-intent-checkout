@@ -7,13 +7,14 @@ import LoginPage from './pages/LoginPage'
 import SettingsPage from './pages/SettingsPage'
 import CataloguePage from './pages/CataloguePage'
 import AgentPage from './pages/AgentPage'
+import ApprovalPage from './pages/ApprovalPage'
+import AuthorizationsPage from './pages/AuthorizationsPage'
 import { UserProvider } from './state/UserProvider'
 import { useUser } from './state/useUser'
 
 const workspaces = [
   { path: 'wallet', eyebrow: 'YOUR MONEY, ACCOUNTED FOR', title: 'Your wallet', description: 'Available funds, held purchases and a record of every movement.', emptyTitle: 'Wallet overview', emptyText: 'Your balance and transaction history will appear here.' },
   { path: 'orders', eyebrow: 'FROM CHECKOUT TO DELIVERY', title: 'Your orders', description: 'Follow your purchases from checkout to delivery.', emptyTitle: 'No orders yet', emptyText: 'Purchased items will appear here.' },
-  { path: 'authorizations', eyebrow: 'PERMISSION & CONTROL', title: 'Your authorizations', description: 'Your purchase permissions and their progress in one place.', emptyTitle: 'No authorizations yet', emptyText: 'Your purchase briefs will appear here.' },
 ]
 
 function Layout() {
@@ -30,6 +31,8 @@ export default function App() {
   return <BrowserRouter><UserProvider><Routes><Route element={<Layout />}>
     <Route index element={<Navigate to="/catalogue" replace />} />
     {workspaces.map((workspace) => <Route key={workspace.path} path={workspace.path} element={<WorkspacePage {...workspace} />} />)}
+    <Route path="approve/:authorizationId" element={<ApprovalPage />} />
+    <Route path="authorizations" element={<AuthorizationsPage />} />
     <Route path="agent" element={<AgentPage />} />
     <Route path="catalogue" element={<CataloguePage />} />
     <Route path="login" element={<LoginPage />} />

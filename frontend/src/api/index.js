@@ -1,8 +1,10 @@
-import { request, newId } from './store'
+import { request, newId, addEvent, transition } from './store'
 import { categories } from '../mocks/products'
 import { makeDraft, welcomeMessage } from '../mocks/agent'
 import { parseRequirements, validateRequirements } from './requirements'
 import { isoTime, validateExpiry } from '../lib/authorization'
+import { AUTHORIZATION_STATUS as A } from '../lib/status'
+import { canonicalHash, signedMandate } from '../lib/canonical'
 
 function requireUser(state) {
   if (!state.user) throw new Error('Sign in to your demo account first.')
@@ -108,4 +110,84 @@ export const saveAgentDraft = (draft, messages) => request((state) => {
 export const sendAgentMessage = (message, draft) => request(() => {
   if (!message.trim()) throw new Error('Write a request first.')
   return { patch: parseRequirements(message, draft), reply: 'I’ve separated your structured limits from the requirements that need evidence. Review both before signing. This is a simulated parser.' }
+})
+
+function requirePasskey(state) {
+  const user = requireUser(state)
+  if (!user.hasPasskey) throw new Error('Create a signing passkey in Settings first.')
+  return user
+}
+function mandateFor(state, id) {
+  const mandate = find(state.authorizations, 'intent_id', id, 'Authorization')
+  if (mandate.user_id !== requireUser(state).user_id) throw new Error('This authorization belongs to another demo account.')
+  return mandate
+}
+function requireStage(mandate, stage) {
+  if (mandate.status === A.EXPIRED) throw new Error('This authorization has expired. Create a new brief.')
+  if (mandate.status !== stage) throw new Error('This action is unavailable at the current authorization stage.')
+}
+function publicAuthorization(state, mandate) {
+  return { ...mandate, seller_details: state.sellers }
+}
+function validateStores(state, allowlist) {
+  if (allowlist !== null) for (const id of allowlist) find(state.sellers, 'seller_id', id, 'Store')
+}
+
+export const createAuthorization = (draft) => request((state) => {
+  const user = requireUser(state)
+  validateRequirements(draft)
+  validateStores(state, draft.seller_allowlist)
+  validateExpiry(draft.expires_at)
+  const created_at = isoTime()
+  const mandate = { intent_id: newId('int'), user_id: user.user_id, raw_request: draft.raw_request.trim(),
+    mode: draft.mode, hard: structuredClone(draft.hard), soft: structuredClone(draft.soft), seller_allowlist: draft.seller_allowlist === null ? null : [...draft.seller_allowlist].sort(),
+    expires_at: draft.expires_at, status: A.DRAFT, signature: null, checkout_hash: null, created_at,
+    log: [], run_events: [], latest_cart: null, verdict: null, order_id: null, approval_record: null }
+  addEvent(mandate, 'user', 'Purchase brief created with your selected expiry date and time.', null, A.DRAFT)
+  state.authorizations.unshift(mandate)
+  state.preferences[mandate.intent_id] = draft.referenceProductId || null
+  state.agentDraft = null
+  return publicAuthorization(state, mandate)
+})
+export const getAuthorization = (id) => request((state) => publicAuthorization(state, mandateFor(state, id)))
+export const getAuthorizations = () => request((state) => state.user ? state.authorizations
+  .filter((item) => item.user_id === state.user.user_id)
+  .map((item) => ({ ...publicAuthorization(state, item), can_revoke: [A.DRAFT, A.REGISTERED, A.APPROVED].includes(item.status) })) : [])
+export const updateAuthorization = (id, changes) => request((state) => {
+  const mandate = mandateFor(state, id)
+  requireStage(mandate, A.DRAFT)
+  if (Object.keys(changes).some((key) => !['hard', 'soft', 'seller_allowlist', 'expires_at'].includes(key))) throw new Error('Only requirements, allowed stores and expiry can be edited before registration.')
+  validateRequirements({ ...mandate, ...changes })
+  validateStores(state, Object.hasOwn(changes, 'seller_allowlist') ? changes.seller_allowlist : mandate.seller_allowlist)
+  validateExpiry(Object.hasOwn(changes, 'expires_at') ? changes.expires_at : mandate.expires_at)
+  Object.assign(mandate, structuredClone(changes))
+  if (mandate.seller_allowlist !== null) mandate.seller_allowlist.sort()
+  return publicAuthorization(state, mandate)
+})
+export const registerAuthorization = (id) => request(async (state) => {
+  const mandate = mandateFor(state, id)
+  requireStage(mandate, A.DRAFT)
+  const challenge = await canonicalHash(signedMandate(mandate))
+  mandate.registered_hash = challenge
+  transition(mandate, A.REGISTERED, 'user', 'Structured brief confirmed; ready for a signing passkey.')
+  return { mandate, challenge, simulated: true }
+})
+export const approveAuthorization = (id) => request(async (state) => {
+  const user = requirePasskey(state)
+  const mandate = mandateFor(state, id)
+  const hash = await canonicalHash(signedMandate(mandate))
+  if (mandate.status === A.APPROVED && mandate.signature && mandate.signed_hash === hash) return mandate
+  requireStage(mandate, A.REGISTERED)
+  if (mandate.registered_hash !== hash) throw new Error('The confirmed brief changed. Create a new authorization.')
+  mandate.signature = { credential_id: `demo_${user.user_id}`, authenticator_data: 'simulated', client_data_json: 'simulated', signature: 'simulated' }
+  mandate.signed_hash = hash
+  transition(mandate, A.APPROVED, 'user', 'Authorization signed with a simulated passkey. Agent has not started yet.')
+  return mandate
+})
+export const revokeAuthorization = (id) => request((state) => {
+  const mandate = mandateFor(state, id)
+  if (mandate.status === A.EXPIRED) return publicAuthorization(state, mandate)
+  if (![A.DRAFT, A.REGISTERED, A.APPROVED].includes(mandate.status)) throw new Error('This authorization can no longer be revoked before payment.')
+  transition(mandate, A.REVOKED, 'user', 'Authorization revoked before payment; no funds were moved.')
+  return publicAuthorization(state, mandate)
 })
