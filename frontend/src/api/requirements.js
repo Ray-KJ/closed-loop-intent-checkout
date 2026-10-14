@@ -1,3 +1,4 @@
+import { isoTime } from '../lib/authorization'
 import { categories } from '../mocks/products'
 
 export function parseRequirements(message, draft) {
@@ -38,4 +39,29 @@ export function validateRequirements({ hard, soft, raw_request, mode, seller_all
   if (!['autonomous', 'confirm'].includes(mode)) throw new Error('Choose a valid buying mode.')
   if (seller_allowlist !== null && (!Array.isArray(seller_allowlist) || !seller_allowlist.length || new Set(seller_allowlist).size !== seller_allowlist.length || seller_allowlist.some((value) => typeof value !== 'string' || !value.trim() || value !== value.trim()))) throw new Error('Choose one or more valid stores, or allow any store.')
   if (!Array.isArray(soft) || soft.some((item) => !item.id || !item.text?.trim()) || new Set(soft.map((item) => item.id)).size !== soft.length) throw new Error('Each soft requirement must have a unique ID and text.')
+}
+export function checkIntent(mandate, product, variant, cart_hash) {
+  const { hard } = mandate
+  const checks = [
+    ['category', product.category, hard.category], ['color', variant.color, hard.color], ['size', variant.size, hard.size],
+    ['max_price', variant.price * (hard.qty ?? 1), hard.max_price], ['qty', variant.stock, hard.qty],
+  ].map(([field, actual, expected]) => ({ constraint: `hard.${field}`, result: expected === null || (field === 'max_price' ? actual <= expected : field === 'qty' ? actual >= expected : actual === expected) ? 'pass' : 'fail', actor: 'rule_engine', evidence: { field: field === 'max_price' ? 'cart.total' : field === 'qty' ? 'variant.stock' : field === 'category' ? 'product.category' : `variant.${field}`, value: actual } }))
+  if (mandate.seller_allowlist !== null) checks.push({ constraint: 'seller_allowlist', result: mandate.seller_allowlist.includes(product.seller_id) ? 'pass' : 'fail', actor: 'rule_engine', evidence: { field: 'product.seller_id', value: product.seller_id } })
+  const text = product.detail_desc
+  for (const soft of mandate.soft) {
+    const requirement = soft.text.toLowerCase()
+    let result = 'exception'
+    let quote = ''
+    if (requirement === 'cotton' && /cotton blend/i.test(text)) quote = text.match(/cotton blend/i)[0]
+    else if (['cotton', 'linen', 'relaxed fit', 'slim fit'].includes(requirement)) {
+      const match = text.match(new RegExp(requirement, 'i'))
+      const opposite = requirement === 'cotton' ? /linen/i : requirement === 'linen' ? /cotton/i : requirement === 'relaxed fit' ? /slim fit/i : /relaxed fit/i
+      if (match) { result = 'pass'; quote = match[0] }
+      else if (opposite.test(text)) { result = 'fail'; quote = text.match(opposite)[0] }
+    }
+    // This deterministic fixture judge is not an LLM; unsupported claims remain exceptions.
+    if (!quote || !text.includes(quote)) result = 'exception'
+    checks.push({ constraint: `soft.${soft.id}`, result, actor: 'llm_judge', evidence: { quote, source_field: 'detail_desc' }, model: 'fixture-judge-v1' })
+  }
+  return { intent_id: mandate.intent_id, cart_hash, overall: checks.some((check) => check.result === 'fail') ? 'fail' : checks.some((check) => check.result === 'exception') ? 'exception' : 'pass', constraints: checks, checked_at: isoTime() }
 }

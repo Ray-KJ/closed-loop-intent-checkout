@@ -341,3 +341,29 @@ svg { flex-shrink: 0; vertical-align: middle; }
   .modal-inner { padding: 22px; }
   .modal .actions { flex-direction: column; align-items: stretch; }
 }
+
+/* Agent steps and itemized cart evidence. */
+.modal { max-height: calc(100dvh - 32px); overflow-y: auto; }
+.detail-item { display: flex; align-items: center; gap: 16px; padding: 20px 0; }
+.detail-item > div:not(.product-visual) { flex: 1; }
+.detail-item h3 { font-size: 13px; margin: 5px 0; }
+.detail-item strong { font-size: 12px; white-space: nowrap; }
+.timeline { list-style: none; padding: 0; margin: 24px 0 0; }
+.timeline li { display: flex; gap: 16px; position: relative; padding-bottom: 24px; }
+.timeline li:last-child { padding-bottom: 0; }
+.timeline li:not(:last-child)::before { content: ''; width: 1px; background: #e1e8f5; position: absolute; top: 8px; bottom: 0; left: 4px; }
+.timeline-dot { height: 9px; width: 9px; background: #d1def8; border: 2px solid #edf2fc; border-radius: 50%; flex-shrink: 0; margin-top: 5px; z-index: 1; }
+.timeline strong { font-size: 12px; }
+.timeline p { font-size: 11px; color: var(--muted); margin-top: 4px; }
+.timeline time { font-size: 9px; color: #97a1b4; display: block; margin-top: 6px; }
+.verdict-list { display: grid; gap: 12px; }
+.verdict-row { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; padding: 16px; background: #f8faff; border: 1px solid var(--border); border-radius: 8px; }
+.verdict-row > div { display: flex; flex-direction: column; gap: 5px; }
+.verdict-row > p { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.verdict-card > .info-callout { margin-top: 20px; }
+@media (max-width: 640px) {
+  .verdict-row { gap: 8px; }
+  .detail-item { flex-wrap: wrap; }
+  .detail-item > div:not(.product-visual) { min-width: calc(100% - 88px); }
+  .detail-item > strong { margin-left: 88px; }
+}
