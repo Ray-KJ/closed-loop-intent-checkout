@@ -225,7 +225,26 @@ Superseded by D34 (2026-10-14).
 
 ## D34. Dev setup: the compose stack is the team standard and the demo start [decided 2026-10-14; supersedes D21]
 
-**Decision.** The compose setup from PR #6 is the team standard and the demo start: `make up`; Postgres with pgvector on `127.0.0.1:5434`; the LLM service is not on the database's compose network. Whether it can reach the database through the host-published port (`host.docker.internal:5434`) is untested; see the "Open before the freeze" list in contracts.md. Running one service natively against the compose database is allowed.
-**Why.** It is already built and the team uses it. It moves the "LLM has no database" boundary (D5) from code into the network layout, pending the open test. It gives the one-command start that D21 deferred. Source mounts keep live reload.
+**Decision.** The compose setup from PR #6 is the team standard and the demo start: `make up`; Postgres with pgvector on `127.0.0.1:5434`; the LLM service is not on the database's compose network, but that alone does not keep it from the database: tested 2026-10-14, it connects through the host-published port (`host.docker.internal:5434`), and the compose default login works. The fix is listed in "Open before the freeze" in contracts.md. Running one service natively against the compose database is allowed.
+**Why.** It is already built and the team uses it. It is meant to move the "LLM has no database" boundary (D5) into the network layout; that needs the fix listed in "Open before the freeze". It gives the one-command start that D21 deferred. Source mounts keep live reload.
 **Rejected.** Keeping D21 (throws away a working setup and leaves the boundary to code alone). All-Docker only (blocks native work, which the Core build loop uses).
 **Revisit if.** The build loop can't reach the compose database.
+
+## D35. PATCH sets the allowed stores [decided 2026-10-14; refines D31]
+
+**Decision.** `PATCH /intents/{id}` accepts `seller_allowlist` while DRAFT, with the existing rules: `null` is any seller, otherwise a non-empty set, and `[]` is a 422 (D31). Contracts section 5.
+**Why.** The frontend already has a store picker, so leaving the field unset wastes built work. The validation already exists.
+**Rejected.** Taking it in `POST /intents` (the frontend sets stores while editing the draft, with the other edits, which `PATCH` already carries).
+
+## D36. `GET /intents` lists the caller's mandates [decided 2026-10-14]
+
+**Decision.** `GET /intents` returns the mandates of the user in `X-Demo-User` and never another user's, each in the full section 1 shape, newest first, without paging. The cart, verdict and log stay on `GET /intents/{id}`. `status` is returned as stored, with a read-only `expired` that Core computes on each read and never saves: `true` when `now >= expires_at` and the status is DRAFT, REGISTERED or APPROVED (D22), otherwise `false`. `GET /intents/{id}` returns the same `expired` with its mandate. The page shows it and compares no times itself. Contracts section 5.
+**Why.** The frontend's authorizations page needs it. The full shape avoids a second, summary shape to keep in sync; a mandate has at most 3 slots, so the list stays small. Returning the stored status keeps reads free of writes: expiry is applied on transitions (D16). Computing `expired` in Core keeps the D22 rule (only pre-payment states expire) in one place.
+**Rejected.** A summary shape (one more shape to maintain, for no size problem). Applying expiry on read (turns a GET into a write). The page comparing `expires_at` itself (it would mark paid mandates as expired).
+
+## D37. Routes answer only for the caller's own mandates, orders and wallet [decided 2026-10-14]
+
+**Decision.** Every `/intents/{id}` route checks that the mandate's `user_id` is the user in `X-Demo-User`. Another user's mandate returns 404, the same as a missing one. `GET /orders/{id}`, and any dispute route a user can call, return 404 for an order whose mandate is another user's. `/wallet` and `/wallet/topup` act only on the caller's wallet. `/orders/{id}/ship` and `/orders/{id}/deliver` stay open as demo simulator routes. Contracts sections 5 and 8.
+**Why.** `GET /intents` lists only the caller's mandates (D36), but without this rule anyone who knows an `intent_id` could read, edit or revoke another user's mandate. Signing and cart approval were already safe, because the passkey must belong to the mandate's user (D27); the other routes had no such check. 404 rather than 403 keeps the response from revealing that the mandate exists.
+**Rejected.** Leaving it as a demo limit (D36's "never another user's" would hold only for the list). 403 for another user's mandate (confirms the `intent_id` exists).
+**Demo limit.** Any user can call `ship` and `deliver` on any order, and `deliver` with `matches: true` releases escrow to the seller. They stand in for the seller and the carrier, which the demo does not model as users.
