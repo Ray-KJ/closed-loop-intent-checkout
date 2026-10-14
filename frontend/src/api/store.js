@@ -1,10 +1,10 @@
 import { products, sellers } from '../mocks/products'
-import { user } from '../mocks/user'
+import { user, demoUsers } from '../mocks/user'
 import { isoTime } from '../lib/authorization'
 export const STORAGE_KEY = 'relay.demo.v2'
 const INITIAL_BALANCE = 20000
 function initialState() {
-  return { schema: 2, catalogue_version: 2, user: structuredClone(user), accounts: [structuredClone(user)], sellers: structuredClone(sellers), products: structuredClone(products), authorizations: [], orders: [], agentDraft: null, preferences: {},
+  return { schema: 2, catalogue_version: 2, user: structuredClone(user), accounts: structuredClone(demoUsers), sellers: structuredClone(sellers), products: structuredClone(products), authorizations: [], orders: [], agentDraft: null, preferences: {},
     ledger: [
       { entry_id: 'ent_seed_source', account: 'seed', amount: -INITIAL_BALANCE, ref: 'txn_seed', at: isoTime() },
       { entry_id: 'ent_seed_wallet', account: `wallet:${user.user_id}`, amount: INITIAL_BALANCE, ref: 'txn_seed', at: isoTime() },
@@ -20,12 +20,17 @@ function readStored() {
         for (const product of products) if (!value.products.some((item) => item.product_id === product.product_id)) value.products.push(structuredClone(product))
         value.catalogue_version = 2
       }
+      // Preserve legacy identities and their purchases; add only missing predefined IDs.
+      for (const demoUser of demoUsers) if (!value.accounts.some((account) => account.user_id === demoUser.user_id)) value.accounts.push(structuredClone(demoUser))
       return value
     }
   } catch { /* Keep the demo usable when storage is unavailable. */ }
   return null
 }
-let state = readStored() || initialState()
+const stored = readStored()
+let state = stored || initialState()
+// Seed an empty demo store once, outside request reads.
+if (!stored) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch { /* In-memory fallback. */ } }
 let queue = Promise.resolve()
 export const newId = (prefix) => `${prefix}_${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`
 export const balance = (state, account) => state.ledger.filter((entry) => entry.account === account).reduce((sum, entry) => sum + entry.amount, 0)
@@ -52,26 +57,31 @@ export function transition(mandate, to, actor, reason) {
   mandate.status = to
   addEvent(mandate, actor, reason, from, to)
 }
-function reconcile(snapshot) {
-  for (const mandate of snapshot.authorizations) {
-    if (['DRAFT', 'REGISTERED', 'APPROVED'].includes(mandate.status) && Date.now() >= Date.parse(mandate.expires_at)) {
-      transition(mandate, 'EXPIRED', 'platform_ops', 'Authorization expired before checkout.')
-    }
-  }
-}
 /** Mock of a Core transaction: rejected operations never persist partial writes. */
-export function request(operation) {
+export function request(operation, { readOnly = false } = {}) {
   const execute = async () => {
     await new Promise((resolve) => setTimeout(resolve, 80))
     const latest = readStored() || state
-    reconcile(latest)
     state = latest
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch { /* In-memory fallback. */ }
     const working = structuredClone(state)
-    const result = await operation(working)
-    state = working
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch { /* In-memory fallback. */ }
-    return structuredClone(result)
+    try {
+      const result = await operation(working)
+      if (!readOnly) {
+        state = working
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch { /* In-memory fallback. */ }
+      }
+      return structuredClone(result)
+    } catch (error) {
+      // Only an attempted transition can persist expiry, never a GET or partial checkout.
+      if (error.expiredIntentId) {
+        const mandate = state.authorizations.find((item) => item.intent_id === error.expiredIntentId)
+        if (mandate && ['DRAFT', 'REGISTERED', 'APPROVED'].includes(mandate.status)) {
+          transition(mandate, 'EXPIRED', 'platform_ops', 'Authorization expired before checkout.')
+          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch { /* In-memory fallback. */ }
+        }
+      }
+      throw error
+    }
   }
   const task = () => globalThis.navigator?.locks ? navigator.locks.request(STORAGE_KEY, execute) : execute()
   const result = queue.then(task, task)

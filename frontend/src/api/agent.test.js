@@ -156,7 +156,7 @@ test('expiry or modified signed content prevents checkout', async () => {
 test('unshipped purchase revoke refunds once and restores stock', async () => {
   const mandate = await authorize()
   const result = await api.runAuthorization(mandate.intent_id)
-  expect((await api.getAuthorizations())[0].can_revoke).toBe(true)
+  expect((await api.getAuthorization(mandate.intent_id)).can_revoke).toBe(true)
   expect((await api.revokeAuthorization(mandate.intent_id)).status).toBe('REVOKED')
   expect(wallet()).toBe(20000)
   expect(snapshot().orders.find((item) => item.order_id === result.order_id).escrow).toBe('REFUNDED')
@@ -167,9 +167,9 @@ test('unshipped purchase revoke refunds once and restores stock', async () => {
 test('cross-account approval is rejected', async () => {
   const mandate = await authorize({ mode: 'confirm' })
   await api.runAuthorization(mandate.intent_id)
-  await api.signIn({ email: 'other@example.com', password: 'demo-password' })
+  await api.signIn({ user_id: 'usr_02' })
   await api.createPasskey()
-  await expect(api.approveCart(mandate.intent_id)).rejects.toThrow('another demo account')
+  await expect(api.approveCart(mandate.intent_id)).rejects.toThrow('not found')
   expect(snapshot().orders).toEqual([])
 })
 
@@ -179,7 +179,7 @@ test('paid orders do not expire, and shipment blocks revocation without refundin
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse(mandate.expires_at))
   expect((await api.getAuthorization(mandate.intent_id)).status).toBe('FULFILLING')
   await request((state) => { state.orders.find((item) => item.order_id === purchased.order_id).shipped_at = mandate.expires_at })
-  expect((await api.getAuthorizations())[0].can_revoke).toBe(false)
+  expect((await api.getAuthorization(mandate.intent_id)).can_revoke).toBe(false)
   const before = snapshot()
   await expect(api.revokeAuthorization(mandate.intent_id)).rejects.toThrow('shipped')
   expect(snapshot()).toEqual(before)

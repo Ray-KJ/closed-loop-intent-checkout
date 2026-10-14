@@ -67,7 +67,7 @@ test('product details retain variant IDs and seller name without mutating stored
   await expect(api.getProduct('missing')).rejects.toThrow('Product not found')
 })
 
-test('filter options expose supported categories and unique sorted colors and sizes', async () => {
+test('filter options expose supported categories and unique colors and the shared XS–XL sizes', async () => {
   const options = await api.getCatalogueOptions()
-  expect(options).toEqual({ categories: ['Trousers', 'T-shirt', 'Dress'], colors: ['Black', 'Dark Blue', 'White'], sizes: ['L', 'M', 'S'] })
+  expect(options).toEqual({ categories: ['Trousers', 'T-shirt', 'Dress'], colors: ['Black', 'Dark Blue', 'White'], sizes: ['XS', 'S', 'M', 'L', 'XL'] })
 })

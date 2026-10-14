@@ -12,7 +12,8 @@ Shopping agents buy the wrong thing. Ask for "navy cotton joggers, size M, under
 
 ## See it first
 
-[`demo/`](demo/README.md) walks through three scenarios with screenshots:
+[`demo/`](demo/README.md) provides a runnable local UI walkthrough and tracks the
+planned integrated scenarios below. Integrated screenshots and video are pending.
 
 | # | Scenario | What it shows |
 |---|---|---|
@@ -20,7 +21,7 @@ Shopping agents buy the wrong thing. Ask for "navy cotton joggers, size M, under
 | 2 | Trap blocked (autonomous) | The shopper asked for "relaxed fit". The top search hit is a planted trap: a copy of a real listing with "Slim fit" written in, labelled as a trap in the seed data. The judge fails it, quoting that line; the agent cannot check out |
 | 3 | Trap flagged (confirm) | The review screen shows the failing constraint; the shopper rejects the cart |
 
-**The demo is staged, and says so.** The catalog is a real fashion dataset with generated prices, sizes and planted near-miss listings; the money is Stripe test mode. It is evidence that the mechanism works as designed, not evidence about real shoppers.
+**The planned integrated demo is staged, and says so.** It will use a real fashion dataset with generated prices, sizes and planted near-miss listings, and Stripe test-mode money. The current frontend uses synthetic fixtures and local demo funds; it does not establish model accuracy or evidence about real shoppers.
 
 ---
 
@@ -95,9 +96,9 @@ sequenceDiagram
   participant L as LLM service
   U->>C: request + mode
   C->>L: /parse
-  L-->>C: hard + soft constraints
+  L-->>C: slots + max_total
   U->>C: confirm + sign with passkey
-  loop at most 8 steps
+  loop at most 12 steps (including rejections)
     C->>L: /agent/step with the history so far
     L-->>C: proposal, search or pick
     C->>C: allowed kind? run the search, log it
@@ -121,13 +122,20 @@ Shapes, lifecycle and endpoints: [`docs/contracts.md`](docs/contracts.md). Why i
 
 Shared development setup for a React frontend, a Core API and an independent LLM service.
 The frontend provides a local shopping demo with catalogue, authorizations, agent evidence,
-wallet and orders. Core and LLM provide service entry points and environment checks;
-real signing, payments and model calls remain integration work. The teammate's Core
+wallet and orders. It keeps one product per purchase following the team update.
+Default mode uses local mocks; an optional Core adapter prepares WebAuthn, SSE and
+Stripe test top-up UI. Core and LLM provide service entry points and environment
+checks; the shopping API routes and end-to-end model/payment integration remain work. The teammate's Core
 implementation is integrated separately with its Git history.
 
 The architecture and scenarios above describe the intended integrated system.
 The current frontend uses local mock data, simulated passkeys and demo ledger funds;
 Stripe test-mode top-ups and live LLM calls are still integration work.
+
+Frontend handoff: [API URL/input/output list](docs/frontend-api-list.md),
+[detailed API requirements](docs/frontend-api-requirements.md),
+[current contract gaps](frontend/PRD_ALIGNMENT.md) and
+[product data including required images](docs/product-data-requirements.md).
 
 ## Requirements and first run
 
@@ -166,11 +174,16 @@ db/init/        Fresh-database extension initialization
 scripts/        Read-only live environment check
 ```
 
-Only Core receives database configuration. LLM has no database-network access, Core token,
+Only Core receives database configuration. LLM is not attached to the database network and has no Core token,
 wallet credentials or repository-wide source mount. Frontend receives only its Vite proxy
 target. Core is the intended caller of LLM; the model service does not perform purchases.
 Private service networks and separate localhost/debug bridges keep the service boundaries
 distinct. All published ports bind to `127.0.0.1`.
+
+Network membership does not yet enforce the full intended boundary: the latest
+contracts record an LLM-to-database route through the host's published port.
+See [integration gaps](frontend/PRD_ALIGNMENT.md) and the contracts' open deployment
+item before the integrated demo.
 
 Compose uses project `relay-dev`, a pgvector database volume and port 5434, independent of
 the original PostgreSQL 17 scaffold on port 5433. That earlier database is not deleted.

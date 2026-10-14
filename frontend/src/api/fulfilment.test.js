@@ -95,15 +95,19 @@ test('checkout snapshots keep orders viewable after listing changes and removal'
   expect(await api.getOrders()).toHaveLength(1)
 })
 
-test('orders, fulfilment and wallet are isolated between accounts', async () => {
+test('private reads stay scoped while another demo user can operate the fulfilment simulator', async () => {
   const mandate = await purchase()
-  await api.signIn({ email: 'other@example.com', password: 'demo-password' })
+  await api.signIn({ user_id: 'usr_02' })
   expect(await api.getOrders()).toEqual([])
   expect(await api.getWallet()).toMatchObject({ balance: 20000, escrow: 0 })
-  for (const action of [() => api.getOrder(mandate.order_id), () => api.markShipped(mandate.order_id), () => api.markDelivered(mandate.order_id, { matches: false })]) {
-    await expect(action()).rejects.toThrow('another demo account')
-  }
+  await expect(api.getOrder(mandate.order_id)).rejects.toThrow('not found')
+  await api.markShipped(mandate.order_id)
+  expect(await api.markDelivered(mandate.order_id, { matches: false })).toMatchObject({ status: 'FAILED', escrow: 'REFUNDED' })
+  expect(await api.getWallet()).toMatchObject({ balance: 20000 })
+  await api.signIn({ user_id: 'usr_01' })
+  expect(await api.getWallet()).toMatchObject({ balance: 20000, escrow: 0 })
   await api.signOut()
+  await expect(api.markShipped(mandate.order_id)).rejects.toThrow('Sign in')
   await expect(api.addDemoFunds(5000)).rejects.toThrow('Sign in')
   await expect(api.getWallet()).rejects.toThrow('Sign in')
 })
