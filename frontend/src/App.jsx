@@ -1,7 +1,6 @@
 import { useEffect } from 'react'
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import { AppHeader } from './components/AppHeader'
-import WorkspacePage from './pages/WorkspacePage'
 import NotFoundPage from './pages/NotFoundPage'
 import LoginPage from './pages/LoginPage'
 import SettingsPage from './pages/SettingsPage'
@@ -9,13 +8,11 @@ import CataloguePage from './pages/CataloguePage'
 import AgentPage from './pages/AgentPage'
 import ApprovalPage from './pages/ApprovalPage'
 import AuthorizationsPage from './pages/AuthorizationsPage'
+import WalletPage from './pages/WalletPage'
+import OrdersPage from './pages/OrdersPage'
+import OrderDetailPage from './pages/OrderDetailPage'
 import { UserProvider } from './state/UserProvider'
 import { useUser } from './state/useUser'
-
-const workspaces = [
-  { path: 'wallet', eyebrow: 'YOUR MONEY, ACCOUNTED FOR', title: 'Your wallet', description: 'Available funds, held purchases and a record of every movement.', emptyTitle: 'Wallet overview', emptyText: 'Your balance and transaction history will appear here.' },
-  { path: 'orders', eyebrow: 'FROM CHECKOUT TO DELIVERY', title: 'Your orders', description: 'Follow your purchases from checkout to delivery.', emptyTitle: 'No orders yet', emptyText: 'Purchased items will appear here.' },
-]
 
 function Layout() {
   const { pathname } = useLocation()
@@ -30,7 +27,9 @@ function Layout() {
 export default function App() {
   return <BrowserRouter><UserProvider><Routes><Route element={<Layout />}>
     <Route index element={<Navigate to="/catalogue" replace />} />
-    {workspaces.map((workspace) => <Route key={workspace.path} path={workspace.path} element={<WorkspacePage {...workspace} />} />)}
+    <Route path="wallet" element={<WalletPage />} />
+    <Route path="orders" element={<OrdersPage />} />
+    <Route path="orders/:orderId" element={<OrderDetailPage />} />
     <Route path="approve/:authorizationId" element={<ApprovalPage />} />
     <Route path="authorizations" element={<AuthorizationsPage />} />
     <Route path="agent" element={<AgentPage />} />

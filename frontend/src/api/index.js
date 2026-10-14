@@ -1,4 +1,4 @@
-import { request, newId, addEvent, transition, transfer } from './store'
+import { request, newId, addEvent, transition, transfer, balance } from './store'
 import { categories } from '../mocks/products'
 import { makeDraft, welcomeMessage } from '../mocks/agent'
 import { parseRequirements, validateRequirements, checkIntent } from './requirements'
@@ -276,3 +276,47 @@ export const revokeAuthorization = (id) => request((state) => {
   transition(mandate, A.REVOKED, 'user', 'Authorization revoked; any unshipped escrow was refunded to the wallet.')
   return publicAuthorization(state, mandate)
 })
+
+export const getOrders = () => request((state) => state.user ? state.orders.filter((order) => state.authorizations.find((mandate) => mandate.intent_id === order.intent_id)?.user_id === state.user.user_id).map((order) => orderView(state, order)) : [])
+export const getOrder = (id) => request((state) => orderView(state, find(state.orders, 'order_id', id, 'Order')))
+export const markShipped = (id) => request((state) => {
+  const order = find(state.orders, 'order_id', id, 'Order')
+  const mandate = mandateFor(state, order.intent_id)
+  requireStage(mandate, A.FULFILLING)
+  if (order.shipped_at || order.escrow !== 'HELD') throw new Error('This order cannot be shipped again.')
+  order.shipped_at = isoTime()
+  addEvent(mandate, 'platform_ops', 'Demo shipment recorded. Revocation is now unavailable.')
+  return orderView(state, order)
+})
+export const markDelivered = (id, { matches }) => request((state) => {
+  const order = find(state.orders, 'order_id', id, 'Order')
+  const mandate = mandateFor(state, order.intent_id)
+  requireStage(mandate, A.FULFILLING)
+  if (!order.shipped_at || order.delivered_at || order.escrow !== 'HELD' || typeof matches !== 'boolean') throw new Error('Ship the order before recording a delivery outcome.')
+  order.delivered_at = isoTime()
+  transfer(state, 'escrow', matches ? `seller:${order.cart.seller_id}` : `wallet:${mandate.user_id}`, order.amount, matches ? 'release' : 'refund', order.order_id)
+  order.escrow = matches ? 'RELEASED' : 'REFUNDED'
+  transition(mandate, matches ? (order.verdict || mandate.verdict).overall === 'pass' ? A.COMPLETED : A.COMPLETED_WITH_EXCEPTIONS : A.FAILED, 'platform_ops', matches ? 'Delivery confirmed against the approved purchase. Escrow released to the seller.' : 'Delivery mismatch dispute resolved with a refund to the wallet.')
+  return orderView(state, order)
+})
+export const getWallet = () => request((state) => {
+  const account = `wallet:${requireUser(state).user_id}`
+  return { balance: balance(state, account), currency: 'SGD', entries: state.ledger.filter((entry) => entry.account === account).toReversed(), escrow: state.orders.filter((order) => state.authorizations.find((mandate) => mandate.intent_id === order.intent_id)?.user_id === state.user.user_id && order.escrow === 'HELD').reduce((sum, order) => sum + order.amount, 0) }
+})
+export const addDemoFunds = (amount, idempotencyKey = newId('req')) => request((state) => {
+  transfer(state, 'seed', `wallet:${requireUser(state).user_id}`, amount, 'seed', null, idempotencyKey)
+  return { balance: balance(state, `wallet:${state.user.user_id}`) }
+})
+
+function orderView(state, order) {
+  const mandate = mandateFor(state, order.intent_id)
+  // A purchased item must remain viewable even if its current listing is removed.
+  const item = order.cart.items[0]
+  const liveProduct = !order.product_snapshot || !order.variant_snapshot
+    ? find(state.products, 'product_id', item.product_id, 'Product') : null
+  const product = order.product_snapshot || publicProduct(state, liveProduct)
+  const variant = order.variant_snapshot || find(liveProduct.variants, 'variant_id', item.variant_id, 'Variant')
+  return { ...order, status: mandate.status, mode: mandate.mode,
+    product: { ...product, seller_name: product.seller_name || state.sellers.find((seller) => seller.seller_id === product.seller_id)?.name || product.seller_id },
+    variant: { color: variant.color, size: variant.size }, verdict: order.verdict || mandate.verdict, log: mandate.log }
+}

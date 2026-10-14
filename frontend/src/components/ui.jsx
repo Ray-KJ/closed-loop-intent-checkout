@@ -93,3 +93,12 @@ export function KeyValueGrid({ entries }) {
     <dt>{label}</dt><dd>{value ?? '—'}</dd>
   </div>)}</dl>
 }
+export function StatusStepper({ order }) {
+  const current = order.escrow === 'RELEASED' || order.escrow === 'REFUNDED' ? 4 : order.shipped_at ? 3 : 2
+  const steps = ['Purchase approved', 'Funds in escrow', order.escrow === 'REFUNDED' && !order.shipped_at ? 'Revoked before shipment' : 'Shipped', order.escrow === 'REFUNDED' ? 'Funds refunded' : 'Delivery checked']
+  return <ol className="status-stepper" aria-label="Order progress">{steps.map((label, index) =>
+    <li key={label} className={index < current ? 'done' : index === current ? 'current' : ''} aria-current={index === current ? 'step' : undefined}>
+      <span className="step-number">{index < current ? <Icon name="check" size={16} /> : index + 1}</span><span>{label}<small>{index < current ? 'Complete' : index === current ? 'Next step' : 'Pending'}</small></span>
+    </li>)}
+  </ol>
+}

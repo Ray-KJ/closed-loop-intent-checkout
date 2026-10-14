@@ -1,9 +1,10 @@
 # Relay · IT5007 Group 2
 
 Shared development setup for a React frontend, a Core API and an independent LLM service.
-This baseline contains service entry points and environment checks. Shopping UI, catalogue
-data, migrations, purchasing, passkey signing, payments and actual model calls are separate
-feature work. The teammate's Core implementation is integrated separately with its Git history.
+The frontend provides a local shopping demo with catalogue, authorizations, agent evidence,
+wallet and orders. Core and LLM provide service entry points and environment checks;
+real signing, payments and model calls remain integration work. The teammate's Core
+implementation is integrated separately with its Git history.
 
 ## Requirements and first run
 
@@ -22,7 +23,7 @@ project and preserves database/dependency volumes.
 
 | Service | Local address | Baseline behavior |
 |---|---|---|
-| Frontend | http://localhost:5173 | Shared application shell and navigation; `/api/*` proxy to Core |
+| Frontend | http://localhost:5173 | Shopping demo with local mock data; `/api/*` proxy available for Core integration |
 | Core | http://localhost:8000/docs | `/health` checks its PostgreSQL connection |
 | LLM | http://localhost:8001/docs | `/health` reports `model: not_configured`; model routes return 501 |
 | Database | `127.0.0.1:5434` | PostgreSQL 16 / pgvector; no business tables |
@@ -75,8 +76,8 @@ the original PostgreSQL 17 scaffold on port 5433. That earlier database is not d
 | `make smoke` | Verify live PostgreSQL/pgvector, Core, LLM and frontend proxy |
 | `make local-frontend-setup` / `make local-frontend-check` | Optional host Node workflow |
 
-Frontend business tests do not exist in this minimal scaffold; the configured test runner
-accepts an empty suite until feature tests are added. Core tests check successful readiness,
+Frontend tests cover identity, catalogue, briefs, signing hashes, agent checkout and
+wallet/order lifecycle. Core tests check successful readiness,
 connection failures and missing configuration; LLM tests check liveness and explicit 501
 responses. GitHub Actions runs the same Make commands. Native frontend work uses the Node
 version from `.nvmrc`.

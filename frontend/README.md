@@ -19,7 +19,8 @@ buying mode, and saves the brief locally. Authorization review supports editing
 DRAFT requirements, confirming the brief, simulated passkey signing, an
 authorization list and revocation. Agent execution shows demo search/pick steps
 and itemized cart evidence, with autonomous and confirmation-mode checkout.
-Wallet and order controls arrive in subsequent changes.
+Wallet and order screens show balances, ledger history, purchased items and escrow
+status. Demo controls add funds, mark shipment and record delivery outcomes.
 
 Demo access accepts any email and an 8-character password. Passwords are never stored
 or verified against an account. This is a local identity switcher, not authentication.
@@ -28,7 +29,7 @@ The passkey flag is simulated; no WebAuthn credential is created.
 Mock state is stored in `localStorage` under `relay.demo.v2`, with an in-memory fallback
 when storage is unavailable. Existing version-2 records are retained. Shared fixtures
 include three stores, clothing products and variants. Each new identity receives
-SGD 200 in demo seed entries, once; wallet operations arrive with the wallet screen.
+SGD 200 in demo seed entries, once; Wallet supports additional simulated funds.
 These API helpers do not call Core or the LLM service.
 
 Run `make frontend-check` for lint, identity/storage, catalogue, purchase-brief and mandate tests and the production build.
@@ -82,4 +83,16 @@ details require rerunning the agent. Evidence displays the checked listing snaps
 Checkout is one mock transaction: validate the signed mandate, expiry, exact cart,
 verdict/approval, listing and stock; record an order, reduce stock and move wallet
 funds into escrow. Rejected operations leave no partial writes. These are demo
-ledger entries, not real payments. The order/ledger data supports the next UI batch.
+ledger entries, not real payments. Orders and Wallet show the resulting records.
+
+Orders includes All, In progress and Resolved filters, and a detail route for each
+purchase. Item names, descriptions, variants and original prices come from the
+checkout snapshot, including when the current listing changes or is removed.
+Wallet displays available balance, held escrow and the current identity's entries.
+
+The fulfilment simulator requires shipment before delivery. Matching delivery
+releases escrow to the seller and completes the mandate; an explicitly approved
+flagged purchase completes with exceptions. A delivery mismatch refunds the wallet
+and records FAILED. Repeat fulfilment actions cannot move funds again. There is
+no automatic delivery acceptance timer. Top-up uses a duplicate-safe demo transfer
+and never contacts Stripe or charges a card. These frontend features remain mock-backed.

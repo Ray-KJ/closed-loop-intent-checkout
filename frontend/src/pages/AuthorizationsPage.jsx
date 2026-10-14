@@ -47,6 +47,7 @@ export default function AuthorizationsPage() {
             {[A.DRAFT, A.REGISTERED].includes(selected.status) && <Button to={`/approve/${selected.intent_id}`}>Review and sign</Button>}
             {selected.status === A.APPROVED && <Button onClick={() => perform(runAuthorization)} disabled={action.pending || resource.loading}>{action.pending ? 'Searching and checking…' : selected.run_events.length ? 'Run agent again' : 'Start agent'}<Icon name="spark" size={17} /></Button>}
             {selected.status === A.APPROVED && selected.mode === 'confirm' && selected.latest_cart && <Button onClick={() => { setApprovalKey(crypto.randomUUID()); setModal('approve') }} disabled={action.pending}>Review and approve cart</Button>}
+            {selected.order_id && <Button to={`/orders/${selected.order_id}`} variant="outline">View order<Icon name="arrow" size={17} /></Button>}
             {canRevoke && <Button variant="danger-text" onClick={() => setModal('revoke')} disabled={action.pending}>Revoke authorization</Button>}
           </div>{selected.signature && <p className="small muted"><Icon name="lock" size={14} /> Signed requirements cannot be edited.</p>}
         </div>
