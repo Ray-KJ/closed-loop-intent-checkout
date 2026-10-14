@@ -131,7 +131,9 @@ Shapes and endpoints live in [`contracts.md`](contracts.md); this file holds the
 **Options.** Run from localhost on the demo laptop (free; passkeys work on localhost without HTTPS) vs a deployed instance (free tiers exist but may sleep and cold-start; passkeys are tied to the domain they were registered on).
 **Decision.** Demo from localhost on the demo laptop, with passkeys registered there. A deployed instance only if someone needs to try it remotely.
 
-## D21. Dev database: Postgres in Docker; our own code runs natively [decided 2026-10-04]
+## D21. Dev database: Postgres in Docker; our own code runs natively [decided 2026-10-04] [superseded by D34]
+
+Superseded by D34 (2026-10-14).
 
 **Decision.** Each member runs Postgres with pgvector in one Docker container (`pgvector/pgvector:pg16`, port 5432). Core, the LLM service and React run directly on the machine (`uvicorn --reload`, `npm run dev`). A full `docker-compose.yml` for the whole system is deferred to early November and built only if the demo or the professor needs a one-command start.
 **Why.** Postgres with pgvector is the one piece that is painful to install natively and drifts across three machines; one container makes it identical everywhere. Running our own code outside containers keeps reloads fast and avoids learning container tooling under deadline. Not deploying (D20) removes the main reason to containerise everything.
@@ -172,3 +174,77 @@ Shapes and endpoints live in [`contracts.md`](contracts.md); this file holds the
 **Why.** One exact colour could not express "navy or black" or "dark colours". Signing the concrete list means the user approves exactly which colours count, and Core never decides on the user's behalf what "dark" means. Canonical JSON keeps array order, so two lists with the same members but a different order would sign as different mandates: a signature check failing for no visible reason. That was already true of `seller_allowlist`, so the rule is stated by meaning, once, rather than field by field. Core builds the challenge `/register` returns, so no client ever needs to know the order. Ordering cart items by slot, not by the agent's pick, makes the same pick hash the same every time, which the verdict cache (D10) and "same cart, same verdict" need.
 **Rejected.** A `colour_value` field mapped to H&M's `perceived_colour_value_name` ("Dark"): the user would sign a word whose meaning Core decides. Sorting colour lists only: leaves `seller_allowlist` order-sensitive, and each future list field would need its own decision. Sorting every list: reorders `slots` and `soft` away from the user's order on screen. Rejecting unsorted lists instead of sorting them: every client and `/parse` would have to sort correctly.
 **Revisit if.** A list whose order carries meaning is needed inside `hard`.
+
+## D27. Passkeys: registration, stored credential, verification, and a demo user switcher [decided 2026-10-14]
+
+**Decision.** A passkey is registered with `POST /passkeys/register/begin` and `/finish`. Core stores a random 32-byte challenge per user, single use and valid 5 minutes; attestation is `"none"`; `py_webauthn` verifies. Core keeps each credential (`credential_id`, `user_id`, COSE `public_key`, `sign_count`, optional `transports`, `created_at`) and never deletes it. RP ID `localhost` and origin `http://localhost:5173` come from Core's settings. User verification is required for registration, `/sign` and `/approve-cart`; Core recomputes every signing challenge from stored data, checks that the credential belongs to the mandate's user, and rejects a sign count that goes backwards unless both counts are 0. `/register` returns the full WebAuthn request options, and `GET /passkeys` lists the user's passkeys. `user_id` comes from an `X-Demo-User` header set by a demo user switcher, never from a request body, and a user may enrol one passkey (`already_enrolled`). Contracts sections 5 and 8.
+**Why.** The begin/finish pair is the standard WebAuthn flow, so `@simplewebauthn/browser` and `py_webauthn` produce and read its JSON with no hand-written serialization. The challenge lives in a table because state lives in Postgres (D15), and an in-memory store is wiped by every `uvicorn --reload`. Credentials are never deleted because a mandate signature or approval record (D23) must stay re-verifiable in a dispute. The origin is a setting so D20's fallback deployment changes configuration, not code. A signed mandate is a standing permission to spend, and user verification is what ties the signature to the account holder rather than to whoever is at the keyboard; every demo device supports it. The switcher is the cheapest honest choice: the thesis needs money to move only on a passkey signature from the mandate's user, not a login. Without the one-passkey rule, picking another user's name and enrolling a passkey would let anyone sign for them; with it, that works only for a user who has not enrolled yet.
+**Rejected.** A challenge made by the client (the server could not tell a response is fresh). An in-memory challenge store. Taking the origin from each request's `Origin` header (checking the browser against itself protects nothing). User verification "preferred" (an unlocked laptop could sign a spending permission with one tap). Passkey login with a session cookie (sessions, cookies and CSRF protection: days of work outside the thesis). The switcher without the one-passkey rule (makes the `wrong_user` check meaningless).
+**Demo limit.** Anyone can enrol a user who has no passkey yet; the switcher does not authenticate.
+**Revisit if.** The app is deployed for people other than the team, which needs real login; or users need a second passkey, which would be approved with the first (`excludeCredentials` and "any of the user's passkeys" are kept for that).
+
+## D28. Users can set the expiry while DRAFT [decided 2026-10-14; refines D16, D22]
+
+**Decision.** `PATCH /intents/{id}` accepts `expires_at` while DRAFT, as an RFC 3339 timestamp with an offset. Core converts it to UTC, drops fractional seconds and stores `YYYY-MM-DDTHH:MM:SSZ`. If never set, it stays `created_at` + 24 h. `/parse` and `POST /intents` never set it. The allowed range is `now + 1 h <= expires_at <= now + 30 d`, checked at PATCH and again at `/register`, which returns every failing reason. D16 and D22 are unchanged: a passed `expires_at` still means EXPIRED, and only before payment. Contracts sections 1, 4 and 5; the reference hashes are unchanged.
+**Why.** A fixed 24 h blocks the price-watch use case, where the user wants the agent to wait for a sale that may be weeks away. A signed mandate is a standing permission to spend, so it needs a maximum; 30 days covers a monthly sale cycle. The minimum leaves time to sign, run and review. Both bounds are measured from the time of the check, so they bound the signed permission, not the draft's age. `/register` checks again because a draft can sit until a time that was valid at PATCH has passed, and because the default is checked nowhere else. Core converts the time itself, so the signed bytes never depend on how a client wrote it.
+**Rejected.** A fixed 24 h (blocks the price watch). Bounds measured from `created_at` (a draft that sat for days loses that time from its signed lifetime). A duration field (its meaning depends on when PATCH arrives, and the user is shown a date anyway). Requiring the signed format from clients (JavaScript's `toISOString()` writes `.000Z`). A check at `/sign` (a REGISTERED mandate cannot be edited, so the user could only revoke it).
+**Revisit if.** A use case needs a permission longer than 30 days.
+
+## D29. One size set for all three categories [decided 2026-10-14; refines D18, D24]
+
+**Decision.** The generated layer gives Trousers, T-shirt and Dress one size set: `XS`, `S`, `M`, `L`, `XL`. `hard.size` must be one of them; any other value is a 422 that lists them, as for `color`. C8's size half (a height/weight chart) stays open. Contracts section 1.
+**Why.** D24 keeps adults only, so one letter set fits every category in the catalog. Checking the value on write stops a mandate like "size Medium" from being signed and then matching nothing.
+**Rejected.** A set per category (no category in D24 needs a different one). Leaving `hard.size` unchecked (a typo becomes a signed mandate no cart can fill).
+
+## D30. The trap file holds no H&M text [decided 2026-10-14; refines D18]
+
+**Decision.** A committed trap stores `original_sha256` and an `edit` (`start`, `end`, `text`) instead of the original and planted text. At import the original is read from `articles.csv` (the lowest `article_id` of the `copied_from` product), checked against the hash, and the edit is applied. Contracts section 7.
+**Why.** D18 commits no dataset files, and a trap carrying `planted` would still hold a paragraph of H&M's description with a few words swapped. With a hash and an edit, the file holds only the generated words, and a changed dataset fails loudly at import instead of planting a garbled trap. D24 found `detail_desc` identical across a product's colour variants; taking the lowest `article_id` makes the lookup give the same row every time for any field.
+**Rejected.** Dropping only `original` (`planted` still carries H&M's text). Keeping both fields (puts dataset text in git).
+
+## D31. An empty `seller_allowlist` is invalid [decided 2026-10-14; refines D26]
+
+**Decision.** `seller_allowlist` is `null` (any seller) or a non-empty set; `[]` is a 422, the same as an empty `color` list. Contracts section 1.
+**Why.** A client may send `[]` meaning "no filter" and sign a mandate no cart can fill, and a later `if allowlist:` check would read `[]` as any seller. Two meanings for one value is a bug waiting in both directions; `null` is the only way to say "any seller".
+**Rejected.** Treating `[]` as `null` (hides a client mistake, and keeps two spellings for one meaning).
+
+## D32. No height/weight size chart in the demo [decided 2026-10-14; refines D26 (C8), D29]
+
+**Decision.** C8's size half is cut. The user picks a size from `XS`–`XL` directly (D29); `/parse` does not convert height or weight into a size. Contracts "Open before the freeze".
+**Why.** It is the most expensive open item, it touches `/parse` and the brief form, and it has nothing to do with checking the cart.
+**Rejected.** Keeping it for the demo.
+**Revisit if.** User testing shows people can't pick a size without it.
+
+## D33. Approving the cart is the acceptance of its exceptions [decided 2026-10-14]
+
+**Decision.** The review screen shows every `exception` constraint, and the passkey approval of the cart covers them; there is no separate accept step. A cart approved that way and delivered ends `COMPLETED_WITH_EXCEPTIONS`. Contracts section 4.
+**Why.** A dispute over an exception the user approved is out of demo scope, and a per-exception step adds a screen element and a stored record for a case the demo doesn't test.
+**Cost accepted.** The stored approval proves the user approved this cart, not that they saw each exception.
+**Rejected.** A per-exception accept step.
+**Revisit if.** Disputes over an exception the user approved come into scope; the cheaper fix then is to include the list of exceptions in the signed approval.
+
+## D34. Dev setup: the compose stack is the team standard and the demo start [decided 2026-10-14; supersedes D21]
+
+**Decision.** The compose setup from PR #6 is the team standard and the demo start: `make up`; Postgres with pgvector on `127.0.0.1:5434`; the LLM service is not on the database's compose network, but that alone does not keep it from the database: tested 2026-10-14, it connects through the host-published port (`host.docker.internal:5434`), and the compose default login works. The fix is listed in "Open before the freeze" in contracts.md. Running one service natively against the compose database is allowed.
+**Why.** It is already built and the team uses it. It is meant to move the "LLM has no database" boundary (D5) into the network layout; that needs the fix listed in "Open before the freeze". It gives the one-command start that D21 deferred. Source mounts keep live reload.
+**Rejected.** Keeping D21 (throws away a working setup and leaves the boundary to code alone). All-Docker only (blocks native work, which the Core build loop uses).
+**Revisit if.** The build loop can't reach the compose database.
+
+## D35. PATCH sets the allowed stores [decided 2026-10-14; refines D31]
+
+**Decision.** `PATCH /intents/{id}` accepts `seller_allowlist` while DRAFT, with the existing rules: `null` is any seller, otherwise a non-empty set, and `[]` is a 422 (D31). Contracts section 5.
+**Why.** The frontend already has a store picker, so leaving the field unset wastes built work. The validation already exists.
+**Rejected.** Taking it in `POST /intents` (the frontend sets stores while editing the draft, with the other edits, which `PATCH` already carries).
+
+## D36. `GET /intents` lists the caller's mandates [decided 2026-10-14]
+
+**Decision.** `GET /intents` returns the mandates of the user in `X-Demo-User` and never another user's, each in the full section 1 shape, newest first, without paging. The cart, verdict and log stay on `GET /intents/{id}`. `status` is returned as stored, with a read-only `expired` that Core computes on each read and never saves: `true` when `now >= expires_at` and the status is DRAFT, REGISTERED or APPROVED (D22), otherwise `false`. `GET /intents/{id}` returns the same `expired` with its mandate. The page shows it and compares no times itself. Contracts section 5.
+**Why.** The frontend's authorizations page needs it. The full shape avoids a second, summary shape to keep in sync; a mandate has at most 3 slots, so the list stays small. Returning the stored status keeps reads free of writes: expiry is applied on transitions (D16). Computing `expired` in Core keeps the D22 rule (only pre-payment states expire) in one place.
+**Rejected.** A summary shape (one more shape to maintain, for no size problem). Applying expiry on read (turns a GET into a write). The page comparing `expires_at` itself (it would mark paid mandates as expired).
+
+## D37. Routes answer only for the caller's own mandates, orders and wallet [decided 2026-10-14]
+
+**Decision.** Every `/intents/{id}` route checks that the mandate's `user_id` is the user in `X-Demo-User`. Another user's mandate returns 404, the same as a missing one. `GET /orders/{id}`, and any dispute route a user can call, return 404 for an order whose mandate is another user's. `/wallet` and `/wallet/topup` act only on the caller's wallet. `/orders/{id}/ship` and `/orders/{id}/deliver` stay open as demo simulator routes. Contracts sections 5 and 8.
+**Why.** `GET /intents` lists only the caller's mandates (D36), but without this rule anyone who knows an `intent_id` could read, edit or revoke another user's mandate. Signing and cart approval were already safe, because the passkey must belong to the mandate's user (D27); the other routes had no such check. 404 rather than 403 keeps the response from revealing that the mandate exists.
+**Rejected.** Leaving it as a demo limit (D36's "never another user's" would hold only for the list). 403 for another user's mandate (confirms the `intent_id` exists).
+**Demo limit.** Any user can call `ship` and `deliver` on any order, and `deliver` with `matches: true` releases escrow to the seller. They stand in for the seller and the carrier, which the demo does not model as users.
