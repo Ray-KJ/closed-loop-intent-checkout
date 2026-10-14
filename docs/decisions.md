@@ -1,0 +1,174 @@
+# Decision log
+
+Design decisions for Closed-Loop Intent Checkout, including the options we said no to. Each entry: what was decided, why, what was rejected, and what would make us revisit it. Newest decisions are appended at the bottom; a reversed decision is marked [superseded] with a pointer to its replacement, never deleted.
+
+Status tags: [decided] agreed · [proposed] recommended, awaiting team agreement · [open] not yet decided · [superseded] replaced by a later entry.
+
+Shapes and endpoints live in [`contracts.md`](contracts.md); this file holds the reasoning behind them.
+
+---
+
+## D1. Product shape: a marketplace with a built-in wallet [decided 2026-09-16]
+
+**Decision.** Build a marketplace that owns its catalog, checkout, wallet and escrow, not a standalone wallet app.
+**Why.** The intent check needs the catalog as ground truth (to check *what* is bought), and escrow needs control of the money flow. A standalone wallet sees only merchant and amount, which is exactly the limit of payment networks this project argues against.
+**Rejected.** Standalone wallet: it would turn the non-goals (agent identity, outside merchants) into the whole project.
+
+## D2. Frontend: React [decided]
+
+**Decision.** React, built with Vite.
+**Why.** Required by the course.
+
+## D3. Backend language: Python (FastAPI) for both services [decided 2026-10-04]
+
+**Decision.** Core API and LLM service are both FastAPI. The frontend generates its TypeScript types from Core's OpenAPI spec.
+**Why.** One backend member knows no TypeScript; the LLM and eval tooling is Python-first; FastAPI generates the API spec the frontend types come from. The course teaches Node, but the professor confirmed there is no backend requirement.
+**Rejected.** Node/TypeScript backend: shares types with React natively, but leaves one member unable to work in the backend.
+**Revisit if.** Grading turns out to reward the taught stack.
+
+## D4. Core is one application, not microservices [decided 2026-10-04]
+
+**Decision.** Intent store, rules, catalog, ledger, fulfilment simulator and orchestrator are modules inside one Core application with one database.
+**Why.** Checkout must be one atomic database transaction: cart hash matches, mandate moves to FULFILLING, wallet is debited into escrow, all or nothing. Split across services with separate databases, that needs a saga (each step with a compensating undo), which is a week of work and a debugging tax with no benefit for three people and one deploy.
+**Rejected.** A service per module.
+**Revisit if.** Independent teams need independent deploys, or one part needs to scale separately.
+
+## D5. The LLM service is a separate process [decided 2026-10-04]
+
+**Decision.** Parsing, the agent and the judge run in their own service with no database access and no credentials for Core or the wallet.
+**Why.** (1) **Safety boundary:** listing text is seller-written, untrusted input that goes into model prompts. A process with nothing to act on can be fooled into a bad answer but cannot move money; the boundary is enforced by what the process can reach, not by code discipline. (2) **What we evaluate is what we ship:** the eval harness calls the same `/judge` endpoint the product uses. (3) **Failures stay contained:** a slow or failing provider degrades soft checks to `exception` while the rest of Core keeps working.
+**Rejected.** LLM code as a module inside Core: simpler to deploy, but the untrusted-input code would share a process and credentials with the ledger.
+**Cost accepted.** A second deploy, a network hop, a contract to keep in sync.
+
+## D6. Core runs the agent loop; the agent never calls Core [decided 2026-10-04]
+
+**Decision.** Core calls `/agent/step` with the history so far. The LLM service returns a proposed action as data, either "search with these parameters" or "pick this variant and quantity". Core checks it against an allowlist and a step cap, runs the search itself, logs it with `actor: agent`, and calls again.
+**Why.** The earlier design had the agent call Core's search with a token. That put a credential inside the untrusted process (D5's boundary became a permission check instead of no path at all), created a two-way dependency, and made the agent's own self-reported trace the record of what it did. With Core running the loop, the LLM service needs no credentials, the dependency points one way, and Core records every agent action firsthand.
+**Rejected.** Agent-side tool loop with a callback into Core's search.
+**Cost accepted.** About a day of extra work for the LLM owner; an off-the-shelf framework's tool loop cannot be used as-is.
+
+## D7. The orchestrator is plain code, not an agent [decided 2026-10-04]
+
+**Decision.** A deterministic orchestrator in Core runs the fixed procedure: agent loop (capped) → price the cart from the database → rules + judge → combine verdicts → checkout or wait for review. The agent makes judgment calls only inside the first step.
+**Why.** If a model ran the procedure, whether the check runs and whether money moves would depend on the model choosing to do it. The gate would sit inside the thing it gates.
+**Rejected.** Agent-as-orchestrator (the model calls check and checkout as tools).
+
+## D8. Database: Postgres [decided 2026-10-04]
+
+**Decision.** One Postgres database for catalog, mandates, ledger, logs, jobs and the verdict cache.
+**Why.** The ledger needs real transactions and row locks (`SELECT … FOR UPDATE`). JSONB stores mandates and verdicts without a migration each time the shape shifts. Full-text search now and `pgvector` later cover search without a separate search engine. Unique and check constraints enforce guarantees in the database (duplicate-safe Stripe webhooks, no negative amounts).
+**Rejected.** MongoDB (taught in the course): has multi-document transactions, but a double-entry ledger is relational by nature. SQLite: one writer at a time, awkward to deploy; fine only for local dev. MySQL: workable, weaker JSON and vector support.
+**Revisit if.** Search load grows enough to compete with checkout for the database.
+
+## D9. No API gateway [decided 2026-10-04]
+
+**Decision.** Core's API layer is the only public entry point. The LLM service is internal and never exposed.
+**Why.** A gateway earns its place when many services face many clients and need shared auth, rate limits and routing. We have one client and one public service. Stripe is an external dependency, not one of our services: Core calls Stripe's API outbound, the card form talks to Stripe directly, and Stripe's webhook enters through Core's API layer, verified by signature.
+**Revisit if.** A second public service or a third-party client appears.
+
+## D10. Cache: judge verdicts only, in Postgres [decided 2026-10-04]
+
+**Decision.** Cache judge verdicts in a table keyed by a hash of (constraint text, product text, model, prompt version). No Redis.
+**Why.** Reruns cost nothing; the same cart gets the same verdict (eval determinism, dispute replay); the demo scenarios survive a slow network or provider. The prompt version is in the key so a prompt change cannot serve stale verdicts. Separately, the verdict an order was checked under is stored with the order and never recomputed.
+**Rejected.** Redis: no workload here needs it. Caching catalog search: not a bottleneck.
+
+## D11. Payment: Stripe for wallet top-up only, for now; escrow is our own ledger [decided 2026-10-04; scope open to growth]
+
+**Decision.** Stripe test mode handles top-ups (Payment Element + PaymentIntent + a signature-checked, duplicate-safe webhook that credits the ledger). A setting seeds balances instead, as the demo-day fallback. Escrow, release and refund are entries in our own double-entry ledger.
+**Why.** Stripe sits outside the thesis: the check, the hash binding and escrow all happen in our database. Top-up proves real money can enter; everything after is ours.
+**Not chosen for now.** A card hold per order (drops the wallet; card holds expire after about 7 days, which may be shorter than a delivery window). Stripe Connect (real held funds and seller payouts; a week or more of work).
+**Revisit if.** Core is ahead of schedule. Top-up only is the floor, not a cap: the Core owner may widen the Stripe scope based on progress and time. Which extension, and what it would displace, is decided then and recorded as a new entry. If the schedule slips instead, Stripe is still the first cut (the seeded-balance fallback).
+**Note.** In production, wallet balances are regulated stored value (in Singapore, the Payment Services Act and a MAS e-money licence), so a licensed processor would hold the funds; we model the ledger.
+
+## D12. Ledger: append-only, double-entry [decided 2026-10-04]
+
+**Decision.** Every money movement is one entry moving an amount from one account to another (`stripe_in`, `wallet:<user>`, `escrow`, `seller:<seller>`). Balances are sums, never a stored column.
+**Why.** Escrow needs to know where every dollar is (spendable, held for an order, owed to a seller). Disputes need the history. A balance column can be overwritten without a trace; an append-only log cannot.
+**Invariant (tested).** All account balances sum to the total ever topped up. If not, money was created or destroyed.
+
+## D13. Concurrency: row locks + state check + idempotency keys [decided 2026-10-04]
+
+**Decision.** Checkout and approval lock the mandate and wallet rows inside the transaction, re-check the mandate state after acquiring the lock, and accept a client-generated idempotency key on approve and checkout calls.
+**Why.** The lock makes concurrent requests take turns; the re-check makes the second one see the first one's result; the idempotency key makes a retried request return the original success instead of an error.
+
+## D14. No stock reservation [decided 2026-10-04]
+
+**Decision.** No reservation holds. If stock or price changed since the check, checkout fails: the price is part of the cart hash, and the stock check runs inside the checkout transaction.
+**Why.** Synthetic stock and single-user demos make overselling a non-issue; holds would need expiry and cleanup.
+**Revisit if.** Many concurrent buyers compete for the same items.
+
+## D15. Long runs: a job table in Postgres, not a message queue [decided 2026-10-04]
+
+**Decision.** `/run` inserts a job row and returns immediately. A background worker runs the orchestrator and appends progress events to the job. The progress stream reads from the table, so a reconnecting browser resumes from the last event it saw.
+**Why.** Survives reconnects and restarts, doubles as the agent's audit trail, and adds no infrastructure.
+**Rejected.** Redis/Celery queue: needed only at a volume we don't have.
+
+## D16. Expiry is checked on every transition, not by a timer [decided 2026-10-04]
+
+**Decision.** Any transition first checks `expires_at` and moves the mandate to EXPIRED if it has passed.
+**Why.** No scheduler to run, and no window where an expired mandate can still be paid.
+
+## D17. Prompt injection: limited by architecture, measured by eval [decided 2026-10-04]
+
+**Decision.** Four layers. (1) The boundary (D5, D6) means a fooled model cannot act. (2) Hard constraints are checked in code against structured catalog fields, so listing text cannot talk them round. (3) Soft constraints stay exposed: the judge reads seller text. Mitigations: listing text is passed as clearly marked data with structured output, constraint types the judge handles badly move to code checks, and the review screen shows the quoted evidence in confirm mode. (4) Escrow is the backstop: a purchase the judge got wrong is refunded on a delivery mismatch.
+**Measured by.** Injected listings are included as traps in the eval set.
+**Not claimed.** That injection against the judge is prevented. Architecture caps what a fooled model can do; it cannot stop the model being fooled.
+
+## D18. Dataset: H&M with a generated layer [decided 2026-10-04]
+
+**Decision.** Catalog from the H&M Personalized Fashion Recommendations dataset (Kaggle), 300–1,000 products in 2–3 apparel categories. A generated layer adds price, sizes, stock, seller and planted near-miss traps with known answers. Traps are generated by a different model family from the judge.
+**Why.** Least cleaning of the candidates (flat CSV, colour variants built in, fabric in the description). Depth per category matters more than catalog size: the check only shows its value when near-misses exist.
+**Rejected.** DummyJSON (about 8 products per category, no variants; kept as a dev stub only). ABO (clearer licence, more cleaning, less apparel). Pure synthetic data (too clean, and the judge would grade text in its own phrasing).
+**Licence.** Used under the competition's non-commercial academic-research terms. The data is never committed; `data/scripts/` downloads it.
+
+## D19. STePS demo shows the idea; evals come after [decided 2026-10-04]
+
+**Decision.** The Nov 11 demo is three scripted scenarios (happy path; trap blocked in autonomous mode; trap flagged on the confirm-mode review screen). Offline eval, judge agreement and the usability test run after STePS and land in `eval/` before Nov 22.
+**Why.** The repo is the graded deliverable (no write-up), so `eval/` is where the thesis gets tested; but the showcase needs the idea demonstrated, not the numbers.
+
+## D20. Demo hosting: localhost [decided 2026-10-04]
+
+**Options.** Run from localhost on the demo laptop (free; passkeys work on localhost without HTTPS) vs a deployed instance (free tiers exist but may sleep and cold-start; passkeys are tied to the domain they were registered on).
+**Decision.** Demo from localhost on the demo laptop, with passkeys registered there. A deployed instance only if someone needs to try it remotely.
+
+## D21. Dev database: Postgres in Docker; our own code runs natively [decided 2026-10-04]
+
+**Decision.** Each member runs Postgres with pgvector in one Docker container (`pgvector/pgvector:pg16`, port 5432). Core, the LLM service and React run directly on the machine (`uvicorn --reload`, `npm run dev`). A full `docker-compose.yml` for the whole system is deferred to early November and built only if the demo or the professor needs a one-command start.
+**Why.** Postgres with pgvector is the one piece that is painful to install natively and drifts across three machines; one container makes it identical everywhere. Running our own code outside containers keeps reloads fast and avoids learning container tooling under deadline. Not deploying (D20) removes the main reason to containerise everything.
+**Rejected.** Everything in Docker from day one (heavier on Windows, slower edit loop). A hosted free Postgres such as Neon or Supabase (no install, but needs internet, three people share one set of test data, and it breaks a fully local demo). Native Postgres installs (three setups, version drift).
+**Revisit if.** The demo laptop or the professor needs a one-command start, which brings the full compose file forward.
+
+## D22. Expiry applies only before payment [decided 2026-10-07; refines D16]
+
+**Decision.** Expiry (D16) is checked only on transitions out of DRAFT, REGISTERED and APPROVED. After checkout the mandate is FULFILLING with money in escrow, and delivery, dispute or revoke-before-shipment decide the outcome. The boundary is `now >= expires_at`: the exact instant is expired.
+**Why.** D16's own reason ("no window where an expired mandate can still be paid") is about payment, and a FULFILLING mandate has already paid. Expiring it would make it terminal and leave the escrow with no move that can release or refund it. `>=` matches how a user reads "valid until 08:00" and the JWT `exp` convention; the point is that every comparison uses one rule.
+**Rejected.** Expiry on every non-terminal state, as D16 first read: strands escrowed money.
+
+## D23. Confirm-mode approval is a stored record checked at the gate [decided 2026-10-07]
+
+**Decision.** `/approve-cart` writes an approval record with the raw passkey assertion, only after verifying it. Checkout's confirm branch requires a record whose `intent_id` matches the mandate and whose `cart_hash` matches the cart being paid for (contracts section 4).
+**Why.** `checkout_hash` has two writers (the autonomous check-pass and `/approve-cart`). If it alone were the approval, a `/run` bug that wrote it without looking at the mode would pay a confirm-mode cart with no passkey, silently. With the record, the gate refuses: no approval record exists. The cart includes `intent_id`, so an approval cannot be replayed under another mandate. Keeping the raw assertion makes the cart approval re-verifiable in a dispute, as the mandate's signature already is.
+**Rejected.** `checkout_hash` alone as the approval: safe only if no other path writes it in confirm mode, which the gate cannot check. Storing the record without checking it at the gate: pays the cost and keeps that weakness.
+**Cost accepted.** One table (or columns), one writer, and one gate check that mirrors the autonomous verdict check.
+
+## D24. Catalog scope from the dataset fit check [decided 2026-10-08; refines D18]
+
+**Decision.** Three categories, adults only, with label noise filtered. `product_type_name` in Trousers, T-shirt and Dress; `index_group_name` in Ladieswear, Menswear and Divided. Rows whose description opens as another garment are dropped (3.0% of adult Trousers: jumpsuits, leggings, dungarees, shorts; 0.5% of Dress), and the dropped list goes to the LLM owner as candidate traps. The rest is sampled down to D18's 300–1,000 products.
+**Why.** A fit check of H&M `articles.csv` against what the check needs. Baby/Children (1,648 of 4,701 Trousers products) needs a different size set. Mislabelled rows would make the hard `category` check wrong on real listings; reusing them as traps keeps every near-miss deliberate and labelled (D18). Supply is ample: adult Trousers alone has 2,890 products.
+**Finding that shapes traps.** Every colour variant of a product shares one description (100% of multi-colour products). Colour near-misses are therefore caught only by the hard `color` check, never by the judge; soft near-misses (cotton vs cotton blend) must come from different products with similar wording.
+**Rejected.** Keeping Baby/Children (a second size set for no gain in the check). Keeping mislabelled rows in the catalog (unlabelled near-misses that the eval would score as ordinary products).
+
+## D25. Several items from one seller per cart (C7) [decided 2026-10-12]
+
+**Decision.** A mandate holds 1 to 3 item slots, each with its own `hard` and `soft` constraints, plus a mandate-level `max_total`. A cart has exactly one item per slot, all from one seller, and each cart item names its slot. The agent's `pick` covers the whole cart; Core rejects a malformed pick before pricing it, returning every failing reason in a fixed order (`unknown_variant`, `unknown_slot`, `duplicate_slot`, `unfilled_slot`, `qty_mismatch`, `mixed_sellers`). `qty` is required per slot. `max_price` is per unit (`unit_price <= max_price`). Every signed mandate has a spending ceiling: `max_total` may be `null` only if every slot has a `max_price`, enforced at `/register` (`unbounded`). The agent gets at most 12 steps, and rejected proposals count. Contracts sections 1–5.
+**Why.** An outfit ("trousers and a tee, about $100") could not be written as one `hard` block, and a single `max_price` did not say whether it was per item or for the cart. One seller keeps one cart as one order: one escrow hold, one delivery, one all-or-nothing dispute, so the lifecycle (section 4) is unchanged. Soft constraints sit inside their slot so the judge gets exactly the constraints for the item it reads, with no "applies to all" rule to explain; a constraint for every item is copied into each slot. The slot is part of the cart hash, so the paid cart records which item was checked against which constraints, which a dispute needs. Malformed picks are rejections, not verdict rows: a cart with a missing or doubled slot is not a candidate, so the user is never asked to approve one, and the agent learns why and can try again. All failing reasons come back, in a fixed order, so one retry can fix them all and the response is the same on every run. With `qty` enforced by `qty_mismatch`, a `hard.qty` verdict row could only pass, so it was dropped. The ceiling is checked at `/register`, not on create or edit, so a parse with no price leaves the user a draft to fix rather than an error. Three slots cover an outfit, and the catalog has three categories (D24); one fixed cap is easier to test and explain than one that scales with slots, and counting rejections stops a confused agent looping.
+**Rejected.** Several sellers per cart: splits one intent into several orders, which the single lifecycle cannot represent, and needs partial escrow release. A mandate-level `soft` list tagged with a slot: smaller change, but less clear than slots that hold their own constraints. Core guessing which item fills which slot: two slots of the same category ("a black tee and a white tee") have no single right answer. One pick per slot across steps: Core would hold a half-built cart, `unfilled_slot` would be known only when steps ran out, and an early pick could commit to a seller that cannot fill the later slots. `max_total` always nullable: allows a signed mandate with no limit on spending. `max_total` always required: makes the user state a single item's budget twice.
+**Not checked.** Whether the items "go together as one look"; only each item's own constraints are checked.
+**Revisit if.** Several sellers per cart becomes a requirement, which needs one order per seller and a lifecycle that can hold several.
+
+## D26. Set-valued lists are sorted by Core; colours are a signed list (C8, colour half) [decided 2026-10-12]
+
+**Decision.** `hard.color` is a list of exact H&M `colour_group_name` values, or `null`. A vague request ("dark colours") is expanded by `/parse` into concrete colours, which the user sees and signs. Every list in a hashed or signed payload is classified: sets (`hard.color`, `seller_allowlist`, any future list-valued `hard` field) are sorted in code-point order and deduped by Core on every write; sequences (`slots`, `soft`, cart `items`) keep their order, with cart items ordered by their slot's position in the mandate. A new list field is not valid until it is classified. Contracts Conventions and section 1. C8's size half stays open (contracts, "Open before the freeze").
+**Why.** One exact colour could not express "navy or black" or "dark colours". Signing the concrete list means the user approves exactly which colours count, and Core never decides on the user's behalf what "dark" means. Canonical JSON keeps array order, so two lists with the same members but a different order would sign as different mandates: a signature check failing for no visible reason. That was already true of `seller_allowlist`, so the rule is stated by meaning, once, rather than field by field. Core builds the challenge `/register` returns, so no client ever needs to know the order. Ordering cart items by slot, not by the agent's pick, makes the same pick hash the same every time, which the verdict cache (D10) and "same cart, same verdict" need.
+**Rejected.** A `colour_value` field mapped to H&M's `perceived_colour_value_name` ("Dark"): the user would sign a word whose meaning Core decides. Sorting colour lists only: leaves `seller_allowlist` order-sensitive, and each future list field would need its own decision. Sorting every list: reorders `slots` and `soft` away from the user's order on screen. Rejecting unsorted lists instead of sorting them: every client and `/parse` would have to sort correctly.
+**Revisit if.** A list whose order carries meaning is needed inside `hard`.
