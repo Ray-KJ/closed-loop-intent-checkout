@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { addDemoFunds, getWallet } from '../api'
+import { addDemoFunds, getWallet, isCoreMode } from '../api'
+import { StripeTopUp } from '../components/StripeTopUp'
 import { useResource, useAction } from '../hooks/useResource'
 import { useUser } from '../state/useUser'
 import { Button, Card, FormField, PageIntro, AsyncState, EmptyState, InfoCallout, KeyValueGrid, ActionError } from '../components/ui'
@@ -24,7 +25,7 @@ function Wallet() {
     <Card><div className="card-heading"><h2>Balance</h2><Button variant="outline" onClick={resource.reload}>Refresh</Button></div><KeyValueGrid entries={[
       ['Available to spend', money(resource.data.balance)], ['Held in escrow', money(resource.data.escrow)],
     ]} /><p className="small muted mt">Checkout moves money into escrow. Delivery releases it to the seller; a mismatch or unshipped cancellation refunds it.</p></Card>
-    <Card><h2>Add demo funds</h2><InfoCallout title="Seeded demo balance">Accounts start with SGD 200. These are simulated funds. Stripe top-up is a planned integration; this control does not contact Stripe or charge a card.</InfoCallout><form className="actions mt" onSubmit={topUp}><FormField label="Amount (SGD)" type="number" min="0.01" step="0.01" required value={amount} onChange={(event) => setAmount(event.target.value)} /><Button type="submit" disabled={action.pending}>Add demo funds</Button></form><div className="mt"><ActionError error={action.error} /></div></Card>
+    {isCoreMode ? <StripeTopUp onRefresh={resource.reload} /> : <Card><h2>Add demo funds</h2><InfoCallout title="Seeded demo balance">Accounts start with SGD 200. These are simulated funds. This control does not contact Stripe or charge a card.</InfoCallout><form className="actions mt" onSubmit={topUp}><FormField label="Amount (SGD)" type="number" min="0.01" step="0.01" required value={amount} onChange={(event) => setAmount(event.target.value)} /><Button type="submit" disabled={action.pending}>Add demo funds</Button></form><div className="mt"><ActionError error={action.error} /></div></Card>}
     <Card><h2>Wallet history</h2><div className="ledger-list mt">{resource.data.entries.map((entry) => <div key={entry.entry_id} className="ledger-row"><div><strong>{entry.amount > 0 ? 'Funds received' : 'Funds moved into escrow'}</strong><span className="small muted">{dateTime(entry.at)} SGT</span><span className="mono small muted">{entry.ref}</span></div><strong className={entry.amount > 0 ? 'credit-amount' : ''}>{entry.amount > 0 ? '+' : '−'}{money(Math.abs(entry.amount))}</strong></div>)}</div></Card>
   </div>}</AsyncState>
 }

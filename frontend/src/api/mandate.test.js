@@ -6,7 +6,7 @@ import { canonicalHash, signedMandate } from '../lib/canonical'
 
 let api, request
 const brief = () => ({ ...makeDraft(), raw_request: 'Navy cotton joggers',
-  hard: { category: 'Trousers', color: 'Dark Blue', size: 'M', qty: 1, max_price: 6000 },
+  hard: { category: 'Trousers', color: ['Dark Blue'], size: 'M', qty: 1, max_price: 6000 },
   soft: [{ id: 's1', text: 'cotton' }], seller_allowlist: ['sel_03', 'sel_01'] })
 beforeEach(async () => {
   vi.resetModules()
@@ -21,13 +21,14 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 test('creates a DRAFT with sorted permissions, date-only deadline and user log without moving funds', async () => {
-  const value = { ...brief(), expires_at: expiryFromInput('2099-01-31') }
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-14T00:00:00Z'))
+  const value = { ...brief(), expires_at: expiryFromInput('2026-10-20') }
   await api.saveAgentDraft(value, [])
   const mandate = await api.createAuthorization(value)
   expect(mandate.status).toBe('DRAFT')
   expect(mandate.seller_allowlist).toEqual(['sel_01', 'sel_03'])
-  expect(mandate.expires_at).toBe('2099-01-31T16:00:00Z')
-  expect(expiryDate(mandate.expires_at)).toBe('31 Jan 2099')
+  expect(mandate.expires_at).toBe('2026-10-20T16:00:00Z')
+  expect(expiryDate(mandate.expires_at)).toBe('20 Oct 2026')
   expect(mandate.log[0]).toMatchObject({ from: null, to: 'DRAFT', actor: 'user' })
   expect(await request((state) => ({ draft: state.agentDraft, orders: state.orders.length, ledger: state.ledger.length }))).toEqual({ draft: null, orders: 0, ledger: 2 })
 })
@@ -69,10 +70,10 @@ test('signing rejects a changed confirmed payload', async () => {
 
 test('authorizations are isolated between identities for reads and all mutations', async () => {
   const mandate = await api.createAuthorization(brief())
-  await api.signIn({ email: 'other@example.com', password: 'demo-password' })
+  await api.signIn({ user_id: 'usr_02' })
   expect(await api.getAuthorizations()).toEqual([])
   for (const action of [() => api.getAuthorization(mandate.intent_id), () => api.updateAuthorization(mandate.intent_id, {}), () => api.registerAuthorization(mandate.intent_id), () => api.revokeAuthorization(mandate.intent_id)]) {
-    await expect(action()).rejects.toThrow('another demo account')
+    await expect(action()).rejects.toThrow('not found')
   }
 })
 
@@ -89,9 +90,9 @@ test('the exact expiry instant persists EXPIRED once, even when the requested ac
 
 test('revocation before payment terminates permission and leaves funds unchanged', async () => {
   const mandate = await api.createAuthorization(brief())
-  expect((await api.getAuthorizations())[0].can_revoke).toBe(true)
+  expect((await api.getAuthorization(mandate.intent_id)).can_revoke).toBe(true)
   expect((await api.revokeAuthorization(mandate.intent_id)).status).toBe('REVOKED')
-  expect((await api.getAuthorizations())[0].can_revoke).toBe(false)
+  expect((await api.getAuthorization(mandate.intent_id)).can_revoke).toBe(false)
   await expect(api.registerAuthorization(mandate.intent_id)).rejects.toThrow('stage')
   expect(await request((state) => state.ledger.length)).toBe(2)
 })

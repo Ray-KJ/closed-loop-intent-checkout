@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { getCatalogueOptions, getProducts } from '../api'
+import { getCatalogueOptions, getProducts, isCoreMode } from '../api'
 import { useResource } from '../hooks/useResource'
 import { Button, Card, FormField, AsyncState, EmptyState } from '../components/ui'
 import { ProductVisual } from '../components/ProductVisual'
@@ -22,7 +22,7 @@ export default function CataloguePage() {
     <div className="catalogue-hero"><div><p className="eyebrow">YOUR SHOPPING, DELEGATED</p><h1>Clothes that meet <span>your brief.</span></h1><p>Set the requirements. Inspect the evidence.<br />Let your agent shop within your permission.</p></div>
       <div className="hero-note"><span className="icon-tile"><Icon name="shield" size={24} /></span><h3>Your rules. Your approval.</h3><p>Every purchase is checked before wallet funds move into escrow. The seller gets paid after delivery matches.</p><Button to="/agent" variant="outline">Write a purchase brief <Icon name="arrow" size={17} /></Button></div>
     </div>
-    <div className="catalogue-section-heading"><h2>The clothing catalogue</h2><span className="small muted">Synthetic demo listings · SGD</span></div>
+    <div className="catalogue-section-heading"><h2>The clothing catalogue</h2><span className="small muted">{isCoreMode ? 'Core catalogue · SGD' : 'Synthetic demo listings · SGD'}</span></div>
     <Card className="filter-bar clothing-filters"><FormField label="Search products" type="search" placeholder="For example, joggers…" value={filters.q} onChange={(event) => update('q', event.target.value)} />
       <FormField label="Category" as="select" value={filters.category} onChange={(event) => update('category', event.target.value)}><option value="">All categories</option>{data?.categories.map((value) => <option key={value}>{value}</option>)}</FormField>
       <FormField label="Color" as="select" value={filters.color} onChange={(event) => update('color', event.target.value)}><option value="">Any color</option>{data?.colors.map((value) => <option key={value}>{value}</option>)}</FormField>

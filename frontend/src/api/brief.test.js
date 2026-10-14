@@ -20,14 +20,14 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 test('parser separates structured limits from material and fit requirements', () => {
   const parsed = parseRequirements('navy cotton joggers, size M, under SGD 60, relaxed fit', draft())
-  expect(parsed.hard).toEqual({ category: 'Trousers', color: 'Dark Blue', size: 'M', max_price: 6000, qty: 1 })
+  expect(parsed.hard).toEqual({ category: 'Trousers', color: ['Dark Blue'], size: 'M', max_price: 6000, qty: 1 })
   expect(parsed.soft.map((item) => item.text)).toEqual(['cotton', 'relaxed fit'])
 })
 
 test('follow-up preserves existing permissions and updates known soft requirements', () => {
-  const original = { ...draft(), hard: { category: 'Trousers', color: 'Dark Blue', size: 'M', max_price: 6000, qty: 2 }, soft: [{ id: 's1', text: 'cotton' }, { id: 's2', text: 'relaxed fit' }] }
+  const original = { ...draft(), hard: { category: 'Trousers', color: ['Dark Blue'], size: 'M', max_price: 6000, qty: 2 }, soft: [{ id: 's1', text: 'cotton' }, { id: 's2', text: 'relaxed fit' }] }
   const result = parseRequirements('black linen slim fit', original)
-  expect(result.hard).toEqual({ ...original.hard, color: 'Black' })
+  expect(result.hard).toEqual({ ...original.hard, color: ['Black'] })
   expect(result.soft.map((item) => item.text)).toEqual(['linen', 'slim fit'])
   expect(original.soft[0].text).toBe('cotton')
 })
@@ -47,10 +47,10 @@ test('date picker includes the selected Singapore day and round-trips at next mi
   expect(expiryFromInput('')).toBeNull()
 })
 
-test('today remains valid until Singapore midnight and the default selects tomorrow', () => {
+test('today needs at least one hour remaining and the default selects tomorrow', () => {
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-13T15:59:59Z'))
   expect(singaporeDate()).toBe('2026-10-13')
-  expect(() => validateExpiry(expiryFromInput('2026-10-13'))).not.toThrow()
+  expect(() => validateExpiry(expiryFromInput('2026-10-13'))).toThrow('expires_too_soon')
   expect(expiryInputValue(defaultExpiry())).toBe('2026-10-14')
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-13T16:00:00Z'))
   expect(singaporeDate()).toBe('2026-10-14')
@@ -79,7 +79,7 @@ test.each([
 
 test('selected variant initializes matching requirements and store display name', async () => {
   const setup = await api.getAgentSetup('prd_0108775', 'var_0108775015_S')
-  expect(setup.draft.hard).toEqual({ category: 'Trousers', color: 'Dark Blue', size: 'S', max_price: 4999, qty: 1 })
+  expect(setup.draft.hard).toEqual({ category: 'Trousers', color: ['Dark Blue'], size: 'S', max_price: 4999, qty: 1 })
   expect(setup.draft.referenceVariantId).toBe('var_0108775015_S')
   expect(setup.product.seller_name).toBe('Relay Clothing')
   await expect(api.getAgentSetup('prd_0108775', 'var_0401001015_M')).rejects.toThrow('Variant not found')
@@ -112,7 +112,7 @@ test('saved brief belongs to its identity and starting variant', async () => {
   const setup = await api.getAgentSetup('prd_0108775', 'var_0108775015_S')
   await api.saveAgentDraft({ ...setup.draft, hard: { ...setup.draft.hard, qty: 3 } }, messages)
   expect((await api.getAgentSetup('prd_0108775', 'var_0108775015_M')).draft.hard.qty).toBe(1)
-  await api.signIn({ email: 'other@example.com', password: 'demo-password' })
+  await api.signIn({ user_id: 'usr_02' })
   expect((await api.getAgentSetup('prd_0108775', 'var_0108775015_S')).messages).toBeUndefined()
   await api.signOut()
   expect((await api.getAgentSetup()).messages).toBeUndefined()
