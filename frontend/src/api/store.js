@@ -37,6 +37,7 @@ export function transfer(state, from, to, amount, kind, order_id = null, idempot
     return previous.transfer_id
   }
   if (!['seed', 'stripe_in'].includes(from) && balance(state, from) < amount) throw new Error('Insufficient wallet balance. Add demo funds in Wallet.')
+  if (!Number.isSafeInteger(balance(state, from) - amount) || !Number.isSafeInteger(balance(state, to) + amount)) throw new Error('Resulting account balance exceeds the safe integer range.')
   const ref = newId('txn')
   state.transfers.push({ transfer_id: ref, kind, order_id, idempotency_key, from, to, amount })
   state.ledger.push({ entry_id: newId('ent'), account: from, amount: -amount, ref, at: isoTime() }, { entry_id: newId('ent'), account: to, amount, ref, at: isoTime() })
