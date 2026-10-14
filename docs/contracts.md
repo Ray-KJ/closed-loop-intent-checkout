@@ -8,7 +8,7 @@ The shapes every part of the system agrees on. Frontend, Core and the LLM servic
 - **Times** are ISO 8601 in UTC (`2026-10-10T08:00:00Z`). Every time inside a hashed or signed payload is written exactly `YYYY-MM-DDTHH:MM:SSZ`: second precision, literal `Z` (not `.000Z`, not `+00:00`). The same moment written another way hashes differently, so Core keeps a signed payload's strings exactly as signed, or renders times with one shared formatter.
 - **IDs** are prefixed strings: `int_` intent, `usr_` user, `prd_` product, `var_` variant, `sel_` seller, `ord_` order. Products keep the H&M article/product code inside the ID (`prd_0525500`, `var_0525500003_M`).
 - **Canonical JSON** (used for signing and hashing): RFC 8785 (JCS): keys sorted by UTF-16 code units, no whitespace, UTF-8. Use a JCS library (Python `rfc8785`, JS `canonicalize`), never `sort_keys`, which sorts differently once keys are non-ASCII. RFC 8785 does not normalize unicode, so a precomposed `é` and `e` + combining accent hash differently. Every component that hashes uses the same helper.
-- **Hashes:** both the passkey challenge and `checkout_hash` are `sha256` over canonical JSON. The `"sha256:<hex>"` form is for storage and display only. A passkey challenge is the raw 32-byte digest (WebAuthn carries it base64url-encoded inside `clientDataJSON`), never the UTF-8 text `sha256:...`.
+- **Hashes:** both the passkey challenge and `checkout_hash` are `sha256` over canonical JSON. The `"sha256:<hex>"` form is for storage and display only. A passkey challenge is the raw 32-byte digest (WebAuthn carries it base64url-encoded inside `clientDataJSON`), never the UTF-8 text `sha256:...`. A passkey *registration* challenge (section 8) is different: 32 random bytes from Core, not a hash.
 - **Numbers in hashed or signed payloads** are integers within ±(2^53 − 1). No floats anywhere in them, not only for money: RFC 8785 float formatting is easy to get subtly wrong across languages, and larger integers lose precision in JavaScript. Core's helper rejects anything else, naming the field.
 - **Lists in hashed or signed payloads** are either sets or sequences, and every list field is classified as one before it is valid. **Sets** (order means nothing): `hard.color`, `seller_allowlist`, and any future list-valued `hard` field. Core sorts them in code-point order and removes duplicates on every write, so two lists with the same members always hash the same. **Sequences** (order is kept): `slots` and `soft`, in the user's order, and cart `items`, ordered by their slot's position in the mandate (never the agent's pick order).
 - **Reference hashes.** Every component that hashes should reproduce these values in a test:
@@ -75,13 +75,16 @@ A mandate with two slots, an outfit from one seller (signed fields only; `raw_re
 
 - `mode`: `autonomous` (the check is a gate: no checkout on a fail) or `confirm` (the check is shown on the review screen; the user approves the cart with the passkey).
 - `slots`: 1 to 3 item slots; a single-item mandate is a list of one. Each slot has an `id` (`slot1`, `slot2`, `slot3`), its own `hard` constraints and its own `soft` list. A soft constraint meant for every item ("everything in cotton") is copied into each slot. `POST /intents` and `PATCH` reject an empty list or a fourth slot (422).
-- `hard` fields are checked in code and use catalog vocabulary: `category` = H&M `product_type_name`, `color` = a list of H&M `colour_group_name` values (a set; see Conventions). `qty` is required, an integer of at least 1. Every other `hard` field may be `null` (no constraint); an empty `color` list is invalid. A `color` value no variant has is a 422 that lists the allowed values. A vague colour ("dark colours") is expanded by `/parse` into concrete values, which the user sees and signs.
+- `hard` fields are checked in code and use catalog vocabulary: `category` = H&M `product_type_name`, `color` = a list of H&M `colour_group_name` values (a set; see Conventions). `qty` is required, an integer of at least 1. Every other `hard` field may be `null` (no constraint); an empty `color` list is invalid. A `color` value no variant has is a 422 that lists the allowed values. `size` is one of `XS`, `S`, `M`, `L`, `XL` (one set for all three categories); any other value is a 422 that lists them. A vague colour ("dark colours") is expanded by `/parse` into concrete values, which the user sees and signs.
 - `max_price` is per unit: an item passes if `unit_price <= max_price`. The whole cart is limited by `max_total`: `cart.total <= max_total`, where `cart.total` is the sum of `unit_price × qty`.
 - **Spending ceiling:** every signed mandate has one. `max_total` may be `null` only if every slot has a `max_price` ("under $60 each" is bounded by the sum of `max_price × qty`). A draft may be unbounded while the user edits it; `POST /intents/{id}/register` rejects it with reason `unbounded`, so it can never be signed.
 - `soft` constraints are anything without a structured catalog field (material, care, fit, style). These go to the LLM judge. Soft ids are unique within their slot.
 - **What gets signed:** the passkey challenge is the raw 32-byte digest `sha256(canonical({intent_id, user_id, mode, slots, max_total, seller_allowlist, expires_at}))` (see Conventions). `status`, `signature` and `checkout_hash` are excluded, because they change after signing.
-- `seller_allowlist`: `null` = any seller; otherwise a set of `seller_id`s (see Conventions), checked against the cart's one seller.
-- `expires_at` is set by Core when `POST /intents` creates the mandate, to `created_at` + 24 hours. It is never taken from `/parse` or the client, is written exactly as `YYYY-MM-DDTHH:MM:SSZ` (second precision, literal `Z`; see Conventions), and cannot be edited in `DRAFT` (`PATCH` edits only `slots` and `max_total`). It is a signed field, so it is fixed before signing.
+- `seller_allowlist`: `null` = any seller; otherwise a non-empty set of `seller_id`s (see Conventions), checked against the cart's one seller. An empty list is invalid (422), the same as an empty `color` list: `[]` sent to mean "no filter" would sign a mandate no cart can fill.
+- `expires_at` defaults to `created_at` + 24 hours, set by Core when `POST /intents` creates the mandate. The user may change it while `DRAFT` through `PATCH`; `/parse` and `POST /intents` never set it.
+  - **Input:** an RFC 3339 timestamp with an explicit offset (`2026-10-20T18:00:00+08:00`, `2026-10-20T10:00:00.000Z`). Core converts it to UTC, drops fractional seconds (never lengthening the permission) and stores it as `YYYY-MM-DDTHH:MM:SSZ` (see Conventions), never the client's string. A timestamp without an offset, or `null`, is a 422.
+  - **Range:** `now + 1 h <= expires_at <= now + 30 d`, where `now` is the time of the check. Checked by `PATCH` when it receives `expires_at`, and again by `POST /intents/{id}/register`, since a draft can sit until a value valid at `PATCH` is not (and the default is checked nowhere else). Reasons: `expires_too_soon`, `expires_too_late`. Not checked at `/sign`: a `REGISTERED` mandate cannot be edited. An `expires_at` already passed moves the mandate to `EXPIRED` instead (section 4).
+  - It is a signed field, so it is fixed before signing.
 
 ## 2. Cart
 
@@ -140,8 +143,8 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
 | From | To | Trigger | Actor | Guard |
 |---|---|---|---|---|
 | — | DRAFT | `POST /intents` | user | `/parse` returned a mandate |
-| DRAFT | REGISTERED | user confirms the parsed mandate | user | the mandate has a spending ceiling (section 1); otherwise rejected as `unbounded` |
-| REGISTERED | APPROVED | passkey signature verified | user | signature over the canonical mandate |
+| DRAFT | REGISTERED | user confirms the parsed mandate | user | the mandate has a spending ceiling and `expires_at` is in range (section 1); otherwise rejected with every failing reason |
+| REGISTERED | APPROVED | passkey signature verified | user | signature over the canonical mandate, with user verification, by a passkey of the mandate's user (section 8) |
 | APPROVED | FULFILLING | checkout | platform_ops | see "Checkout" below |
 | FULFILLING | COMPLETED | delivery matches the mandate | platform_ops | escrow released (escrow → seller) |
 | FULFILLING | COMPLETED_WITH_EXCEPTIONS | delivered; the user had accepted `exception` constraints | platform_ops | escrow released (escrow → seller) |
@@ -174,16 +177,18 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
 
 ### Frontend ↔ Core
 
+**Who is calling.** Every request except `/health` and `/webhooks/stripe` carries `X-Demo-User: <user_id>`, set by the frontend's demo user switcher. A missing or unknown user is a 401. `user_id` is never read from a request body: `POST /intents` stamps it from the header, and the passkey routes use it. This picks a user; it does not prove who the user is (section 8, "Users").
+
 | Method | Path | Does |
 |---|---|---|
-| POST | `/intents` | `{raw_request, mode}` → mandate in `DRAFT` (Core calls `/parse`; Core sets `expires_at` = `created_at` + 24 h) |
-| PATCH | `/intents/{id}` | edit `slots` / `max_total` while `DRAFT` (1 to 3 slots; Core sorts and dedupes set-valued fields, see Conventions) |
-| POST | `/intents/{id}/register` | → `REGISTERED`; returns the passkey challenge. Rejects a mandate with no spending ceiling (`unbounded`, section 1) |
-| POST | `/intents/{id}/sign` | passkey assertion → `APPROVED` |
+| POST | `/intents` | `{raw_request, mode}` → mandate in `DRAFT` (Core calls `/parse`; Core sets `user_id` from the header and the default `expires_at` = `created_at` + 24 h) |
+| PATCH | `/intents/{id}` | edit `slots` / `max_total` / `expires_at` while `DRAFT` (1 to 3 slots; Core sorts and dedupes set-valued fields, see Conventions). `expires_at` input, rendering and range as in section 1; out of range is a 422 with `expires_too_soon` or `expires_too_late`. Returns the mandate as stored |
+| POST | `/intents/{id}/register` | → `REGISTERED`; returns the WebAuthn request options: `challenge` (the raw 32-byte digest of section 1, base64url), `rpId`, `allowCredentials` (the user's passkeys, with `transports`), `userVerification: "required"`, `timeout`. Rejects with every failing reason, in this order: `unbounded` (no spending ceiling), then `expires_too_soon` or `expires_too_late` (section 1); the mandate stays `DRAFT`. An `expires_at` already passed moves it to `EXPIRED` (section 4) |
+| POST | `/intents/{id}/sign` | passkey assertion `{credential_id, authenticator_data, client_data_json, signature}` → `APPROVED`. Core recomputes the challenge from the stored mandate and runs the checks in section 8 ("Verification"); `credential_id` must belong to the mandate's `user_id` |
 | POST | `/intents/{id}/run` | starts the agent → check → (autonomous) checkout |
 | GET | `/intents/{id}/events` | live progress stream (server-sent events) for the agent screen |
 | GET | `/intents/{id}` | mandate + latest cart + verdict + log |
-| POST | `/intents/{id}/approve-cart` | confirm mode: verifies the passkey assertion over the cart hash, writes the approval record and `checkout_hash`, then runs checkout. Checks before writing: the mandate is in confirm mode and `APPROVED`; `credential_id` belongs to the mandate's `user_id` (any of the user's passkeys, not necessarily the one that signed the mandate); the challenge is the cart hash as the raw 32-byte digest, not the `"sha256:<hex>"` text. Accepts an idempotency key (D13) |
+| POST | `/intents/{id}/approve-cart` | confirm mode: verifies the passkey assertion over the cart hash, writes the approval record and `checkout_hash`, then runs checkout. Checks before writing: the mandate is in confirm mode and `APPROVED`; `credential_id` belongs to the mandate's `user_id` (any of the user's passkeys, not necessarily the one that signed the mandate); the challenge is the cart hash as the raw 32-byte digest, not the `"sha256:<hex>"` text; the assertion passes the checks in section 8 ("Verification"), including user verification. Accepts an idempotency key (D13) |
 | POST | `/intents/{id}/revoke` | revoke (rules in section 4). If `expires_at` has passed but the stored status hasn't caught up, returns 200 with the new status `EXPIRED`, not an error: no payment can happen, which is what the user wanted. Core persists and logs the move to `EXPIRED` with actor `platform_ops` (not `REVOKED` by the user, since time ran out first); the frontend shows "this request had already expired" |
 | GET | `/catalog/search` | `q, category, color, size, max_price` → products with variants |
 | GET | `/catalog/products/{id}` | one product, with variants and text fields |
@@ -193,6 +198,9 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
 | GET | `/orders/{id}` | order + escrow status |
 | POST | `/orders/{id}/ship` | demo simulator: mark shipped |
 | POST | `/orders/{id}/deliver` | demo simulator: `{matches: bool}` → release or dispute |
+| POST | `/passkeys/register/begin` | → WebAuthn creation options: `rp` (`id`, `name`), `user` (`id`, `name`, `displayName`), `challenge` (32 random bytes, base64url), `pubKeyCredParams` (ES256, RS256), `excludeCredentials`, `authenticatorSelection.userVerification: "required"`, `attestation: "none"`, `timeout`. Core stores the challenge for the user: single use, valid 5 minutes. Refused with `already_enrolled` if the user already has a passkey (section 8, "Users") |
+| POST | `/passkeys/register/finish` | the browser's registration response (`id`, `rawId`, `response.clientDataJSON`, `response.attestationObject`, `response.transports`, `type`) → 201 `{credential_id, created_at}`. Verified with `py_webauthn`: type `webauthn.create`, the stored challenge (unused and unexpired), the origin and RP ID hash as in section 8, and the user-present and user-verified flags. Reasons: `challenge_expired`, `verification_failed`, `uv_required`, `credential_exists` |
+| GET | `/passkeys` | the user's passkeys: `[{credential_id, transports, created_at}]`, for `allowCredentials` in `/approve-cart` |
 | GET | `/health` | runs `SELECT 1` against Core's database. Reachable: 200 `{"status": "ok", "database": "reachable"}`. Unreachable: 503 `{"status": "error", "database": "unreachable"}`, within about 3 s (connect timeout and pool wait are both 3 s). No auth, no business data |
 
 The OpenAPI spec FastAPI generates is the source of truth once code exists; this table is the plan it must match. The frontend generates its TypeScript types from it.
@@ -245,7 +253,8 @@ Planted near-misses are both seed data and the eval's correct answers, so their 
 
 ```json
 { "trap_id": "trp_012", "product_id": "prd_9000012", "copied_from": "prd_0525500",
-  "changed_field": "detail_desc", "original": "Relaxed-fit joggers", "planted": "Slim-fit joggers",
+  "changed_field": "detail_desc", "original_sha256": "<hex>",
+  "edit": { "start": 0, "end": 11, "text": "Slim-fit" },
   "violates": ["relaxed fit"], "generator_model": "<model id>" }
 ```
 
@@ -255,20 +264,38 @@ Planted near-misses are both seed data and the eval's correct answers, so their 
 ```
 
 - Traps are generated by a different model family from the judge, so the judge is not grading text in its own phrasing.
+- **No H&M text in the committed trap file** (D18). It holds only the generated words. At import, the original text is the `changed_field` of the `articles.csv` row with the lowest `article_id` whose product is `copied_from`; the import checks it against `original_sha256` (hex sha256 of its UTF-8 bytes) and fails on a mismatch rather than planting a garbled trap. The planted text is that original with characters `[start, end)` (Unicode code points, from 0) replaced by `edit.text`.
 - `difficulty` [open]: proposal `single_hard` | `multi_hard` | `single_soft` | `multi_soft`.
+
+## 8. Passkey credentials
+
+What Core stores for each registered passkey. Only Core sees this record; the frontend sees `credential_id` and `transports` (section 5).
+
+```json
+{ "credential_id": "<base64url>", "user_id": "usr_01", "public_key": "<base64url COSE key>",
+  "sign_count": 0, "transports": ["internal", "hybrid"], "created_at": "2026-10-14T08:00:00Z" }
+```
+
+- `credential_id` is the primary key, unique across all users (a duplicate is `credential_exists`). `public_key` is the COSE key exactly as the authenticator sent it, stored as bytes and shown base64url. `transports` is optional, a hint for `allowCredentials`.
+- **Never deleted.** A mandate's `signature` and an approval record (section 4) must stay re-verifiable in a dispute, which needs the public key that made them.
+- **RP ID and origin.** RP ID `localhost`, allowed origin `http://localhost:5173` (D20). Set in Core's settings as `WEBAUTHN_RP_ID`, `WEBAUTHN_RP_NAME` and `WEBAUTHN_ORIGINS` (a comma-separated list), with these as defaults. Open the app at `http://localhost:5173`, never `127.0.0.1`: an IP address cannot be an RP ID. Any other origin used for the demo (`vite preview` on 4173, a built bundle) must be added to `WEBAUTHN_ORIGINS`. Register passkeys on the demo laptop, against its own database: each machine's Core stores its own credentials (D21), and a key made with Windows Hello or Touch ID also stays on that device.
+- **Verification.** User verification is required for registration, `/sign` and `/approve-cart`. On every assertion Core checks: type `webauthn.get`; the challenge equals the digest Core recomputes from stored data (never a value the client sends); the origin is in `WEBAUTHN_ORIGINS`; the RP ID hash matches `WEBAUTHN_RP_ID`; the user-present and user-verified flags are set; the signature verifies against the stored public key; the credential belongs to the mandate's `user_id`. Sign count: if the stored and received counts are both 0, accept (synced passkeys always report 0); otherwise the received count must be higher than the stored one. A passing check stores the new count. Reasons: `verification_failed`, `uv_required`, `wrong_user`, `sign_count_regressed`.
+- **Users.** Core seeds the demo users; the frontend picks one with `X-Demo-User` (section 5). A user may enrol one passkey: `register/begin` refuses a user who has one (`already_enrolled`), so after enrolment, picking a user's name no longer lets anyone sign for them. To start over, reset the database. Demo limit: anyone can enrol a user who has no passkey yet; the switcher does not authenticate.
 
 ## Open before the freeze
 
-- [open] Auth: a demo user switcher (recommended; the passkey is for signing, not login) vs real login.
-- [open] Size: H&M has no sizes. The generated layer adds a size set per product type (`XS–XL`, shoe sizes); agree the set. Includes C8's size half: a height/weight size chart, with `/parse` turning "170 cm / 70 kg" into a size the user signs.
-- [done] Mandate expiry default: 24 h from creation, set by Core (section 1).
+- [done] Auth: a demo user switcher (`X-Demo-User`); the passkey is for signing, not login (section 5, section 8, D27).
+- [done] Size set: H&M has no sizes; the generated layer gives Trousers, T-shirt and Dress one set, `XS`, `S`, `M`, `L`, `XL`, and `hard.size` must be one of them (section 1, D29).
+- [open] C8's size half: a height/weight size chart, with `/parse` turning "170 cm / 70 kg" into a size the user signs.
+- [done] Mandate expiry: 24 h from creation by default, set by Core; the user may change it while `DRAFT`, within 1 h to 30 d (section 1, D28).
+- [open] Nothing sets `seller_allowlist`: `POST /intents`, `/parse` and `PATCH` do not take it, so it is always `null`. Decide which route accepts it (likely `PATCH`) before a demo shows a seller restriction.
 - [open] Do `COMPLETED_WITH_EXCEPTIONS` semantics need a user "accept exception" step on the review screen, or is approving the cart with exceptions shown enough? (Proposal: approval is enough.)
 - [open] Which judge model, and which family generates traps.
 - [done] Money model: wallet + own ledger (D11, D12), team agreed 9 Oct. A card hold per order (as in the frontend prototype) is not used.
 - [done] C7, several items from one seller per cart: 1 to 3 slots, each with its own `hard` and `soft`; a mandate-level `max_total` and a required spending ceiling; one item per slot, from one seller; pick rejections; step cap 12 (sections 1–5, D25). Several sellers per cart stays out of scope.
-- [done] C8, colour half: `color` is a signed list of exact catalog colours, and vague colours are expanded before signing; set-valued lists are sorted by Core (Conventions, section 1, D26). The size half is in the Size item above. A style ("K-pop look") is never checked; the agent turns it into concrete fit words the user approves.
-- [open] Passkey registration endpoints (registering a passkey to a user, separate from `/intents/{id}/register`, which moves the mandate).
-- [open] Stored passkey credential shape (`credential_id`, public key, sign count, `user_id`).
-- [open] Passkey relying-party ID and allowed origin (D20: localhost).
-- [open] Whether passkey signing requires user verification.
-- [open] Where `user_id` comes from for passkey registration and signing (depends on the Auth item above).
+- [done] C8, colour half: `color` is a signed list of exact catalog colours, and vague colours are expanded before signing; set-valued lists are sorted by Core (Conventions, section 1, D26). The size half is the open C8 item above. A style ("K-pop look") is never checked; the agent turns it into concrete fit words the user approves.
+- [done] Passkey registration endpoints: `/passkeys/register/begin` and `/finish`, separate from `/intents/{id}/register`, which moves the mandate (section 5, D27).
+- [done] Stored passkey credential shape (section 8, D27).
+- [done] Passkey relying-party ID and allowed origin: `localhost`, `http://localhost:5173`, from Core's settings (section 8, D27).
+- [done] Passkey user verification: required everywhere (section 8, D27).
+- [done] Where `user_id` comes from: the `X-Demo-User` header, never a request body (section 5, D27).
