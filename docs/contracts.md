@@ -130,7 +130,7 @@ The result of checking one cart against one mandate.
 ```
 
 - `constraint` names the slot it checks: `slot1.hard.size`, `slot1.soft.s2`, so the review screen can show which item failed. The cart-wide budget is `max_total` (evidence `cart.total`), present only when `max_total` is not `null`. `qty` has no verdict row: a quantity that differs from its slot's is rejected before the check (section 5).
-- `result` per constraint: `pass` | `fail` | `exception` (cannot tell; the user decides).
+- `result` per constraint: `pass` | `fail` | `exception` (cannot tell; the user decides by approving or rejecting the cart).
 - `overall`: any `fail` → `fail`; otherwise any `exception` → `exception`; otherwise `pass`.
 - **Quote guard (enforced in Core):** a judge verdict whose `quote` is not an exact substring of the named product field is downgraded to `exception`. The judge cannot pass or fail anything on evidence that is not in the listing.
 - **Fail closed:** if the LLM service errors or times out, the affected soft constraints are `exception`, never `pass`.
@@ -147,7 +147,7 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
 | REGISTERED | APPROVED | passkey signature verified | user | signature over the canonical mandate, with user verification, by a passkey of the mandate's user (section 8) |
 | APPROVED | FULFILLING | checkout | platform_ops | see "Checkout" below |
 | FULFILLING | COMPLETED | delivery matches the mandate | platform_ops | escrow released (escrow → seller) |
-| FULFILLING | COMPLETED_WITH_EXCEPTIONS | delivered; the user had accepted `exception` constraints | platform_ops | escrow released (escrow → seller) |
+| FULFILLING | COMPLETED_WITH_EXCEPTIONS | delivered; the cart had `exception` constraints, and the user approved it with the passkey while they were shown on the review screen (no separate per-exception step, D33) | platform_ops | escrow released (escrow → seller) |
 | FULFILLING | FAILED | delivery mismatch; the dispute refunds | platform_ops | escrow refunded |
 | DRAFT, REGISTERED, APPROVED | REVOKED | user revokes before payment | user | — |
 | FULFILLING | REVOKED | user revokes before the seller ships | user | `order.shipped_at` is null; escrow refunded |
@@ -278,7 +278,7 @@ What Core stores for each registered passkey. Only Core sees this record; the fr
 
 - `credential_id` is the primary key, unique across all users (a duplicate is `credential_exists`). `public_key` is the COSE key exactly as the authenticator sent it, stored as bytes and shown base64url. `transports` is optional, a hint for `allowCredentials`.
 - **Never deleted.** A mandate's `signature` and an approval record (section 4) must stay re-verifiable in a dispute, which needs the public key that made them.
-- **RP ID and origin.** RP ID `localhost`, allowed origin `http://localhost:5173` (D20). Set in Core's settings as `WEBAUTHN_RP_ID`, `WEBAUTHN_RP_NAME` and `WEBAUTHN_ORIGINS` (a comma-separated list), with these as defaults. Open the app at `http://localhost:5173`, never `127.0.0.1`: an IP address cannot be an RP ID. Any other origin used for the demo (`vite preview` on 4173, a built bundle) must be added to `WEBAUTHN_ORIGINS`. Register passkeys on the demo laptop, against its own database: each machine's Core stores its own credentials (D21), and a key made with Windows Hello or Touch ID also stays on that device.
+- **RP ID and origin.** RP ID `localhost`, allowed origin `http://localhost:5173` (D20). Set in Core's settings as `WEBAUTHN_RP_ID`, `WEBAUTHN_RP_NAME` and `WEBAUTHN_ORIGINS` (a comma-separated list), with these as defaults. Open the app at `http://localhost:5173`, never `127.0.0.1`: an IP address cannot be an RP ID. Any other origin used for the demo (`vite preview` on 4173, a built bundle) must be added to `WEBAUTHN_ORIGINS`. Register passkeys on the demo laptop, against its own database: each machine's Core stores its own credentials (D34), and a key made with Windows Hello or Touch ID also stays on that device.
 - **Verification.** User verification is required for registration, `/sign` and `/approve-cart`. On every assertion Core checks: type `webauthn.get`; the challenge equals the digest Core recomputes from stored data (never a value the client sends); the origin is in `WEBAUTHN_ORIGINS`; the RP ID hash matches `WEBAUTHN_RP_ID`; the user-present and user-verified flags are set; the signature verifies against the stored public key; the credential belongs to the mandate's `user_id`. Sign count: if the stored and received counts are both 0, accept (synced passkeys always report 0); otherwise the received count must be higher than the stored one. A passing check stores the new count. Reasons: `verification_failed`, `uv_required`, `wrong_user`, `sign_count_regressed`.
 - **Users.** Core seeds the demo users; the frontend picks one with `X-Demo-User` (section 5). A user may enrol one passkey: `register/begin` refuses a user who has one (`already_enrolled`), so after enrolment, picking a user's name no longer lets anyone sign for them. To start over, reset the database. Demo limit: anyone can enrol a user who has no passkey yet; the switcher does not authenticate.
 
@@ -286,16 +286,17 @@ What Core stores for each registered passkey. Only Core sees this record; the fr
 
 - [done] Auth: a demo user switcher (`X-Demo-User`); the passkey is for signing, not login (section 5, section 8, D27).
 - [done] Size set: H&M has no sizes; the generated layer gives Trousers, T-shirt and Dress one set, `XS`, `S`, `M`, `L`, `XL`, and `hard.size` must be one of them (section 1, D29).
-- [open] C8's size half: a height/weight size chart, with `/parse` turning "170 cm / 70 kg" into a size the user signs.
+- [cut] C8's size half: a height/weight size chart. The user picks a size from `XS`–`XL` directly; `/parse` does not convert height or weight (D32).
 - [done] Mandate expiry: 24 h from creation by default, set by Core; the user may change it while `DRAFT`, within 1 h to 30 d (section 1, D28).
 - [open] Nothing sets `seller_allowlist`: `POST /intents`, `/parse` and `PATCH` do not take it, so it is always `null`. Decide which route accepts it (likely `PATCH`) before a demo shows a seller restriction.
-- [open] Do `COMPLETED_WITH_EXCEPTIONS` semantics need a user "accept exception" step on the review screen, or is approving the cart with exceptions shown enough? (Proposal: approval is enough.)
+- [done] `COMPLETED_WITH_EXCEPTIONS`: approving the cart with the passkey while its exceptions are shown is the acceptance; there is no separate "accept exception" step (section 4, D33).
 - [open] Which judge model, and which family generates traps.
 - [done] Money model: wallet + own ledger (D11, D12), team agreed 9 Oct. A card hold per order (as in the frontend prototype) is not used.
 - [done] C7, several items from one seller per cart: 1 to 3 slots, each with its own `hard` and `soft`; a mandate-level `max_total` and a required spending ceiling; one item per slot, from one seller; pick rejections; step cap 12 (sections 1–5, D25). Several sellers per cart stays out of scope.
-- [done] C8, colour half: `color` is a signed list of exact catalog colours, and vague colours are expanded before signing; set-valued lists are sorted by Core (Conventions, section 1, D26). The size half is the open C8 item above. A style ("K-pop look") is never checked; the agent turns it into concrete fit words the user approves.
+- [done] C8, colour half: `color` is a signed list of exact catalog colours, and vague colours are expanded before signing; set-valued lists are sorted by Core (Conventions, section 1, D26). The size half is cut (D32). A style ("K-pop look") is never checked; the agent turns it into concrete fit words the user approves.
 - [done] Passkey registration endpoints: `/passkeys/register/begin` and `/finish`, separate from `/intents/{id}/register`, which moves the mandate (section 5, D27).
 - [done] Stored passkey credential shape (section 8, D27).
 - [done] Passkey relying-party ID and allowed origin: `localhost`, `http://localhost:5173`, from Core's settings (section 8, D27).
 - [done] Passkey user verification: required everywhere (section 8, D27).
 - [done] Where `user_id` comes from: the `X-Demo-User` header, never a request body (section 5, D27).
+- [open] Test that the LLM container cannot connect to `host.docker.internal:5434`; if it can, close the route before the demo (D34).

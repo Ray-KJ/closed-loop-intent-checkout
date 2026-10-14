@@ -131,7 +131,9 @@ Shapes and endpoints live in [`contracts.md`](contracts.md); this file holds the
 **Options.** Run from localhost on the demo laptop (free; passkeys work on localhost without HTTPS) vs a deployed instance (free tiers exist but may sleep and cold-start; passkeys are tied to the domain they were registered on).
 **Decision.** Demo from localhost on the demo laptop, with passkeys registered there. A deployed instance only if someone needs to try it remotely.
 
-## D21. Dev database: Postgres in Docker; our own code runs natively [decided 2026-10-04]
+## D21. Dev database: Postgres in Docker; our own code runs natively [decided 2026-10-04] [superseded by D34]
+
+Superseded by D34 (2026-10-14).
 
 **Decision.** Each member runs Postgres with pgvector in one Docker container (`pgvector/pgvector:pg16`, port 5432). Core, the LLM service and React run directly on the machine (`uvicorn --reload`, `npm run dev`). A full `docker-compose.yml` for the whole system is deferred to early November and built only if the demo or the professor needs a one-command start.
 **Why.** Postgres with pgvector is the one piece that is painful to install natively and drifts across three machines; one container makes it identical everywhere. Running our own code outside containers keeps reloads fast and avoids learning container tooling under deadline. Not deploying (D20) removes the main reason to containerise everything.
@@ -205,3 +207,25 @@ Shapes and endpoints live in [`contracts.md`](contracts.md); this file holds the
 **Decision.** `seller_allowlist` is `null` (any seller) or a non-empty set; `[]` is a 422, the same as an empty `color` list. Contracts section 1.
 **Why.** A client may send `[]` meaning "no filter" and sign a mandate no cart can fill, and a later `if allowlist:` check would read `[]` as any seller. Two meanings for one value is a bug waiting in both directions; `null` is the only way to say "any seller".
 **Rejected.** Treating `[]` as `null` (hides a client mistake, and keeps two spellings for one meaning).
+
+## D32. No height/weight size chart in the demo [decided 2026-10-14; refines D26 (C8), D29]
+
+**Decision.** C8's size half is cut. The user picks a size from `XS`–`XL` directly (D29); `/parse` does not convert height or weight into a size. Contracts "Open before the freeze".
+**Why.** It is the most expensive open item, it touches `/parse` and the brief form, and it has nothing to do with checking the cart.
+**Rejected.** Keeping it for the demo.
+**Revisit if.** User testing shows people can't pick a size without it.
+
+## D33. Approving the cart is the acceptance of its exceptions [decided 2026-10-14]
+
+**Decision.** The review screen shows every `exception` constraint, and the passkey approval of the cart covers them; there is no separate accept step. A cart approved that way and delivered ends `COMPLETED_WITH_EXCEPTIONS`. Contracts section 4.
+**Why.** A dispute over an exception the user approved is out of demo scope, and a per-exception step adds a screen element and a stored record for a case the demo doesn't test.
+**Cost accepted.** The stored approval proves the user approved this cart, not that they saw each exception.
+**Rejected.** A per-exception accept step.
+**Revisit if.** Disputes over an exception the user approved come into scope; the cheaper fix then is to include the list of exceptions in the signed approval.
+
+## D34. Dev setup: the compose stack is the team standard and the demo start [decided 2026-10-14; supersedes D21]
+
+**Decision.** The compose setup from PR #6 is the team standard and the demo start: `make up`; Postgres with pgvector on `127.0.0.1:5434`; the LLM service is not on the database's compose network. Whether it can reach the database through the host-published port (`host.docker.internal:5434`) is untested; see the "Open before the freeze" list in contracts.md. Running one service natively against the compose database is allowed.
+**Why.** It is already built and the team uses it. It moves the "LLM has no database" boundary (D5) from code into the network layout, pending the open test. It gives the one-command start that D21 deferred. Source mounts keep live reload.
+**Rejected.** Keeping D21 (throws away a working setup and leaves the boundary to code alone). All-Docker only (blocks native work, which the Core build loop uses).
+**Revisit if.** The build loop can't reach the compose database.
