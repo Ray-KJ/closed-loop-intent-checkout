@@ -17,8 +17,9 @@ workspace as a starting point. The buying workspace parses demo requests, lets y
 edit hard/soft requirements, quantity, total budget, allowed stores, expiry and
 buying mode, and saves the brief locally. Authorization review supports editing
 DRAFT requirements, confirming the brief, simulated passkey signing, an
-authorization list and revocation before payment. Agent execution, wallet and
-order controls arrive in subsequent changes.
+authorization list and revocation. Agent execution shows demo search/pick steps
+and itemized cart evidence, with autonomous and confirmation-mode checkout.
+Wallet and order controls arrive in subsequent changes.
 
 Demo access accepts any email and an 8-character password. Passwords are never stored
 or verified against an account. This is a local identity switcher, not authentication.
@@ -56,10 +57,29 @@ Confirming the brief freezes its requirements, store permissions and expiry.
 Signing checks that the confirmed payload has not changed. The mock hashes the
 contract's signed fields using RFC 8785 JCS (`canonicalize`) and SHA-256, with
 safe-integer and Unicode validation. Signatures are simulated, not WebAuthn.
-No Core API calls, agent actions or payments occur in this review/signing flow.
+Reviewing and signing alone do not run the agent or pay for a purchase.
 
 Expired DRAFT/REGISTERED/APPROVED records become EXPIRED when mock state is read;
 the UI updates on reload/navigation. Revocation of an expired permission succeeds
 with EXPIRED. Revoking an active permission before payment makes it REVOKED;
 terminal states cannot be signed or edited. Existing orders and ledger entries
-are preserved. Post-payment revocation is deferred with the escrow flow.
+are preserved. An unshipped purchase can be revoked with a demo escrow refund
+and stock restoration; shipped purchases cannot be revoked.
+
+The demo agent uses a deterministic two-step search/pick sequence, not the live
+LLM service. It searches within the signed store allowlist and structured limits,
+converts total budget to a per-unit search limit, and preserves a matching selected
+starting variant. It records its actions and cart check. The fixture judge handles
+cotton, linen, relaxed fit and slim fit using exact description quotes; unsupported
+claims and ambiguous cotton blends are exceptions. No live judge is called.
+
+Autonomous checkout requires an overall pass. Confirmation mode can explicitly
+approve a flagged cart, but signed store permissions, stock, current price and
+cart integrity are always enforced. Approval is bound to intent ID and cart hash;
+retries with the same approval key do not create another purchase. Changed listing
+details require rerunning the agent. Evidence displays the checked listing snapshot.
+
+Checkout is one mock transaction: validate the signed mandate, expiry, exact cart,
+verdict/approval, listing and stock; record an order, reduce stock and move wallet
+funds into escrow. Rejected operations leave no partial writes. These are demo
+ledger entries, not real payments. The order/ledger data supports the next UI batch.

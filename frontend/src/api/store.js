@@ -28,6 +28,20 @@ function readStored() {
 let state = readStored() || initialState()
 let queue = Promise.resolve()
 export const newId = (prefix) => `${prefix}_${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`
+export const balance = (state, account) => state.ledger.filter((entry) => entry.account === account).reduce((sum, entry) => sum + entry.amount, 0)
+export function transfer(state, from, to, amount, kind, order_id = null, idempotency_key = null) {
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Amount must be a positive integer in cents.')
+  const previous = idempotency_key && state.transfers.find((item) => item.idempotency_key === idempotency_key)
+  if (previous) {
+    if (previous.from !== from || previous.to !== to || previous.amount !== amount || previous.kind !== kind) throw new Error('This request key was already used for a different transfer.')
+    return previous.transfer_id
+  }
+  if (!['seed', 'stripe_in'].includes(from) && balance(state, from) < amount) throw new Error('Insufficient wallet balance. Add demo funds in Wallet.')
+  const ref = newId('txn')
+  state.transfers.push({ transfer_id: ref, kind, order_id, idempotency_key, from, to, amount })
+  state.ledger.push({ entry_id: newId('ent'), account: from, amount: -amount, ref, at: isoTime() }, { entry_id: newId('ent'), account: to, amount, ref, at: isoTime() })
+  return ref
+}
 export function addEvent(mandate, actor, reason, from = mandate.status, to = mandate.status) {
   mandate.log ??= []
   mandate.log.push({ intent_id: mandate.intent_id, from, to, actor, reason, at: isoTime() })
