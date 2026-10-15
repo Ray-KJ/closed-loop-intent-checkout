@@ -13,6 +13,7 @@ suite and diff the two. From the command line:
 """
 
 import hashlib
+import os
 import re
 import subprocess
 import sys
@@ -62,7 +63,13 @@ def branch_database_name(branch: str, suffix: str = "") -> str:
 
 
 def current_branch(cwd: Path = CORE_DIR) -> str:
-    """The checked-out branch. Raises NoBranchError on a detached HEAD or a git failure."""
+    """The checked-out branch. Raises NoBranchError on a detached HEAD or a git failure.
+
+    TEST_BRANCH, when set and not empty, is used instead and git is not asked: the Core
+    container has no git and no .git (make core-check sets TEST_BRANCH=ci).
+    """
+    if override := os.environ.get("TEST_BRANCH"):
+        return override
     try:
         out = subprocess.run(
             ["git", "rev-parse", "--abbrev-ref", "HEAD"],

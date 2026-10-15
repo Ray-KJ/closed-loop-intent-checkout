@@ -60,6 +60,16 @@ def test_branch_name_becomes_valid_database_name():
         branch_database_name("HEAD")
 
 
+def test_test_branch_overrides_git(monkeypatch, tmp_path):
+    # tmp_path is not a git checkout, so only the override can name a branch.
+    monkeypatch.setenv("TEST_BRANCH", "ci")
+    assert testdb.current_branch(cwd=tmp_path) == "ci"
+
+    monkeypatch.setenv("TEST_BRANCH", "")
+    with pytest.raises(NoBranchError):
+        testdb.current_branch(cwd=tmp_path)
+
+
 def test_drop_refuses_non_test_database(dev_url):
     # A throwaway database stands in for one the guard must protect. The dev database's
     # name is never passed to a drop function; dev_url only names the server.
