@@ -1,16 +1,23 @@
-# Secrets: never committed. .env.example (keys left blank) is.
+# Local configuration and generated files
 .env
 .env.*
 !.env.example
+.DS_Store
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+htmlcov/
+tmp/
 
 # Dataset: H&M files are downloaded locally, never committed (D18 licence).
-# Only the download/import scripts live in git.
 data/*
 !data/scripts/
 
 # Windows metadata written when files are copied into WSL
 *:Zone.Identifier
-
-# Python caches, regenerated on every run
-__pycache__/
-.pytest_cache/
