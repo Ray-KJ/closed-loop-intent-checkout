@@ -13,15 +13,17 @@ import pytest
 from core.canonical import canonical_hash
 from core.checkout_gate import CheckoutRejected, Reason, check_checkout
 
-# The §2 example cart and its known hash (computed outside Python; see test_canonical.py),
-# used as the stored hash so these tests do not check the helper against itself.
+# The §2 example cart and its known hash, the same vector test_canonical.py checks against
+# a hash computed outside Python. It is the stored hash here, so these tests do not check
+# the helper against itself.
 CART = {
     "intent_id": "int_7f3a",
     "seller_id": "sel_03",
     "items": [
         {
-            "variant_id": "var_0108775015_M",
-            "product_id": "prd_0108775",
+            "slot": "slot1",
+            "variant_id": "var_0525500003_M",
+            "product_id": "prd_0525500",
             "qty": 1,
             "unit_price": 4999,
         }
@@ -29,7 +31,7 @@ CART = {
     "total": 4999,
     "currency": "SGD",
 }
-CART_HASH = "sha256:6b88e71b7ee718828711c0ea441b0887732e4538a3e9afc18d511dcbbf87e225"
+CART_HASH = "sha256:c99a2cc9be87064e560e49e007026819bca8bbb934cf74fa50299138e2ce60b9"
 
 MANDATE = {
     "intent_id": "int_7f3a",
