@@ -1,0 +1,168 @@
+"""Catalog search: the one search the agent loop and the frontend both use (D6, D8, D24).
+
+The orchestrator calls search_catalog directly for each `search` proposal (the agent never
+calls Core); GET /catalog/search is a thin wrapper. Filters are exact, case-sensitive
+catalog values, the same fields the rule engine checks (D17), and a colour or category
+outside the catalog vocabulary is an error naming the allowed values, not an empty result
+(Q1a). Every value reaches SQL as a bound parameter; all SQL text below is fixed.
+
+Lines marked `# rule:` are each guarded by a deletion test; each is one list entry or one
+statement, so deleting it alone leaves code that runs.
+"""
+
+from typing import Literal
+
+import psycopg
+from psycopg import sql
+from pydantic import BaseModel, ConfigDict, NonNegativeInt, field_validator
+
+SEARCH_LIMIT = 20
+
+# D24 (applied from C6). Migration 0002 repeats this list as literals.
+Category = Literal["Trousers", "T-shirt", "Dress"]
+
+
+class UnknownFilterValueError(ValueError):
+    """A filter value outside the catalog vocabulary; `allowed` lists the values that exist."""
+
+    def __init__(self, field: str, allowed: list[str]):
+        self.field = field
+        self.allowed = sorted(allowed)
+        super().__init__(f"unknown {field}; allowed: {', '.join(self.allowed)}")
+
+
+class SearchFilters(BaseModel):
+    """Exactly the keys of a `search` proposal (contracts §5); any other key is rejected."""
+
+    model_config = ConfigDict(extra="forbid")  # rule: extra_forbid
+
+    q: str | None = None
+    category: Category | None = None  # rule: category_vocab
+    color: str | None = None
+    size: str | None = None
+    max_price: NonNegativeInt | None = None  # rule: max_price_ge0
+
+    @field_validator("q", "category", "color", "size", mode="before")  # rule: blank_is_none
+    @classmethod
+    def _blank_is_none(cls, v: object) -> object:
+        if isinstance(v, str):
+            return v.strip() or None
+        return v
+
+
+class Variant(BaseModel):
+    variant_id: str
+    color: str
+    size: str
+    price: int
+
+
+class Product(BaseModel):
+    product_id: str
+    prod_name: str
+    category: str
+    detail_desc: str
+    seller_id: str
+    variants: list[Variant]
+
+
+class SearchResult(BaseModel):
+    products: list[Product]
+
+
+def _check_color(conn: psycopg.Connection, color: str | None) -> None:
+    """Raise UnknownFilterValueError unless color is a colour some variant has, in stock or not."""
+    if color is None:
+        return
+    rows = conn.execute("SELECT DISTINCT color FROM variants")  # rule: color_any_stock
+    known = {row[0] for row in rows}
+    if color not in known:
+        raise UnknownFilterValueError("color", sorted(known))
+
+
+def _search_query(filters: SearchFilters) -> tuple[sql.Composed, dict]:
+    """One statement: matching variants, then their products ranked, then joined and capped."""
+    params = {
+        "q": filters.q,
+        "category": filters.category,
+        "color": filters.color,
+        "size": filters.size,
+        "max_price": filters.max_price,
+        "limit": SEARCH_LIMIT,
+    }
+    has_q = filters.q is not None
+    conditions = [  # (SQL, applies); every one must hold on the same variant row
+        ("v.stock > 0", True),  # rule: in_stock
+        ("p.category = %(category)s", filters.category is not None),  # rule: category
+        ("v.color = %(color)s", filters.color is not None),  # rule: color
+        ("v.size = %(size)s", filters.size is not None),  # rule: size
+        ("v.price <= %(max_price)s", filters.max_price is not None),  # rule: max_price
+        ("p.search @@ plainto_tsquery('english', %(q)s)", has_q),  # rule: q
+    ]
+    product_order = [
+        ("ts_rank(p.search, plainto_tsquery('english', %(q)s)) DESC", has_q),  # rule: rank
+        ("p.product_id", True),  # rule: id_order
+    ]
+    kept = [  # the cap reads the ranked position, so plan order can't pick the 20
+        "picked.pos <= %(limit)s",  # rule: cap
+    ]
+    row_order = [
+        "picked.pos",
+        "m.variant_id",  # rule: variant_order
+    ]
+
+    where = [sql.SQL(text) for text, applies in conditions if applies]
+    order = [sql.SQL(text) for text, applies in product_order if applies]
+    over = sql.SQL("ORDER BY {}").format(sql.SQL(", ").join(order)) if order else sql.SQL("")
+    query = sql.SQL(
+        """
+        WITH matching AS (
+            SELECT v.variant_id, v.product_id, v.color, v.size, v.price
+            FROM variants v JOIN products p ON p.product_id = v.product_id
+            WHERE {where}
+        ), picked AS (
+            SELECT p.product_id, p.prod_name, p.category, p.detail_desc, p.seller_id,
+                   row_number() OVER ({over}) AS pos
+            FROM products p
+            WHERE p.product_id IN (SELECT product_id FROM matching)
+        )
+        SELECT picked.product_id, picked.prod_name, picked.category, picked.detail_desc,
+               picked.seller_id, m.variant_id, m.color, m.size, m.price
+        FROM picked JOIN matching m ON m.product_id = picked.product_id
+        WHERE {kept}
+        ORDER BY {row_order}
+        """
+    ).format(
+        where=sql.SQL(" AND ").join(where) if where else sql.SQL("TRUE"),
+        over=over,
+        kept=sql.SQL(" AND ").join(sql.SQL(t) for t in kept) if kept else sql.SQL("TRUE"),
+        row_order=sql.SQL(", ").join(sql.SQL(t) for t in row_order),
+    )
+    return query, params
+
+
+def search_catalog(conn: psycopg.Connection, filters: SearchFilters) -> list[Product]:
+    """Products with at least one in-stock variant matching every filter, each carrying only
+    its matching variants; at most SEARCH_LIMIT products. Raises UnknownFilterValueError for
+    a colour no variant has. Database errors propagate."""
+    query, params = _search_query(filters)
+    with conn.transaction():
+        _check_color(conn, filters.color)  # rule: color_vocab
+        rows = conn.execute(query, params).fetchall()
+
+    products: dict[str, Product] = {}
+    for product_id, prod_name, category, detail_desc, seller_id, *variant in rows:
+        if product_id not in products:
+            products[product_id] = Product(
+                product_id=product_id,
+                prod_name=prod_name,
+                category=category,
+                detail_desc=detail_desc,
+                seller_id=seller_id,
+                variants=[],
+            )
+        variant_id, color, size, price = variant
+        products[product_id].variants.append(
+            Variant(variant_id=variant_id, color=color, size=size, price=price)
+        )
+    return list(products.values())
