@@ -50,7 +50,8 @@ frontend-check: env
 	$(COMPOSE) run --build --rm --no-deps frontend sh -c 'npm ci --offline --no-audit --no-fund && npm run lint && npm run test && npm run build'
 
 core-check: env
-	$(COMPOSE) run --build --rm --no-deps core sh -c 'uv sync --locked && uv run --frozen ruff check . && uv run --frozen pytest'
+	$(COMPOSE) up -d --wait db
+	$(COMPOSE) run --build --rm --no-deps -e TEST_BRANCH=ci core sh -c 'uv sync --locked && uv run --frozen ruff check . && uv run --frozen pytest'
 
 llm-check: env
 	$(COMPOSE) run --build --rm --no-deps llm sh -c 'uv sync --locked && uv run --frozen ruff check . && uv run --frozen pytest'

@@ -1,24 +1,35 @@
-"""Minimal service entry point. Database and purchase features come in later work."""
+"""The Core app (D3, D4). Start it with `uv run uvicorn core.app:app`.
 
-import os
+create_app builds the app around one database: the given conninfo, or DATABASE_URL when
+none is given. The URL is read when the app starts, not at import, so importing this module
+needs no database. Tests call create_app with the test database's URL.
+"""
 
-import psycopg
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse
 
-app = FastAPI(title="Core development scaffold", version="0.1.0")
+from core import settings
+from core.db import make_pool
+from core.routes import ROUTERS
 
 
-@app.get("/health", response_model=None)
-def health() -> dict[str, str] | JSONResponse:
-    database_url = os.environ.get("DATABASE_URL")
-    if database_url:
+def create_app(conninfo: str | None = None, *, pool_min_size: int = 4) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        pool = make_pool(conninfo or settings.database_url(), min_size=pool_min_size)
+        pool.open(wait=False)
+        app.state.pool = pool
         try:
-            with psycopg.connect(database_url, connect_timeout=3) as connection:
-                connection.execute("SELECT 1")
-            return {"status": "ok", "database": "reachable"}
-        except psycopg.OperationalError:
-            pass
-    return JSONResponse(
-        status_code=503, content={"status": "error", "database": "unreachable"}
-    )
+            yield
+        finally:
+            pool.close()
+
+    app = FastAPI(title="Core", lifespan=lifespan)
+    for router in ROUTERS:
+        app.include_router(router)
+    return app
+
+
+app = create_app()

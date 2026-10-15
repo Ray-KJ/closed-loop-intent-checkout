@@ -1,20 +1,21 @@
 [project]
 name = "core"
 version = "0.1.0"
-description = "Core development scaffold with a database readiness check."
+description = "Core service: database, lifecycle, rules and all money for Closed-Loop Intent Checkout."
 requires-python = ">=3.13"
 dependencies = [
-    "fastapi==0.143.0",
-    "psycopg[binary]==3.3.6",
-    "uvicorn==0.54.0",
+    "alembic>=1.20.0",
+    "fastapi>=0.143.0",
+    "psycopg-pool>=3.3.3",
+    "psycopg[binary]>=3.3.6",
+    "python-dotenv>=1.2.4",
+    "rfc8785>=0.1.4",
+    "uvicorn>=0.54.0",
 ]
 
 [build-system]
 requires = ["uv_build>=0.12.18,<0.13.0"]
 build-backend = "uv_build"
-
-[dependency-groups]
-dev = ["httpx==0.28.1", "pytest==9.1.1", "ruff==0.16.10"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -23,4 +24,12 @@ testpaths = ["tests"]
 line-length = 100
 
 [tool.ruff.lint]
+# E/F: pyflakes + pycodestyle errors (the defaults), I: import sorting, B: likely bugs.
 select = ["E", "F", "I", "B"]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=9.1.1",
+    "ruff>=0.16.10",
+]

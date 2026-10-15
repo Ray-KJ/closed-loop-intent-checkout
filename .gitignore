@@ -14,3 +14,10 @@ __pycache__/
 .coverage
 htmlcov/
 tmp/
+
+# Dataset: H&M files are downloaded locally, never committed (D18 licence).
+data/*
+!data/scripts/
+
+# Windows metadata written when files are copied into WSL
+*:Zone.Identifier
