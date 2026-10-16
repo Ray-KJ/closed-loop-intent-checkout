@@ -761,3 +761,76 @@ def test_edit_other_users_mandate_raises_not_found(conn):
     assert _column(conn, intent_id, "expires_at") == "2026-10-12T08:00:00Z", (
         "owner could not edit their own mandate"
     )
+
+
+def test_edit_unrepresentable_expires_at_rejected(conn):
+    intent_id, user = _draft(conn)
+    assert _column(conn, intent_id, "expires_at") == "2026-10-11T08:00:00Z"
+
+    cases = [
+        ("past year 9999 in UTC", "9999-12-31T23:30:00-01:00"),
+        ("before year 1 in UTC", "0001-01-01T00:30:00+01:00"),
+        ("in year 999", "0999-12-31T23:59:59Z"),
+    ]
+    for case, text in cases:
+        error = None
+        try:
+            edit_draft(conn, intent_id, user_id=user, changes={"expires_at": text}, now=T)
+        # Broad on purpose: a crash fails the assert below instead of erroring the test.
+        except Exception as e:
+            error = e
+        assert isinstance(error, ValidationError), (
+            f"expires_at {case} was not rejected as invalid input"
+        )
+        assert "expires_at must lie in the years 1000 to 9999 in UTC" in str(error)
+        assert _column(conn, intent_id, "expires_at") == "2026-10-11T08:00:00Z"
+
+
+def test_edit_expiry_only_keeps_seller_allowlist(conn):
+    intent_id, user = _draft(conn, seller_allowlist=["sel_07", "sel_03"])
+    assert _column(conn, intent_id, "seller_allowlist") == ["sel_03", "sel_07"]
+
+    edit_draft(conn, intent_id, user_id=user, changes={"expires_at": "2026-10-12T08:00:00Z"}, now=T)
+    assert _column(conn, intent_id, "expires_at") == "2026-10-12T08:00:00Z", (
+        "expiry-only edit did not store expires_at"
+    )
+    assert _column(conn, intent_id, "seller_allowlist") == ["sel_03", "sel_07"], (
+        "an expiry-only edit changed seller_allowlist"
+    )
+
+
+def test_edit_draft_with_unreadable_expiry_rejected(conn):
+    intent_id, user = _draft(conn, seller_allowlist=["sel_03"])
+    conn.execute("UPDATE mandates SET expires_at = 'not a time' WHERE intent_id = %s", [intent_id])
+    assert _column(conn, intent_id, "expires_at") == "not a time"
+
+    error = None
+    try:
+        edit_draft(conn, intent_id, user_id=user, changes={"seller_allowlist": ["sel_07"]}, now=T)
+    except TransitionRejected as e:
+        error = e
+    assert error is not None, "edit of a draft with an unreadable expiry went through"
+    assert error.reason == lifecycle.Reason.INVALID_EXPIRES_AT and error.move is None
+    assert _column(conn, intent_id, "seller_allowlist") == ["sel_03"]
+    assert _column(conn, intent_id, "status") == "DRAFT"
+    assert _log_reasons(conn, intent_id) == ["created"]
+
+
+def test_empty_edit_on_expired_draft_is_persisted_as_expired(conn):
+    intent_id, user = _draft(conn)
+    assert _column(conn, intent_id, "status") == "DRAFT"
+    stored = _column(conn, intent_id, "expires_at")
+    deadline = _at(stored)
+
+    error = None
+    try:
+        edit_draft(conn, intent_id, user_id=user, changes={}, now=deadline)
+    except TransitionRejected as e:
+        error = e
+    assert error is not None, "expired draft accepted an empty edit"
+    assert error.reason == lifecycle.Reason.EXPIRED
+    assert _column(conn, intent_id, "status") == "EXPIRED", (
+        "EXPIRED move was not persisted on an empty edit"
+    )
+    assert _log_reasons(conn, intent_id) == ["created", "expired"]
+    assert _column(conn, intent_id, "expires_at") == stored

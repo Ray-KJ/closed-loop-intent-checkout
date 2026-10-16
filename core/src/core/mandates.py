@@ -150,11 +150,25 @@ def _allowlist(sellers: list[str] | None) -> list[str] | None:
     return sellers
 
 
+def _fits_signed_form(moment: datetime) -> bool:
+    """Whether the time, moved to UTC, has a four-digit year, so _format_time writes a value
+    _parse_time reads back. Never raises: a time with no offset is read as local time."""
+    try:
+        moment = moment.astimezone(UTC)
+    except OverflowError:  # past 9999-12-31 or before 0001-01-01 once moved to UTC
+        return False
+    if moment.year < 1000:  # rule: four_digit_year
+        return False
+    return True
+
+
 def _signed_expiry(text: str) -> str:
     """An RFC 3339 time with an offset, in the signed form: UTC, whole seconds, literal Z."""
     moment = datetime.fromisoformat(text)
     if moment.utcoffset() is None:  # rule: expires_at_has_offset
         raise ValueError("expires_at needs an offset")
+    if not _fits_signed_form(moment):  # rule: expires_at_fits_signed_form
+        raise ValueError("expires_at must lie in the years 1000 to 9999 in UTC")
     moment = moment.astimezone(UTC)  # rule: expires_at_to_utc
     return _format_time(moment.replace(microsecond=0))
 
@@ -281,18 +295,22 @@ def edit_draft(
     changes: dict,
     now: datetime | None = None,
 ) -> None:
-    """Change a DRAFT's `expires_at` and `seller_allowlist`; no log entry (not a status change).
+    """Change a DRAFT's `expires_at` and `seller_allowlist`; the edit itself writes no log entry.
 
     `changes` is client-shaped, like a PATCH body: the keys `expires_at` (an RFC 3339 time
     with an offset, stored in the signed form) and `seller_allowlist` (`null` or a non-empty
     list, stored as a sorted set); a key left out is unchanged.
 
-    Raises TypeError for a `now` without a timezone and pydantic.ValidationError for changes
-    that do not fit, both before any read. Raises MandateNotFound for a missing mandate or
-    another user's, MandateRejected([NOT_DRAFT]) if it is not a DRAFT, and
-    MandateRejected(reasons) for a new expiry out of range; nothing is written in those
-    cases. If the stored expiry has passed, the draft is not edited: its move to EXPIRED is
+    Every call, `changes={}` included, locks the row and checks the owner, the status and the
+    expiry, as register does. An empty edit on a live DRAFT writes nothing. On a DRAFT whose
+    expiry has passed, any edit, empty or not, is not applied: the move to EXPIRED is
     committed, then TransitionRejected(EXPIRED) is raised (D16, D28).
+
+    Raises TypeError for a `now` without a timezone and pydantic.ValidationError for changes
+    that do not fit (an `expires_at` outside the years 1000 to 9999 in UTC included), both
+    before any read. Raises MandateNotFound for a missing mandate or another user's,
+    MandateRejected([NOT_DRAFT]) if it is not a DRAFT, and MandateRejected(reasons) for a new
+    expiry out of range; nothing is written in those cases.
     """
     if now is None:
         now = datetime.now(UTC)
@@ -411,7 +429,7 @@ def _expiry_move(row: Mapping, now: datetime) -> Move | None:
             row["status"], "EXPIRED", actor="platform_ops", expires_at=row["expires_at"], now=now
         )
     except TransitionRejected as e:
-        if e.reason != lifecycle.Reason.NOT_EXPIRED:
+        if e.reason != lifecycle.Reason.NOT_EXPIRED:  # rule: edit_reraises_other_rejection
             raise
         return None
 
@@ -427,12 +445,13 @@ def _apply_edit(conn: Connection, intent_id: str, edit: dict, now: datetime) -> 
         conn.execute(
             "UPDATE mandates SET expires_at = %s WHERE intent_id = %s", [new_expiry, intent_id]
         )
-    if "seller_allowlist" in edit:
-        sellers = edit["seller_allowlist"]
-        conn.execute(
-            "UPDATE mandates SET seller_allowlist = %s WHERE intent_id = %s",
-            [Jsonb(sellers) if sellers is not None else None, intent_id],
-        )
+    if "seller_allowlist" not in edit:  # rule: allowlist_only_if_given
+        return
+    sellers = edit.get("seller_allowlist")
+    conn.execute(
+        "UPDATE mandates SET seller_allowlist = %s WHERE intent_id = %s",
+        [Jsonb(sellers) if sellers is not None else None, intent_id],
+    )
 
 
 def _record_move(conn: Connection, intent_id: str, move: Move, reason: str, at: datetime) -> None:
