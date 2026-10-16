@@ -1,12 +1,12 @@
 # Contracts
 
-The shapes every part of the system agrees on. Frontend, Core and the LLM service each build against this file; a change here is a team decision, not a local edit. Status: **DRAFT for team review**. Items marked [open] need a decision before the freeze.
+The shapes every part of the system agrees on. Frontend, Core and the LLM service each build against this file; a change here is a team decision, not a local edit. Status: **DRAFT until the freeze on Wed 2026-10-21.** From the freeze, what the frontend sees (routes, request and response fields, mandate states, error statuses and reasons) changes only by addition: a new optional field at most, never a rename, a removal, or a change of type or meaning. Core-to-LLM shapes (section 5, "Core ↔ LLM service") and Core's internals are not frozen. Items marked [open] need a decision before the freeze.
 
 ## Conventions
 
 - **Money** is an integer in cents, with currency `SGD`. `4999` = $49.99. Never floats.
 - **Times** are ISO 8601 in UTC (`2026-10-10T08:00:00Z`). Every time inside a hashed or signed payload is written exactly `YYYY-MM-DDTHH:MM:SSZ`: second precision, literal `Z` (not `.000Z`, not `+00:00`). The same moment written another way hashes differently, so Core keeps a signed payload's strings exactly as signed, or renders times with one shared formatter.
-- **IDs** are prefixed strings: `int_` intent, `usr_` user, `prd_` product, `var_` variant, `sel_` seller, `ord_` order. Products keep the H&M article/product code inside the ID (`prd_0525500`, `var_0525500003_M`).
+- **IDs** are prefixed strings: `int_` intent, `usr_` user, `prd_` product, `var_` variant, `sel_` seller, `ord_` order, `run_` agent run. Products keep the H&M article/product code inside the ID (`prd_0525500`, `var_0525500003_M`).
 - **Canonical JSON** (used for signing and hashing): RFC 8785 (JCS): keys sorted by UTF-16 code units, no whitespace, UTF-8. Use a JCS library (Python `rfc8785`, JS `canonicalize`), never `sort_keys`, which sorts differently once keys are non-ASCII. RFC 8785 does not normalize unicode, so a precomposed `é` and `e` + combining accent hash differently. Every component that hashes uses the same helper.
 - **Hashes:** both the passkey challenge and `checkout_hash` are `sha256` over canonical JSON. The `"sha256:<hex>"` form is for storage and display only. A passkey challenge is the raw 32-byte digest (WebAuthn carries it base64url-encoded inside `clientDataJSON`), never the UTF-8 text `sha256:...`. A passkey *registration* challenge (section 8) is different: 32 random bytes from Core, not a hash.
 - **Numbers in hashed or signed payloads** are integers within ±(2^53 − 1). No floats anywhere in them, not only for money: RFC 8785 float formatting is easy to get subtly wrong across languages, and larger integers lose precision in JavaScript. Core's helper rejects anything else, naming the field.
@@ -76,15 +76,17 @@ A mandate with two slots, an outfit from one seller (signed fields only; `raw_re
 - `mode`: `autonomous` (the check is a gate: no checkout on a fail) or `confirm` (the check is shown on the review screen; the user approves the cart with the passkey).
 - `slots`: 1 to 3 item slots; a single-item mandate is a list of one. Each slot has an `id` (`slot1`, `slot2`, `slot3`), its own `hard` constraints and its own `soft` list. A soft constraint meant for every item ("everything in cotton") is copied into each slot. `POST /intents` and `PATCH` reject an empty list or a fourth slot (422).
 - `hard` fields are checked in code and use catalog vocabulary: `category` = H&M `product_type_name`, `color` = a list of H&M `colour_group_name` values (a set; see Conventions). `qty` is required, an integer of at least 1. Every other `hard` field may be `null` (no constraint); an empty `color` list is invalid. A `color` value no variant has is a 422 that lists the allowed values. `size` is one of `XS`, `S`, `M`, `L`, `XL` (one set for all three categories); any other value is a 422 that lists them. A vague colour ("dark colours") is expanded by `/parse` into concrete values, which the user sees and signs.
+- `max_total` and `hard.max_price`, when not `null`, are integers of at least 1; `0` or a negative value is a 422 on `POST /intents` and `PATCH`. A ceiling no price can meet would sign a mandate that can never be used.
 - `max_price` is per unit: an item passes if `unit_price <= max_price`. The whole cart is limited by `max_total`: `cart.total <= max_total`, where `cart.total` is the sum of `unit_price × qty`.
 - **Spending ceiling:** every signed mandate has one. `max_total` may be `null` only if every slot has a `max_price` ("under $60 each" is bounded by the sum of `max_price × qty`). A draft may be unbounded while the user edits it; `POST /intents/{id}/register` rejects it with reason `unbounded`, so it can never be signed.
 - `soft` constraints are anything without a structured catalog field (material, care, fit, style). These go to the LLM judge. Soft ids are unique within their slot.
 - **What gets signed:** the passkey challenge is the raw 32-byte digest `sha256(canonical({intent_id, user_id, mode, slots, max_total, seller_allowlist, expires_at}))` (see Conventions). `status`, `signature` and `checkout_hash` are excluded, because they change after signing.
 - `seller_allowlist`: `null` = any seller; otherwise a non-empty set of `seller_id`s (see Conventions), checked against the cart's one seller. An empty list is invalid (422), the same as an empty `color` list: `[]` sent to mean "no filter" would sign a mandate no cart can fill.
 - `expires_at` defaults to `created_at` + 24 hours, set by Core when `POST /intents` creates the mandate. The user may change it while `DRAFT` through `PATCH`; `/parse` and `POST /intents` never set it.
-  - **Input:** an RFC 3339 timestamp with an explicit offset (`2026-10-20T18:00:00+08:00`, `2026-10-20T10:00:00.000Z`). Core converts it to UTC, drops fractional seconds (never lengthening the permission) and stores it as `YYYY-MM-DDTHH:MM:SSZ` (see Conventions), never the client's string. A timestamp without an offset, or `null`, is a 422.
+  - **Input:** an RFC 3339 timestamp with an explicit offset (`2026-10-20T18:00:00+08:00`, `2026-10-20T10:00:00.000Z`). Core converts it to UTC, drops fractional seconds (never lengthening the permission) and stores it as `YYYY-MM-DDTHH:MM:SSZ` (see Conventions), never the client's string. A timestamp without an offset, or `null`, is a 422. So is a time with no four-digit-year UTC form (before year 1000 or after 9999 once moved to UTC), checked before the range.
   - **Range:** `now + 1 h <= expires_at <= now + 30 d`, where `now` is the time of the check. Checked by `PATCH` when it receives `expires_at`, and again by `POST /intents/{id}/register`, since a draft can sit until a value valid at `PATCH` is not (and the default is checked nowhere else). Reasons: `expires_too_soon`, `expires_too_late`. Not checked at `/sign`: a `REGISTERED` mandate cannot be edited. An `expires_at` already passed moves the mandate to `EXPIRED` instead (section 4).
   - It is a signed field, so it is fixed before signing.
+- **Read-only fields.** Every mandate a route returns also carries `expired` and `watching` (section 5, "Mandate view"). Core computes both on each read and never saves or signs them.
 
 ## 2. Cart
 
@@ -130,6 +132,7 @@ The result of checking one cart against one mandate.
 ```
 
 - `constraint` names the slot it checks: `slot1.hard.size`, `slot1.soft.s2`, so the review screen can show which item failed. The cart-wide budget is `max_total` (evidence `cart.total`), present only when `max_total` is not `null`. `qty` has no verdict row: a quantity that differs from its slot's is rejected before the check (section 5).
+- The seller check is the row `seller_allowlist`, actor `rule_engine`, evidence `{"field": "cart.seller_id", "value": "sel_03"}`, present only when `seller_allowlist` is not `null`.
 - `result` per constraint: `pass` | `fail` | `exception` (cannot tell; the user decides by approving or rejecting the cart).
 - `overall`: any `fail` → `fail`; otherwise any `exception` → `exception`; otherwise `pass`.
 - **Quote guard (enforced in Core):** a judge verdict whose `quote` is not an exact substring of the named product field is downgraded to `exception`. The judge cannot pass or fail anything on evidence that is not in the listing.
@@ -138,7 +141,7 @@ The result of checking one cart against one mandate.
 
 ## 4. Lifecycle
 
-States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLETED_WITH_EXCEPTIONS | FAILED | REVOKED | EXPIRED`.
+States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLETED_WITH_EXCEPTIONS | FAILED | REVOKED | EXPIRED`. An `APPROVED` mandate may also be *watching* for a price drop (below). That is a read-only flag, not a state.
 
 | From | To | Trigger | Actor | Guard |
 |---|---|---|---|---|
@@ -156,6 +159,8 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
 - **Terminal states** (COMPLETED, COMPLETED_WITH_EXCEPTIONS, FAILED, REVOKED, EXPIRED) never transition again, and no payment is accepted under them.
 - After shipment, revocation is rejected; the order goes to the delivery check or a dispute.
 - **One cart is one order**, however many items it holds: one checkout, one escrow hold, one delivery, one dispute. Delivery and disputes are all-or-nothing for the order; there is no partial release or refund.
+- **Runs and watching.** A run is one pass of the orchestrator: agent loop, pricing, check, then checkout (autonomous, verdict `pass`) or waiting for `/approve-cart` (confirm). `POST /intents/{id}/run` starts one (trigger `user`); a price drop starts one (trigger `price_drop`). A run never moves the mandate except through checkout, so an `APPROVED` mandate stays `APPROVED` whatever the run finds. A run ends with one outcome: `checked_out`, `awaiting_approval`, `blocked` (autonomous, verdict not `pass`), `no_match` (12 steps with no accepted pick), `checkout_failed` (reason `insufficient_funds` or `cart_changed`), or `stopped` (reason `expired` or `revoked`). Or it fails on an error (reason `llm_unavailable` or `internal_error`).
+- **Watching.** A mandate is watching while it is `APPROVED`, not expired, and its latest run ended `no_match`. It does not fail. When a variant's price goes down, Core starts a run for every watching mandate, of any user, that has a slot whose `category` is the variant's product's category and whose `max_price` is `null` or at least the new price. A mandate with a run in progress is skipped. A price rise starts nothing. In the demo, the only thing that changes a price is the demo control (`POST /demo/variants/{variant_id}/price`, section 5). A watching mandate still expires at `expires_at` (D16, D22), and then no run starts. The check is unchanged: `max_price` and `max_total` are hard constraints, so a cart above them fails before money moves.
 - **Checkout is one database transaction:** the cart hash equals `checkout_hash`, then the verdict check (autonomous: a verdict with `overall = pass` whose `intent_id` matches the mandate and whose `cart_hash` matches the cart being paid for; confirm: a stored approval record whose `intent_id` matches the mandate and whose `cart_hash` matches the cart being paid for), then the mandate moves APPROVED → FULFILLING, then the wallet is debited into escrow. All of it happens or none of it does.
 - **Approval record** (confirm mode), read by the confirm branch above:
 
@@ -165,7 +170,7 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
   "approved_at": "2026-10-10T08:05:00Z" }
 ```
 
-  Written only by `/approve-cart`, and only after the assertion is verified. The raw assertion is kept so the approval can be re-verified later, the same as the mandate's `signature` (section 1).
+  Written only by `/approve-cart`, and only after the assertion is verified. The raw assertion is kept so the approval can be re-verified later, the same as the mandate's `signature` (section 1). `/approve-cart` refuses a cart whose verdict is `overall: fail` (`verdict_fail`): in confirm mode the user may approve a cart that passed or has `exception` rows, never one that failed a constraint they signed.
 - Every transition writes a log entry:
 
 ```json
@@ -177,36 +182,207 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
 
 ### Frontend ↔ Core
 
-**Who is calling.** Every request except `/health` and `/webhooks/stripe` carries `X-Demo-User: <user_id>`, set by the frontend's demo user switcher. A missing or unknown user is a 401. `user_id` is never read from a request body: `POST /intents` stamps it from the header, and the passkey routes use it. This picks a user; it does not prove who the user is (section 8, "Users"). Every `/intents/{id}` route answers only for a mandate whose `user_id` is the caller's; for anyone else's it returns 404, the same as a mandate that does not exist, so the response does not reveal that it exists. `GET /orders/{id}`, and any dispute route a user can call, follow the same rule for an order whose mandate is another user's, and `GET /orders` lists only orders whose mandate is the caller's. `/wallet`, `/wallet/topup` and `/wallet/demo-funds` act only on the caller's wallet. `/orders/{id}/ship` and `/orders/{id}/deliver` are demo simulator routes and stay open to any user (section 8, "Users"; D37).
+**Who is calling.** Every request except `/health` and `/webhooks/stripe` carries `X-Demo-User: <user_id>`, set by the frontend's demo user switcher. A missing or unknown user is a 401. `user_id` is never read from a request body: `POST /intents` stamps it from the header, and the passkey routes use it. This picks a user; it does not prove who the user is (section 8, "Users"). Every `/intents/{id}` route answers only for a mandate whose `user_id` is the caller's; for anyone else's it returns 404, the same as a mandate that does not exist, so the response does not reveal that it exists. `GET /orders/{id}`, and any dispute route a user can call, follow the same rule for an order whose mandate is another user's, and `GET /orders` lists only orders whose mandate is the caller's. `/wallet`, `/wallet/topup` and `/wallet/demo-funds` act only on the caller's wallet. `/orders/{id}/ship`, `/orders/{id}/deliver` and `/demo/variants/{variant_id}/price` are demo simulator routes and stay open to any user (section 8, "Users"; D37). The price route's answer lists only the runs it started for the caller's own mandates, so it reveals nothing of other users'.
 
 | Method | Path | Does |
 |---|---|---|
-| POST | `/intents` | `{raw_request, mode}` → mandate in `DRAFT` (Core calls `/parse`; Core sets `user_id` from the header and the default `expires_at` = `created_at` + 24 h) |
-| PATCH | `/intents/{id}` | edit `slots` / `max_total` / `seller_allowlist` / `expires_at` while `DRAFT` (1 to 3 slots; `seller_allowlist` is `null` for any seller or a non-empty set, and `[]` is a 422, section 1; Core sorts and dedupes set-valued fields, see Conventions). `expires_at` input, rendering and range as in section 1; out of range is a 422 with `expires_too_soon` or `expires_too_late`. Returns the mandate as stored |
-| POST | `/intents/{id}/register` | → `REGISTERED`; returns the WebAuthn request options: `challenge` (the raw 32-byte digest of section 1, base64url), `rpId`, `allowCredentials` (the user's passkeys, with `transports`), `userVerification: "required"`, `timeout`. Rejects with every failing reason, in this order: `unbounded` (no spending ceiling), then `expires_too_soon` or `expires_too_late` (section 1); the mandate stays `DRAFT`. An `expires_at` already passed moves it to `EXPIRED` (section 4) |
-| POST | `/intents/{id}/sign` | passkey assertion `{credential_id, authenticator_data, client_data_json, signature}` → `APPROVED`. Core recomputes the challenge from the stored mandate and runs the checks in section 8 ("Verification"); `credential_id` must belong to the mandate's `user_id` |
-| POST | `/intents/{id}/run` | starts the agent → check → (autonomous) checkout |
-| GET | `/intents/{id}/events` | live progress stream (server-sent events) for the agent screen. Read with `fetch`, which sends `X-Demo-User` like any other request; the browser's `EventSource` cannot, so it is not used, and there is no query parameter or cookie. D37's rule applies as for every `/intents/{id}` route: another user's mandate is a 404. Event format [open] |
-| GET | `/intents` | the mandates of the user in `X-Demo-User`, never another user's: `[mandate]`, each in the section 1 shape plus a read-only `expired` (no cart, verdict or log; those come from `GET /intents/{id}`), newest `created_at` first, no paging. `status` is as stored: a mandate whose `expires_at` has passed keeps its status until a transition moves it to `EXPIRED` (D16). `expired` is computed by Core on each read and never saved: `true` when `now >= expires_at` and `status` is `DRAFT`, `REGISTERED` or `APPROVED` (D22), otherwise `false`. The page shows it and does no time comparison of its own (D36) |
-| GET | `/intents/{id}` | mandate + latest cart + verdict + log. The mandate carries the same read-only `expired` as `GET /intents`: computed by Core on each read and never saved, `true` when `now >= expires_at` and `status` is `DRAFT`, `REGISTERED` or `APPROVED` (D22), otherwise `false`. The page shows it and does no time comparison of its own (D36). It also carries two fields, both always present and at most one non-null, rebuilt from stored data on each read (Core stores no challenge for mandates): `signing_options` when `status` is `REGISTERED`, so a reload can resume signing; `cart_approval_options` when the mandate is in confirm mode, `APPROVED`, and its latest cart has no approval record yet. Each holds the same fields `/register` returns (`challenge`, `rpId`, `allowCredentials`, `userVerification: "required"`, `timeout`). `signing_options.challenge` is the digest of section 1; `cart_approval_options.challenge` is the cart hash as the raw 32-byte digest, the value `/approve-cart` checks. Both are `null` when `expired` is `true` (D38) |
-| POST | `/intents/{id}/approve-cart` | confirm mode: verifies the passkey assertion over the cart hash, writes the approval record and `checkout_hash`, then runs checkout. Checks before writing: the mandate is in confirm mode and `APPROVED`; `credential_id` belongs to the mandate's `user_id` (any of the user's passkeys, not necessarily the one that signed the mandate); the challenge is the cart hash as the raw 32-byte digest, not the `"sha256:<hex>"` text; the assertion passes the checks in section 8 ("Verification"), including user verification. Accepts an idempotency key (D13) |
-| POST | `/intents/{id}/revoke` | revoke (rules in section 4). If `expires_at` has passed but the stored status hasn't caught up, returns 200 with the new status `EXPIRED`, not an error: no payment can happen, which is what the user wanted. Core persists and logs the move to `EXPIRED` with actor `platform_ops` (not `REVOKED` by the user, since time ran out first); the frontend shows "this request had already expired" |
-| GET | `/catalog/search` | `q, category, color, size, max_price` → products with variants |
-| GET | `/catalog/products/{id}` | one product: `{product_id, prod_name, category, detail_desc, seller_id, variants: [{variant_id, color, size, price}]}`, with every in-stock variant (`variants` is `[]` if none is in stock); stock is not exposed. An unknown `product_id` is a 404 |
-| GET | `/catalog/sellers` | `{sellers: [{seller_id, name}]}`: every seller, ordered by `seller_id` |
-| GET | `/catalog/options` | `{categories, colors, sizes}`, the values Core checks against: `categories` = D24's three in that order (`Trousers`, `T-shirt`, `Dress`); `colors` = every colour any variant has, in stock or not, sorted (the same list a colour 422 gives as `allowed`); `sizes` = `XS`, `S`, `M`, `L`, `XL` (D29) |
-| GET | `/wallet` | the caller's wallet: `{balance, escrow_held, entries}`. `balance` is the sum of `wallet:<caller>` entries; `escrow_held` is the sum of `amount` over the caller's orders whose `escrow` is `HELD` (section 6), 0 if none; `entries` are the caller's wallet-account entries in the section 6 entry shape. Both sums are computed on read, never stored (D12) |
-| POST | `/wallet/topup` | `{amount}` → Stripe `client_secret` |
-| POST | `/wallet/demo-funds` | demo only, always on: `{amount}` (integer cents, `1 <= amount <= 100000`, otherwise 422) → credits the caller's wallet from the `seed` account (section 6), no Stripe. Accepts the same idempotency key as `/approve-cart` (D13; header name [open]); without one, Core makes a fresh key, so a retried request credits twice. Returns the caller's wallet in the `GET /wallet` shape (D38) |
+| POST | `/intents` | `{raw_request, mode}` → 201, the mandate view in `DRAFT` (Core calls `/parse`; Core sets `user_id` from the header and the default `expires_at` = `created_at` + 24 h) |
+| POST | `/intents/parse` | `{raw_request: string, current: {slots, max_total} \| null}` → `{slots, max_total: int \| null, reply: string \| null}`. Stateless: Core calls `/parse` and writes nothing. `current` is the draft being edited, or `null`; `reply` is text for the chat, or `null` when the LLM service gives none. The frontend uses it for its multi-turn brief, then creates the mandate with `POST /intents` and sets the fields with `PATCH` |
+| PATCH | `/intents/{id}` | edit `slots` / `max_total` / `seller_allowlist` / `expires_at` while `DRAFT` (1 to 3 slots; `seller_allowlist` is `null` for any seller or a non-empty set, and `[]` is a 422, section 1; Core sorts and dedupes set-valued fields, see Conventions). `expires_at` input, rendering and range as in section 1; out of range is a 422 with `expires_too_soon` or `expires_too_late`. Returns the mandate view as stored. The frontend sends one slot; Core accepts 1 to 3 |
+| POST | `/intents/{id}/register` | → `REGISTERED`; returns the request options (below): `challenge` is the raw 32-byte digest of section 1, base64url, and `allowCredentials` lists the user's passkeys. Rejects with every failing reason, in this order: `unbounded` (no spending ceiling), then `expires_too_soon` or `expires_too_late` (section 1); the mandate stays `DRAFT`. An `expires_at` already passed moves it to `EXPIRED` (section 4) |
+| POST | `/intents/{id}/sign` | passkey assertion `{credential_id, authenticator_data, client_data_json, signature}` → `APPROVED`. Core recomputes the challenge from the stored mandate and runs the checks in section 8 ("Verification"); `credential_id` must belong to the mandate's `user_id`. Returns the mandate view, `APPROVED` |
+| POST | `/intents/{id}/run` | starts a run (section 4, "Runs and watching") on an `APPROVED` mandate, including a watching one → 202 `{intent_id: string, run_id: string}`. Core inserts the run and returns at once; progress is on the events stream and in `GET /intents/{id}` (D15). Takes no idempotency key: a second `/run` while a run is in progress is 409 `run_in_progress`; one after it ended starts a new run, which replaces the latest cart |
+| GET | `/intents/{id}/events` | live progress stream (server-sent events) for the agent screen; format in "Events stream" below. Read with `fetch`, which sends `X-Demo-User` like any other request; the browser's `EventSource` cannot, so it is not used, and there is no query parameter or cookie. D37's rule applies as for every `/intents/{id}` route: another user's mandate is a 404 |
+| GET | `/intents` | the mandates of the user in `X-Demo-User`, never another user's: `[mandate]`, each in the section 1 shape plus a read-only `expired` and `watching` (the mandate view, below; no cart, verdict or log; those come from `GET /intents/{id}`), newest `created_at` first, no paging. `status` is as stored: a mandate whose `expires_at` has passed keeps its status until a transition moves it to `EXPIRED` (D16). `expired` is computed by Core on each read and never saved: `true` when `now >= expires_at` and `status` is `DRAFT`, `REGISTERED` or `APPROVED` (D22), otherwise `false`. The page shows it and does no time comparison of its own (D36) |
+| GET | `/intents/{id}` | the intent detail (below): the mandate view, its latest cart, that cart's verdict, the log, the latest run and its steps, the order ID, and the two options fields. The mandate carries the same read-only `expired` as `GET /intents`: computed by Core on each read and never saved, `true` when `now >= expires_at` and `status` is `DRAFT`, `REGISTERED` or `APPROVED` (D22), otherwise `false`. The page shows it and does no time comparison of its own (D36). The detail also carries two fields, both always present and at most one non-null, rebuilt from stored data on each read (Core stores no challenge for mandates): `signing_options` when `status` is `REGISTERED`, so a reload can resume signing; `cart_approval_options` when the mandate is in confirm mode, `APPROVED`, and its latest cart has no approval record yet and a verdict that is not `fail`. Each holds the same fields `/register` returns (`challenge`, `rpId`, `allowCredentials`, `userVerification: "required"`, `timeout`). `signing_options.challenge` is the digest of section 1; `cart_approval_options.challenge` is the cart hash as the raw 32-byte digest, the value `/approve-cart` checks. Both are `null` when `expired` is `true` (D38) |
+| POST | `/intents/{id}/approve-cart` | confirm mode: verifies the passkey assertion over the cart hash, writes the approval record and `checkout_hash`, then runs checkout. Checks before writing: the mandate is in confirm mode and `APPROVED`; `credential_id` belongs to the mandate's `user_id` (any of the user's passkeys, not necessarily the one that signed the mandate); the challenge is the cart hash as the raw 32-byte digest, not the `"sha256:<hex>"` text; the assertion passes the checks in section 8 ("Verification"), including user verification. Refuses a cart whose verdict is `fail` (`verdict_fail`, section 4), and one whose price or stock changed since the check (`cart_changed`, D14). Takes `Idempotency-Key` (below). → 200 `{intent_id: string, status: "FULFILLING", order_id: string}` |
+| POST | `/intents/{id}/revoke` | revoke (rules in section 4). If `expires_at` has passed but the stored status hasn't caught up, returns 200 with the new status `EXPIRED`, not an error: no payment can happen, which is what the user wanted. Core persists and logs the move to `EXPIRED` with actor `platform_ops` (not `REVOKED` by the user, since time ran out first); the frontend shows "this request had already expired". Returns the mandate view with its new status |
+| GET | `/catalog/search` | `q, category, color, size, max_price` → `{products: [product]}` (product below), every product with only its matching in-stock variants. Rules: at most 20 products, by relevance (`ts_rank`) when `q` is given, then by `product_id`; variants by `variant_id`; no paging. Every given filter holds on the same variant. `max_price` is inclusive and at least 0. A blank or whitespace-only value is no filter. An unknown parameter is a 422. `category` and `color` are exact, case-sensitive catalog values: a `category` outside `Trousers`, `T-shirt`, `Dress` is a validation 422; a `color` no variant has is a 422 `unknown_value` with `field` and `allowed`. A `size` outside `XS`–`XL` matches nothing. `q` is English full-text over `prod_name` and `detail_desc`, every word required |
+| GET | `/catalog/products/{id}` | one product (the product shape below), with every in-stock variant (`variants` is `[]` if none is in stock); stock is not exposed. An unknown `product_id` is a 404 |
+| GET | `/catalog/sellers` | `{sellers: [{seller_id: string, name: string}]}`: every seller, ordered by `seller_id` |
+| GET | `/catalog/options` | `{categories: [string], colors: [string], sizes: [string]}`, the values Core checks against: `categories` = D24's three in that order (`Trousers`, `T-shirt`, `Dress`); `colors` = every colour any variant has, in stock or not, sorted (the same list a colour 422 gives as `allowed`); `sizes` = `XS`, `S`, `M`, `L`, `XL` (D29) |
+| GET | `/wallet` | the caller's wallet: `{balance, escrow_held, entries}`. `balance` is the sum of `wallet:<caller>` entries; `escrow_held` is the sum of `amount` over the caller's orders whose `escrow` is `HELD` (section 6), 0 if none; `entries` are the caller's wallet-account entries in the wallet shape below, newest first. Both sums are computed on read, never stored (D12) |
+| POST | `/wallet/topup` | `{amount}` (integer cents, at least 1) → `{client_secret: string}`. The wallet is credited only by the verified webhook, never by this call |
+| POST | `/wallet/demo-funds` | demo only, always on: `{amount}` (integer cents, `1 <= amount <= 100000`, otherwise 422) → credits the caller's wallet from the `seed` account (section 6), no Stripe. Takes `Idempotency-Key` (below); without one, Core makes a fresh key, so a retried request credits twice. Returns the caller's wallet in the `GET /wallet` shape (D38) |
 | POST | `/webhooks/stripe` | Stripe only; signature-checked, duplicate-safe |
 | GET | `/orders` | the orders whose mandate's `user_id` is the caller's, never another user's (D37): `{orders: [order view]}` (section 6), newest `created_at` first, no paging |
 | GET | `/orders/{id}` | the order view (section 6) plus the paid cart's `verdict` (section 3) and the mandate's `log` (section 4) |
-| POST | `/orders/{id}/ship` | demo simulator: mark shipped |
-| POST | `/orders/{id}/deliver` | demo simulator: `{matches: bool}` → release or dispute |
+| POST | `/orders/{id}/ship` | demo simulator: sets `shipped_at` → 200, the order view |
+| POST | `/orders/{id}/deliver` | demo simulator: `{matches: bool}`, only after shipping. `true` releases escrow and ends the mandate `COMPLETED`, or `COMPLETED_WITH_EXCEPTIONS` if the paid cart had `exception` rows; `false` refunds and ends it `FAILED` → 200, the order view |
+| POST | `/demo/variants/{variant_id}/price` | demo control for the price trigger: `{price}` (integer cents, `1 <= price <= 1000000`, else 422) sets the variant's price. A drop starts runs for watching mandates (section 4); a rise starts none → 200 `{variant_id: string, product_id: string, previous_price: int, price: int, runs_started: [{intent_id: string, run_id: string}]}`, `runs_started` listing only the caller's mandates. Open to any user |
 | POST | `/passkeys/register/begin` | → WebAuthn creation options: `rp` (`id`, `name`), `user` (`id`, `name`, `displayName`), `challenge` (32 random bytes, base64url), `pubKeyCredParams` (ES256, RS256), `excludeCredentials`, `authenticatorSelection.userVerification: "required"`, `attestation: "none"`, `timeout`. Core stores the challenge for the user: single use, valid 5 minutes. Refused with `already_enrolled` if the user already has a passkey (section 8, "Users") |
-| POST | `/passkeys/register/finish` | the browser's registration response (`id`, `rawId`, `response.clientDataJSON`, `response.attestationObject`, `response.transports`, `type`) → 201 `{credential_id, created_at}`. Verified with `py_webauthn`: type `webauthn.create`, the stored challenge (unused and unexpired), the origin and RP ID hash as in section 8, and the user-present and user-verified flags. Reasons: `challenge_expired`, `verification_failed`, `uv_required`, `credential_exists` |
-| GET | `/passkeys` | the user's passkeys: `[{credential_id, transports, created_at}]`, for `allowCredentials` in `/approve-cart` |
+| POST | `/passkeys/register/finish` | the browser's registration response (`id`, `rawId`, `response.clientDataJSON`, `response.attestationObject`, `response.transports`, `type`) → 201 `{credential_id: string, created_at: string}`. Verified with `py_webauthn`: type `webauthn.create`, the stored challenge (unused and unexpired), the origin and RP ID hash as in section 8, and the user-present and user-verified flags. Reasons: `challenge_expired`, `verification_failed`, `uv_required`, `credential_exists` |
+| GET | `/passkeys` | the user's passkeys: `[{credential_id: string, transports: [string] \| null, created_at: string}]`, for `allowCredentials` |
 | GET | `/health` | runs `SELECT 1` against Core's database. Reachable: 200 `{"status": "ok", "database": "reachable"}`. Unreachable: 503 `{"status": "error", "database": "unreachable"}`, within about 3 s (connect timeout and pool wait are both 3 s). No auth, no business data |
+
+#### Response shapes
+
+Every field shown is always present, except one whose name ends in `?`, which may be left out. `| null` marks a field that may be `null`. `int` is an integer, times are strings in the Conventions format, and amounts are cents.
+
+**Error.** Every refusal Core decides:
+
+```
+{ "detail": { "reasons": [string], "field?": string, "allowed?": [string] } }
+```
+
+`reasons` is always a list, with every failing reason where a route says so (`/register`), otherwise one. `field` and `allowed` appear only with `unknown_value`. A body or query that fails FastAPI's validation is a 422 in FastAPI's default shape, `{"detail": [{"loc": [string | int], "msg": string, "type": string}]}`; the page tells the two apart by whether `detail` is a list. Status codes: 401 missing or unknown `X-Demo-User`; 404 not found, or another user's (D37); 409 the mandate, order or key is in a state that refuses the request; 422 the request's content is refused; 503 the LLM service or Stripe is unreachable.
+
+**Mandate view** (`POST /intents`, `PATCH`, `/sign`, `/revoke`, `GET /intents`, and `mandate` in the detail):
+
+```
+{ "intent_id": string, "user_id": string, "raw_request": string,
+  "mode": "autonomous" | "confirm",
+  "slots": [ { "id": string,
+               "hard": { "category": string | null, "color": [string] | null, "size": string | null,
+                         "max_price": int | null, "qty": int },
+               "soft": [ { "id": string, "text": string } ] } ],
+  "max_total": int | null, "seller_allowlist": [string] | null, "expires_at": string,
+  "status": "DRAFT" | "REGISTERED" | "APPROVED" | "FULFILLING" | "COMPLETED"
+          | "COMPLETED_WITH_EXCEPTIONS" | "FAILED" | "REVOKED" | "EXPIRED",
+  "signature": { "credential_id": string, "authenticator_data": string,
+                 "client_data_json": string, "signature": string } | null,
+  "checkout_hash": string | null, "created_at": string,
+  "expired": bool, "watching": bool }
+```
+
+`expired` is as in `GET /intents`. `watching` is `true` when `status` is `APPROVED`, `expired` is `false`, and the latest run ended `no_match` (section 4), otherwise `false`. Both are computed on each read and never saved. `signature` is `null` until `APPROVED`.
+
+**Intent detail** (`GET /intents/{id}`):
+
+```
+{ "mandate": mandate view,
+  "latest_cart": cart | null,
+  "verdict": verdict | null,
+  "log": [log entry],
+  "latest_run": run | null,
+  "run_events": [run step],
+  "order_id": string | null,
+  "signing_options": request options | null,
+  "cart_approval_options": request options | null }
+```
+
+`latest_cart` is section 2's cart, and `verdict` is section 3's verdict of that cart (`null` until it is checked). `log` is section 4's entries, oldest first. `run_events` is the latest run's steps in order, `[]` if there is no run. `order_id` is the order of the paid cart, `null` before checkout.
+
+**Run:**
+
+```
+{ "run_id": string, "trigger": "user" | "price_drop",
+  "state": "running" | "completed" | "failed",
+  "outcome": "checked_out" | "awaiting_approval" | "blocked" | "no_match"
+           | "checkout_failed" | "stopped" | null,
+  "reason": string | null, "started_at": string, "ended_at": string | null }
+```
+
+`outcome` is set when `state` is `completed`, otherwise `null`. `reason` is `insufficient_funds` or `cart_changed` for `checkout_failed`, `expired` or `revoked` for `stopped`, `llm_unavailable` or `internal_error` for `failed`, otherwise `null`.
+
+**Run step** (one agent step, accepted or rejected):
+
+```
+{ "run_id": string, "step": int, "proposal": object, "accepted": bool,
+  "rejections": [object], "results": [product], "at": string }
+```
+
+`step` counts from 1. `proposal` is the agent's proposal as received (section 5, "Core ↔ LLM service"). It is untrusted model output: show its `kind` and `rationale` as text only. `rejections` is `[]` for an accepted step, otherwise the pick-rejection entries or `{"code": "unknown_kind"}`. `results` is the products an accepted search returned, `[]` otherwise.
+
+**Request options** (`/register`, `signing_options`, `cart_approval_options`):
+
+```
+{ "challenge": string, "rpId": string,
+  "allowCredentials": [ { "type": "public-key", "id": string, "transports?": [string] } ],
+  "userVerification": "required", "timeout": int }
+```
+
+A passkey whose stored `transports` is `null` (`GET /passkeys`) appears in `allowCredentials` with `transports` left out, which WebAuthn allows; it is never sent as `null` or `[]`.
+
+**Creation options** (`/passkeys/register/begin`):
+
+```
+{ "rp": { "id": string, "name": string },
+  "user": { "id": string, "name": string, "displayName": string },
+  "challenge": string,
+  "pubKeyCredParams": [ { "type": "public-key", "alg": int } ],
+  "excludeCredentials": [ { "type": "public-key", "id": string, "transports?": [string] } ],
+  "authenticatorSelection": { "userVerification": "required" },
+  "attestation": "none", "timeout": int }
+```
+
+Binary values (`challenge`, `user.id`, credential `id`) are base64url. `transports` in `excludeCredentials` follows the same rule as in `allowCredentials`. `alg` is `-7` (ES256) and `-257` (RS256).
+
+**Product** (`/catalog/search`, `/catalog/products/{id}`):
+
+```
+{ "product_id": string, "prod_name": string, "category": string, "detail_desc": string,
+  "seller_id": string,
+  "variants": [ { "variant_id": string, "color": string, "size": string, "price": int } ] }
+```
+
+**Wallet** (`GET /wallet`, `/wallet/demo-funds`):
+
+```
+{ "balance": int, "escrow_held": int,
+  "entries": [ { "entry_id": int, "account": string, "amount": int, "ref": int,
+                 "kind": "credit" | "seed" | "hold" | "release" | "refund",
+                 "order_id": string | null, "at": string } ] }
+```
+
+**Order view** (section 6; `GET /orders`, `/ship`, `/deliver`):
+
+```
+{ "order_id": string, "intent_id": string, "cart_hash": string, "amount": int,
+  "escrow": "HELD" | "RELEASED" | "REFUNDED",
+  "shipped_at": string | null, "delivered_at": string | null, "created_at": string,
+  "status": mandate status, "mode": "autonomous" | "confirm",
+  "seller_id": string, "seller_name": string,
+  "items": [ { "slot": string, "product_id": string, "variant_id": string, "prod_name": string,
+               "category": string, "color": string, "size": string, "qty": int,
+               "unit_price": int, "image_url": string | null } ] }
+```
+
+`GET /orders/{id}` adds `"verdict": verdict` and `"log": [log entry]`.
+
+#### Errors
+
+Every route except `/health` and `/webhooks/stripe` can answer 401 `unknown_user`. Every route can answer FastAPI's validation 422. Every `{id}` route and `/catalog/products/{id}` can answer 404 `not_found`. On top of those:
+
+| Route | Status: reasons |
+|---|---|
+| `POST /intents`, `POST /intents/parse` | 503: `llm_unavailable` |
+| `PATCH /intents/{id}` | 409: `not_draft`, `expired`. 422: `expires_too_soon`, `expires_too_late`, `unknown_value` (a `color` or `size` outside the catalog) |
+| `POST /intents/{id}/register` | 409: `not_allowed`, `terminal_state`, `expired`. 422: every failing one of `unbounded`, `expires_too_soon`, `expires_too_late`, in that order |
+| `POST /intents/{id}/sign` | 409: `not_allowed`, `terminal_state`, `expired`. 422: `verification_failed`, `uv_required`, `wrong_user`, `sign_count_regressed` |
+| `POST /intents/{id}/run` | 409: `run_in_progress`, `not_allowed`, `terminal_state`, `expired` |
+| `POST /intents/{id}/approve-cart` | 409: `not_allowed` (not confirm mode or not `APPROVED`), `terminal_state`, `expired`, `no_cart`, `verdict_fail`, `cart_changed`, `insufficient_funds`, `idempotency_key_reused`. 422: `verification_failed`, `uv_required`, `wrong_user`, `sign_count_regressed` |
+| `POST /intents/{id}/revoke` | 409: `terminal_state`, `already_shipped` |
+| `GET /catalog/search` | 422: `unknown_value` (`color`) |
+| `POST /wallet/topup` | 503: `stripe_unavailable` |
+| `POST /wallet/demo-funds` | 409: `idempotency_key_reused` |
+| `POST /orders/{id}/ship` | 409: `already_shipped`, `not_held` |
+| `POST /orders/{id}/deliver` | 409: `not_shipped`, `not_held` |
+| `POST /demo/variants/{variant_id}/price` | (only the common ones) |
+| `POST /passkeys/register/begin` | 409: `already_enrolled` |
+| `POST /passkeys/register/finish` | 409: `credential_exists`. 422: `challenge_expired`, `verification_failed`, `uv_required` |
+
+409 `expired` means the request found `expires_at` passed and Core has moved the mandate to `EXPIRED` (D16); `/revoke` is the exception and returns 200 (above). `not_held` means the order's escrow is already released or refunded.
+
+#### Idempotency
+
+`/approve-cart` and `/wallet/demo-funds` take an `Idempotency-Key` header: 1 to 255 printable ASCII characters, scoped to the caller. The frontend sends a fresh UUID per user action, and the same one on a retry. A repeat with the same key and the same request returns the first response (status and body) and does nothing again; the same key with a different request is 409 `idempotency_key_reused`. Without the header Core makes a fresh key, so a retry runs again: `/approve-cart` then fails on state (409 `not_allowed`), and `/wallet/demo-funds` credits twice. `/run` takes no key (see its row).
+
+#### Events stream
+
+`GET /intents/{id}/events` sends `text/event-stream`. Every event has an `id:` line, an `event:` line and one `data:` line of JSON. The `id` is a decimal integer that increases across all of the mandate's runs.
+
+| Event | When | `data` |
+|---|---|---|
+| `run.started` | a run begins | `{run_id: string, intent_id: string, trigger: "user" \| "price_drop", at: string}` |
+| `agent.step` | an agent step is logged, accepted or rejected | a run step (above) |
+| `check.done` | the cart is priced and checked | `{run_id: string, cart_hash: string, overall: "pass" \| "fail" \| "exception", at: string}` |
+| `run.completed` | the run ended with an outcome | `{run_id: string, outcome: string, reason: string \| null, status: mandate status, order_id: string \| null, at: string}` |
+| `run.failed` | the run stopped on an error | `{run_id: string, reason: "llm_unavailable" \| "internal_error", at: string}` |
+
+- **On connect**, Core sends every stored event of the mandate whose `id` is greater than the `Last-Event-ID` header. Without that header, or with one that is not a decimal integer, it sends every event of the latest run. Then it sends new events as they happen. Events are stored with the run (D15), so a dropped connection loses nothing.
+- **Closing.** The stream stays open while a run is in progress or the mandate is watching, with a comment line `: keep-alive` every 15 s. Core closes it once neither holds: after a run's `run.completed` or `run.failed`, unless the mandate is left watching. A watching mandate's stream carries the next run's events when a price drop starts one.
+- **After a drop**, the page reconnects with `Last-Event-ID`, or reads `GET /intents/{id}`, whose `latest_run` and `run_events` hold the same facts. A dropped stream never means a failed payment, and the page never re-sends `/run` or `/approve-cart` because of one.
 
 The OpenAPI spec FastAPI generates is the source of truth once code exists; this table is the plan it must match. The frontend generates its TypeScript types from it.
 
@@ -239,8 +415,8 @@ An agent-step proposal is one of exactly two kinds:
   6. `mixed_sellers`: the items' variants come from more than one seller. One entry, naming the sellers as a set.
 
   Entries are `{"code": ..., "item": <position in the pick, from 0>}`, `{"code": ..., "slot": "slot2"}` or `{"code": "mixed_sellers", "sellers": [...]}`. Within one code, item entries follow the item's position in the pick and slot entries follow the slot's position in the mandate.
-- Any other `kind` is not executed; Core logs it as rejected and asks again.
-- At most 12 steps. Rejected picks and rejected kinds count as steps. If no accepted `pick` arrives, the run fails, and Core logs the last rejection reasons so the user sees why.
+- Any other `kind` is not executed; Core logs it as rejected with `{"code": "unknown_kind"}` and asks again.
+- At most 12 steps. Rejected picks and rejected kinds count as steps. If no accepted `pick` arrives, the run ends with outcome `no_match` and the mandate stays `APPROVED` and watches for a price drop (section 4). Core logs the last rejection reasons so the user sees why.
 
 ## 6. Order and ledger
 
@@ -251,18 +427,18 @@ An agent-step proposal is one of exactly two kinds:
 
 - `escrow`: `HELD` → `RELEASED` (to the seller) | `REFUNDED` (to the buyer's wallet).
 - `created_at` is the checkout time.
-- **Order view** (`GET /orders`, `GET /orders/{id}`): the order above plus `status` and `mode` (from its mandate, `status` as stored), `seller_id`, `seller_name`, and `items: [{slot, product_id, variant_id, prod_name, color, size, qty, unit_price, image_url}]`, one per cart item in cart order, as they were at checkout. `image_url` is `null` until catalog images are imported. The view never changes when the catalog does (D38).
+- **Order view** (`GET /orders`, `GET /orders/{id}`): the order above plus `status` and `mode` (from its mandate, `status` as stored), `seller_id`, `seller_name`, and `items: [{slot, product_id, variant_id, prod_name, category, color, size, qty, unit_price, image_url}]`, one per cart item in cart order, as they were at checkout. `image_url` is `null` until catalog images are imported. The view never changes when the catalog does (D38).
 
 ```json
 { "order_id": "ord_51", "intent_id": "int_7f3a", "cart_hash": "sha256:9c1e...", "amount": 4999,
   "escrow": "HELD", "shipped_at": null, "delivered_at": null, "created_at": "2026-10-10T08:02:12Z",
   "status": "FULFILLING", "mode": "autonomous", "seller_id": "sel_03", "seller_name": "...",
   "items": [ { "slot": "slot1", "product_id": "prd_0525500", "variant_id": "var_0525500003_M",
-               "prod_name": "...", "color": "Dark Blue", "size": "M", "qty": 1, "unit_price": 4999,
+               "prod_name": "...", "category": "Trousers", "color": "Dark Blue", "size": "M", "qty": 1, "unit_price": 4999,
                "image_url": null } ] }
 ```
 
-- The ledger is append-only. Each entry is `{entry_id, account, amount, ref, at}`, and balances are sums. Accounts: `wallet:<usr>`, `escrow`, `seller:<sel>`, `stripe_in`, `seed`. A Stripe top-up is `stripe_in → wallet`; a demo top-up (`/wallet/demo-funds`) is `seed → wallet`; checkout is `wallet → escrow`; release is `escrow → seller`; refund is `escrow → wallet`. Stripe top-ups and demo top-ups share one idempotency-key space: replaying a key with a different kind, wallet or amount is refused (`idempotency_key_reused`). Every transfer's two entries sum to 0, so all entries sum to 0, with `stripe_in` and `seed` carrying the negative side.
+- The ledger is append-only. Each entry is `{entry_id, account, amount, ref, at}`, and balances are sums. `ref` is the transfer the entry belongs to; each transfer has a `kind` (`credit` for a Stripe top-up, `seed`, `hold`, `release`, `refund`) and, for the last three, an `order_id`. `GET /wallet` returns both with each entry (section 5). Accounts: `wallet:<usr>`, `escrow`, `seller:<sel>`, `stripe_in`, `seed`. A Stripe top-up is `stripe_in → wallet`; a demo top-up (`/wallet/demo-funds`) is `seed → wallet`; checkout is `wallet → escrow`; release is `escrow → seller`; refund is `escrow → wallet`. Stripe top-ups and demo top-ups share one idempotency-key space: replaying a key with a different kind, wallet or amount is refused (`idempotency_key_reused`). Every transfer's two entries sum to 0, so all entries sum to 0, with `stripe_in` and `seed` carrying the negative side.
 
 ## 7. Traps and eval cases
 
@@ -301,6 +477,8 @@ What Core stores for each registered passkey. Only Core sees this record; the fr
 
 ## Open before the freeze
 
+**The freeze is Wed 2026-10-21.** From then, what the frontend sees (routes, request and response fields, mandate states, error statuses and reasons) changes only by addition: a new optional field at most, never a rename, a removal, or a change of type or meaning (D39). Every item still [open] below is not frontend-facing: Core-to-LLM shapes, data generation and the demo laptop setup.
+
 - [done] Auth: a demo user switcher (`X-Demo-User`); the passkey is for signing, not login (section 5, section 8, D27).
 - [done] Size set: H&M has no sizes; the generated layer gives Trousers, T-shirt and Dress one set, `XS`, `S`, `M`, `L`, `XL`, and `hard.size` must be one of them (section 1, D29).
 - [cut] C8's size half: a height/weight size chart. The user picks a size from `XS`–`XL` directly; `/parse` does not convert height or weight (D32).
@@ -317,5 +495,14 @@ What Core stores for each registered passkey. Only Core sees this record; the fr
 - [done] Passkey user verification: required everywhere (section 8, D27).
 - [done] Where `user_id` comes from: the `X-Demo-User` header, never a request body (section 5, D27).
 - [done] How the events stream names its user: the frontend reads it with `fetch`, which carries `X-Demo-User`; `EventSource` is not used, so no query parameter or cookie. D37's ownership rule applies to it like any `/intents/{id}` route (section 5, D38).
-- [open] Events format for `GET /intents/{id}/events`: event names, IDs, run ID, payloads, done and failed events, reconnect with `Last-Event-ID`.
+- [done] Events stream: five named events with JSON payloads, a per-mandate counter as event ID, replay after `Last-Event-ID`, keep-alive, and closing rules (section 5, "Events stream", D39).
+- [done] Price trigger: a run with no match leaves the mandate `APPROVED` and watching; a price drop re-runs it; it still expires at `expires_at`; the demo control is `POST /demo/variants/{variant_id}/price` (sections 4 and 5, D39).
+- [done] Idempotency header: `Idempotency-Key` on `/approve-cart` and `/wallet/demo-funds`; `/run` takes none and refuses a second run while one is in progress (section 5, D39).
+- [done] Every frontend-facing route has a typed response and its errors, with one error body (section 5, "Response shapes" and "Errors", D39).
+- [done] Intent detail wrapper, with the latest run and its steps (section 5, D39).
+- [done] The frontend sends the slots format with one slot; there is no separate one-item body (section 5, D39).
+- [done] `POST /intents/parse` for the frontend's multi-turn brief, stateless (section 5, D39).
+- [done] Confirm mode cannot approve a cart whose check failed (section 4, D39).
+- [done] Catalog search results, from the catalog search proposal (C15; section 5, D39).
+- [done] A ceiling below 1 and an `expires_at` outside the years 1000–9999 are 422s on write (C17, C18; section 1, D39).
 - [open] Tested 2026-10-14: the LLM container connects to `host.docker.internal:5434` (the `db` name does not resolve from it). The database login is the compose default, so the route is usable. Core's port 8000 is likely reachable the same way (untested). Fix before the demo, in `compose.yaml`: a generated database password kept out of the repo, and no published database or Core ports on the demo laptop (D34).

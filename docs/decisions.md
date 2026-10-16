@@ -256,3 +256,34 @@ Superseded by D34 (2026-10-14).
 **Rejected.** A seeding setting (balances appear without a trace of who asked). Crediting demo funds from `stripe_in` (history would claim Stripe paid). A setting that turns demo funds off (the frontend would need to discover it, and forgetting it breaks the demo this route protects). A query parameter or cookie for the stream (a second identity path to secure, when `fetch` already sends the header). A challenge table for mandates (state with nothing to check against). The bare order on the list (one extra call per row just to draw it). The verdict and log on every list row (no list screen shows them).
 **Demo limit.** Anyone at the switcher can add demo funds to the user they picked. Until the idempotency header is named, a demo-funds request without a key gets a fresh one from Core, so a retried request credits twice.
 **Revisit if.** The app is used by people other than the team, or Stripe becomes the only way money may enter.
+
+## D39. Contract freeze for the frontend: price trigger, events stream, response shapes, error body [decided 2026-10-17; refines D15, D25, D33, D37, D38]
+
+**Decision.** From Wed 2026-10-21, what the frontend sees in contracts.md changes only by addition: a new optional field at most. Core-to-LLM shapes and Core's internals stay open. Before that, every gap the frontend depends on is closed:
+
+- **Price trigger.** A run that reaches the 12-step cap with no accepted pick (outcome `no_match`) leaves the mandate `APPROVED` and *watching*: a read-only `watching` flag computed on read, like `expired`. When a variant's price drops, Core starts a run for every watching mandate with a slot of that category whose `max_price` is `null` or at least the new price. In the demo only `POST /demo/variants/{variant_id}/price` changes prices. A watching mandate still expires at `expires_at`.
+- **Events stream.** It has five events (`run.started`, `agent.step`, `check.done`, `run.completed`, `run.failed`) with JSON payloads. Event IDs are a per-mandate counter, `Last-Event-ID` replays after it, and a keep-alive comment comes every 15 s. Core closes the stream when no run is in progress and the mandate is not watching.
+- **Idempotency.** The header is `Idempotency-Key`, on `/approve-cart` and `/wallet/demo-funds`. `/run` takes none and refuses a second run while one is in progress.
+- **Shapes.** Every frontend-facing route has a typed response and listed errors. Every refusal Core decides uses one error body, `{"detail": {"reasons": [...]}}`. `GET /intents/{id}` is `{mandate, latest_cart, verdict, log, latest_run, run_events, order_id, signing_options, cart_approval_options}`. `/run` answers 202 `{intent_id, run_id}`, `/approve-cart` answers `{intent_id, status, order_id}`, and `/ship` and `/deliver` answer the order view.
+- **Other gaps found against the frontend's code.** The frontend sends the slots format with one slot. `POST /intents/parse` is added, stateless. `seller_allowlist` is a verdict row. Confirm mode cannot approve a cart whose check failed (`verdict_fail`). Catalog search results follow C15. Ceilings below 1 (C17) and an `expires_at` outside the years 1000–9999 (C18) are 422s. Order items carry `category`, and wallet entries carry `kind` and `order_id`.
+
+Contracts sections 1 and 3 to 6, and "Open before the freeze".
+
+**Why.** The frontend is final on Oct 24, and three days of building against a contract that is still moving would mean rework after the deadline. So everything it reads is fixed first, and after that only additions are allowed, which no built page can break.
+- **Watching.** A flag on `APPROVED` rather than a new status adds no transition and leaves the checkout gate, expiry and revoke as they are. Each of those is a place where a bug could let money move. Today's code already leaves a no-match mandate `APPROVED` (lifecycle.py allows FAILED only from FULFILLING).
+- **Re-runs.** Only price drops re-run, and only for a slot that could now match, so a demo price change does not start runs that cannot succeed.
+- **Stream and runs.** Stored events (D15) make replay one query, and the detail carries the same facts, so a dropped stream never needs a second payment attempt. `/run` needs no key because a repeated run moves no money, and the state check refuses an overlapping one.
+- **Failed carts.** Refusing to approve one keeps the hard constraints the user signed binding in both modes.
+- **Error body.** One body with a list of reasons fits `/register`'s every-failing-reason rule and every single-reason route.
+
+**Rejected.**
+- A `WATCHING` status: more lifecycle rows, and a gate change, for something a flag shows.
+- Re-running on every price change.
+- A generic progress event with no payload: the stream could never carry data later without breaking the freeze rule.
+- A key on `/run`.
+- Empty 204 responses.
+- A one-item wire body next to slots: a second input shape to validate and sign.
+- Approving a failed cart and ending it `COMPLETED_WITH_EXCEPTIONS`: it lets one tap override a signed hard constraint.
+- Leaving `/intents/parse` out: it would force a rework of the frontend's entry flow just before its deadline.
+
+**Revisit if.** Real price feeds replace the demo control: re-runs then need a rate limit. Or a frontend change after the freeze cannot be made by addition: that needs a team decision and a new entry.

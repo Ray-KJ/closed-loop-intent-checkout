@@ -21,7 +21,9 @@ Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while bu
 - The generated layer adds a size chart per product type (height and weight ranges to XS-XL). `/parse` turns "170/70" into a size and shows it in the mandate ("size M, from 170 cm / 70 kg"), so the user signs the size, not the measurements.
 **Affects.** contracts.md §1 (`hard.size`), the generated layer, `/parse` (LLM owner), the open size item in "Open before the freeze".
 
-## C15. Catalog search results [draft]
+## C15. Catalog search results [accepted]
+
+Moved into contracts §5 and D39 (2026-10-17).
 
 **Gap.** §5 gives `/catalog/search` (and the agent's `search` proposal) its five inputs, `q, category, color, size, max_price`, and nothing else. It does not say: the output shape; how many results come back; whether out-of-stock variants appear; whether `max_price` is inclusive; what a blank value means; what happens to an unknown parameter; or what happens to a `category` or `color` outside the catalog vocabulary.
 **Proposal.** What Core builds on `core/catalog-search`:
@@ -47,7 +49,9 @@ Moved into contracts §6 and D38 (2026-10-16).
 - D12's invariant restated as "all balances sum to total top-ups plus total seeds". In signed form, which Core tests: every transfer's two entries sum to 0, so all entries together sum to 0, with `stripe_in` and `seed` carrying the negative side.
 **Affects.** contracts.md §6, decisions D12.
 
-## C17. A zero or negative ceiling [draft]
+## C17. A zero or negative ceiling [accepted]
+
+Moved into contracts §1 and D39 (2026-10-17).
 
 **Gap.** §1 counts any non-null `max_total` or `max_price` as a spending ceiling, so a mandate with `max_total: 0` or `-1` passes the `unbounded` check, registers and can be signed, yet no cart can fill it. It fails closed (every price is positive, so no money can move under it), but the user signs a mandate that can never be used, and nothing tells them why.
 **Proposal.**
@@ -56,7 +60,9 @@ Moved into contracts §6 and D38 (2026-10-16).
 - Core changes no code for this until the team adopts it; today such a mandate registers.
 **Affects.** contracts.md §1 (`max_total`, `hard.max_price`), `PATCH /intents/{id}`, `POST /intents`.
 
-## C18. An expires_at outside the years 1000 to 9999 [draft]
+## C18. An expires_at outside the years 1000 to 9999 [accepted]
+
+Moved into contracts §1 and D39 (2026-10-17).
 
 **Gap.** Contracts §1 "Input" names a missing offset and `null` as a 422, but not a time that has no four-digit-year UTC form. `9999-12-31T23:30:00-01:00` is past 9999 once moved to UTC, `0001-01-01T00:30:00+01:00` is before year 1, and `0999-12-31T23:59:59Z` can't be written as the signed form's `YYYY`. Each raised a bare error from `edit_draft`, so a route would have answered 500.
 **Proposal.**
