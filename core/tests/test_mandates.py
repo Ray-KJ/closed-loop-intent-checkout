@@ -1,4 +1,5 @@
-"""Mandates: create, register and pick checks (D13, D16, D25, D26, contracts §1, §4, §5).
+"""Mandates: create, edit, register and pick checks (D13, D16, D25, D26, D28, D29, D31, D37,
+contracts §1, §4, §5).
 
 The pick tests are pure and run with Postgres stopped. Database tests use autocommit
 connections (CONNECT_KWARGS), as the routes will. Every database test either uses a fresh
@@ -28,6 +29,7 @@ from core.mandates import (
     Slot,
     check_pick,
     create_mandate,
+    edit_draft,
     register_mandate,
 )
 
@@ -54,6 +56,10 @@ def conn(connect):
 
 def _marker() -> str:
     return f"marker {uuid4().hex}"
+
+
+def _user() -> str:
+    return "usr_" + secrets.token_hex(8)
 
 
 def _at(text: str) -> datetime:
@@ -206,11 +212,11 @@ def test_unbounded_mandate_rejected_at_register(conn):
 
     error = None
     try:
-        register_mandate(conn, intent_id)
+        register_mandate(conn, intent_id, user_id="usr_01")
     except MandateRejected as e:
         error = e
     assert error is not None, "unbounded mandate was registered"
-    assert error.reason == Reason.UNBOUNDED
+    assert error.reasons == [Reason.UNBOUNDED]
     assert _column(conn, intent_id, "status") == "DRAFT"
 
 
@@ -224,7 +230,7 @@ def test_expired_draft_is_persisted_as_expired_at_register(conn):
     error = None
     try:
         # The exact instant counts as expired (contracts §4, C9).
-        register_mandate(conn, intent_id, now=deadline)
+        register_mandate(conn, intent_id, user_id="usr_01", now=deadline)
     except TransitionRejected as e:
         error = e
     assert error is not None, "expired mandate was registered"
@@ -338,7 +344,9 @@ def test_joggers_challenge_matches_pinned_vector(conn):
     expires_at = _column(conn, "int_7f3a", "expires_at")
     assert expires_at == "2026-10-11T08:00:00Z", "expires_at is not created_at + 24 h"
 
-    challenge = register_mandate(conn, "int_7f3a", now=_at("2026-10-10T08:00:01Z"))
+    challenge = register_mandate(
+        conn, "int_7f3a", user_id="usr_01", now=_at("2026-10-10T08:00:01Z")
+    )
 
     assert len(challenge) == 32, "challenge is not a raw 32-byte digest"
     assert challenge == bytes.fromhex(
@@ -365,7 +373,9 @@ def test_outfit_challenge_matches_pinned_vector(conn):
     expires_at = _column(conn, "int_8b21", "expires_at")
     assert expires_at == "2026-10-11T09:00:00Z", "expires_at is not created_at + 24 h"
 
-    challenge = register_mandate(conn, "int_8b21", now=_at("2026-10-10T09:00:01Z"))
+    challenge = register_mandate(
+        conn, "int_8b21", user_id="usr_01", now=_at("2026-10-10T09:00:01Z")
+    )
 
     assert len(challenge) == 32, "challenge is not a raw 32-byte digest"
     assert challenge == bytes.fromhex(
@@ -392,7 +402,7 @@ def _base_slots() -> list[dict]:
     ]
 
 
-def _assert_rejected(conn, slots: list[dict], case: str, phrase: str) -> None:
+def _assert_rejected(conn, slots: list[dict], case: str, phrase: str, **fields) -> None:
     base = _marker()
     _create(conn, _base_slots(), base)
     assert _rows(conn, base) == 1
@@ -400,7 +410,7 @@ def _assert_rejected(conn, slots: list[dict], case: str, phrase: str) -> None:
     changed = _marker()
     error = None
     try:
-        _create(conn, slots, changed)
+        _create(conn, slots, changed, **fields)
     except ValidationError as e:
         error = e
     assert error is not None, f"{case} was accepted"
@@ -454,7 +464,7 @@ def test_register_unknown_intent_raises_not_found(conn):
 
     error = None
     try:
-        register_mandate(conn, intent_id)
+        register_mandate(conn, intent_id, user_id=_user())
     except MandateNotFound as e:
         error = e
     assert error is not None, "unknown intent_id did not raise MandateNotFound"
@@ -468,12 +478,12 @@ def test_second_register_rejected_without_writes(conn):
     intent_id = _create(conn, [_slot("slot1")], marker)
     assert _rows_with(conn, intent_id, marker) == 1
     assert _column(conn, intent_id, "status") == "DRAFT"
-    register_mandate(conn, intent_id)
+    register_mandate(conn, intent_id, user_id="usr_01")
 
     error = None
     try:
         # REGISTERED -> REGISTERED is not a §4 move; the default clock is 24 h from expiry.
-        register_mandate(conn, intent_id)
+        register_mandate(conn, intent_id, user_id="usr_01")
     except TransitionRejected as e:
         error = e
     assert error is not None, "second register was not rejected"
@@ -497,9 +507,257 @@ def test_register_with_naive_now_raises_type_error(conn):
 
     error = None
     try:
-        register_mandate(conn, intent_id, now=datetime(2026, 10, 10, 8, 0, 1))
+        register_mandate(conn, intent_id, user_id="usr_01", now=datetime(2026, 10, 10, 8, 0, 1))
     except TypeError as e:
         error = e
     assert error is not None, "naive now was accepted"
     assert _column(conn, intent_id, "status") == "DRAFT", "status changed on a naive now"
     assert _log_reasons(conn, intent_id) == ["created"], "naive now wrote a log row"
+
+
+# --- revision 3: size set and empty allowlist (rejected by create_mandate) ---
+
+
+def test_unknown_size_rejected(conn):
+    slots = _base_slots()
+    # Lower case, so a case-folding check fails too (D29).
+    slots[1]["hard"]["size"] = "m"
+    _assert_rejected(conn, slots, "unknown size", "size must be one of XS, S, M, L, XL")
+
+
+def test_empty_seller_allowlist_rejected(conn):
+    _assert_rejected(
+        conn,
+        _base_slots(),
+        "empty seller_allowlist",
+        "seller_allowlist must not be empty",
+        seller_allowlist=[],
+    )
+
+
+# --- revision 3: register reports every reason and answers only its own user ---
+
+T = _at("2026-10-10T08:00:00Z")
+
+
+def test_register_expiry_too_soon_rejected(conn):
+    marker = _marker()
+    intent_id = _create(conn, [_slot("slot1")], marker, now=T)
+    assert _rows_with(conn, intent_id, marker) == 1
+    assert _column(conn, intent_id, "status") == "DRAFT"
+    assert _column(conn, intent_id, "expires_at") == "2026-10-11T08:00:00Z"
+
+    error = None
+    try:
+        # 59 min 59 s before expiry: one second inside the minimum.
+        register_mandate(conn, intent_id, user_id="usr_01", now=_at("2026-10-11T07:00:01Z"))
+    except MandateRejected as e:
+        error = e
+    assert error is not None, "expires_too_soon mandate was registered"
+    assert error.reasons == [Reason.EXPIRES_TOO_SOON], "register rejected for the wrong reason"
+    assert _column(conn, intent_id, "status") == "DRAFT" and _log_reasons(conn, intent_id) == [
+        "created"
+    ], "rejected register wrote a change"
+
+
+def test_register_reports_every_reason_in_fixed_order(conn):
+    marker = _marker()
+    slots = [_slot("slot1", max_price=6000), _slot("slot2", max_price=None)]
+    intent_id = _create(conn, slots, marker, max_total=None, now=T)
+    assert _rows_with(conn, intent_id, marker) == 1
+
+    error = None
+    try:
+        register_mandate(conn, intent_id, user_id="usr_01", now=_at("2026-10-11T07:00:01Z"))
+    except MandateRejected as e:
+        error = e
+    assert error is not None, "unbounded, expiring mandate was registered"
+    assert error.reasons == [Reason.UNBOUNDED, Reason.EXPIRES_TOO_SOON], (
+        "register reasons not all reported in fixed order"
+    )
+    assert _column(conn, intent_id, "status") == "DRAFT"
+
+
+def test_register_other_users_mandate_raises_not_found(conn):
+    owner, other = _user(), _user()
+    marker = _marker()
+    intent_id = _create(conn, [_slot("slot1")], marker, user_id=owner)
+    assert _rows_with(conn, intent_id, marker) == 1
+    assert _column(conn, intent_id, "user_id") == owner
+    assert _column(conn, intent_id, "status") == "DRAFT"
+
+    error = None
+    try:
+        register_mandate(conn, intent_id, user_id=other)
+    except MandateNotFound as e:
+        error = e
+    assert error is not None, "another user's mandate was registered"
+    assert _column(conn, intent_id, "status") == "DRAFT" and _log_reasons(conn, intent_id) == [
+        "created"
+    ], "register wrote a change for another user"
+    # The refusal is about the user, not the mandate.
+    challenge = register_mandate(conn, intent_id, user_id=owner)
+    assert len(challenge) == 32, "owner could not register their own mandate"
+
+
+# --- revision 3: edit_draft (expires_at and seller_allowlist while DRAFT) ---
+
+
+def _draft(conn, **fields) -> tuple[str, str]:
+    """A bounded one-slot DRAFT created at T for a fresh user; returns (intent_id, user)."""
+    user = _user()
+    marker = _marker()
+    intent_id = _create(conn, [_slot("slot1")], marker, user_id=user, now=T, **fields)
+    assert _rows_with(conn, intent_id, marker) == 1
+    return intent_id, user
+
+
+def test_edit_expires_at_stored_in_signed_form(conn):
+    intent_id, user = _draft(conn)
+    changes = {"expires_at": "2026-10-12T18:00:00.900+08:00"}
+    edit_draft(conn, intent_id, user_id=user, changes=changes, now=T)
+    assert _column(conn, intent_id, "expires_at") == "2026-10-12T10:00:00Z", (
+        "expires_at is not stored in the signed form"
+    )
+    assert _log_reasons(conn, intent_id) == ["created"], "an edit wrote a log row"
+
+
+def test_edit_expires_at_without_offset_rejected(conn):
+    intent_id, user = _draft(conn)
+
+    error = None
+    try:
+        # Two days ahead, so it is in range whatever the machine's local time zone.
+        changes = {"expires_at": "2026-10-12T10:00:00"}
+        edit_draft(conn, intent_id, user_id=user, changes=changes, now=T)
+    except ValidationError as e:
+        error = e
+    assert error is not None, "expires_at without an offset was accepted"
+    assert "expires_at needs an offset" in str(error)
+    assert _column(conn, intent_id, "expires_at") == "2026-10-11T08:00:00Z"
+
+
+def test_edit_expires_at_too_soon_rejected(conn):
+    intent_id, user = _draft(conn)
+    edit_draft(conn, intent_id, user_id=user, changes={"expires_at": "2026-10-10T09:00:00Z"}, now=T)
+    assert _column(conn, intent_id, "expires_at") == "2026-10-10T09:00:00Z", (
+        "expires_at of exactly 1 hour was not stored"
+    )
+
+    error = None
+    try:
+        changes = {"expires_at": "2026-10-10T08:59:59Z"}
+        edit_draft(conn, intent_id, user_id=user, changes=changes, now=T)
+    except MandateRejected as e:
+        error = e
+    assert error is not None, "expires_at under 1 hour was accepted"
+    assert error.reasons == [Reason.EXPIRES_TOO_SOON]
+    assert _column(conn, intent_id, "expires_at") == "2026-10-10T09:00:00Z"
+
+
+def test_edit_expires_at_too_late_rejected(conn):
+    intent_id, user = _draft(conn)
+    edit_draft(conn, intent_id, user_id=user, changes={"expires_at": "2026-11-09T08:00:00Z"}, now=T)
+    assert _column(conn, intent_id, "expires_at") == "2026-11-09T08:00:00Z", (
+        "expires_at of exactly 30 days was not stored"
+    )
+
+    error = None
+    try:
+        changes = {"expires_at": "2026-11-09T08:00:01Z"}
+        edit_draft(conn, intent_id, user_id=user, changes=changes, now=T)
+    except MandateRejected as e:
+        error = e
+    assert error is not None, "expires_at past 30 days was accepted"
+    assert error.reasons == [Reason.EXPIRES_TOO_LATE]
+    assert _column(conn, intent_id, "expires_at") == "2026-11-09T08:00:00Z"
+
+
+def test_edit_seller_allowlist_sorted_and_deduped(conn):
+    intent_id, user = _draft(conn, seller_allowlist=None)
+    changes = {"seller_allowlist": ["sel_07", "sel_03", "sel_07"]}
+    edit_draft(conn, intent_id, user_id=user, changes=changes, now=T)
+    assert _column(conn, intent_id, "seller_allowlist") == ["sel_03", "sel_07"], (
+        "seller_allowlist is not sorted on edit"
+    )
+
+
+def test_edit_seller_allowlist_to_null_stores_sql_null(conn):
+    intent_id, user = _draft(conn, seller_allowlist=["sel_03"])
+    assert _column(conn, intent_id, "seller_allowlist") == ["sel_03"]
+    edit_draft(conn, intent_id, user_id=user, changes={"seller_allowlist": None}, now=T)
+    # JSON null also reads back as None through psycopg, so ask SQL, which tells them apart.
+    query = "SELECT seller_allowlist IS NULL FROM mandates WHERE intent_id = %s"
+    assert conn.execute(query, [intent_id]).fetchone()[0] is True, (
+        "null seller_allowlist is not stored as SQL null"
+    )
+
+
+def test_edit_empty_seller_allowlist_rejected(conn):
+    intent_id, user = _draft(conn, seller_allowlist=["sel_03"])
+
+    error = None
+    try:
+        edit_draft(conn, intent_id, user_id=user, changes={"seller_allowlist": []}, now=T)
+    except ValidationError as e:
+        error = e
+    assert error is not None, "empty seller_allowlist was accepted on edit"
+    assert "seller_allowlist must not be empty" in str(error)
+    assert _column(conn, intent_id, "seller_allowlist") == ["sel_03"]
+
+
+def test_edit_registered_mandate_rejected(conn):
+    intent_id, user = _draft(conn)
+    register_mandate(conn, intent_id, user_id=user, now=_at("2026-10-10T08:00:01Z"))
+
+    error = None
+    try:
+        changes = {"expires_at": "2026-10-10T20:00:00Z"}
+        edit_draft(conn, intent_id, user_id=user, changes=changes, now=_at("2026-10-10T08:00:02Z"))
+    except MandateRejected as e:
+        error = e
+    # A signed field changed after register would make the challenge differ from the row.
+    assert error is not None, "REGISTERED mandate was edited"
+    assert error.reasons == [Reason.NOT_DRAFT]
+    assert _column(conn, intent_id, "expires_at") == "2026-10-11T08:00:00Z"
+    assert _column(conn, intent_id, "status") == "REGISTERED"
+
+
+def test_edit_expired_draft_is_persisted_as_expired(conn):
+    intent_id, user = _draft(conn)
+
+    error = None
+    try:
+        # At the stored expiry instant; the new value is in range of that `now`.
+        changes = {"expires_at": "2026-10-13T08:00:00Z"}
+        edit_draft(conn, intent_id, user_id=user, changes=changes, now=_at("2026-10-11T08:00:00Z"))
+    except TransitionRejected as e:
+        error = e
+    assert error is not None, "expired draft was edited"
+    assert error.reason == lifecycle.Reason.EXPIRED
+    # Read back after the edit's transaction has ended: a move rolled back by a raise inside
+    # the transaction reads as DRAFT here.
+    assert _column(conn, intent_id, "status") == "EXPIRED", "EXPIRED move was not persisted on edit"
+    assert _column(conn, intent_id, "expires_at") == "2026-10-11T08:00:00Z"
+    logged = conn.execute(
+        "SELECT reason, from_status, actor FROM mandate_log WHERE intent_id = %s ORDER BY log_id",
+        [intent_id],
+    ).fetchall()
+    assert logged == [("created", None, "user"), ("expired", "DRAFT", "platform_ops")]
+
+
+def test_edit_other_users_mandate_raises_not_found(conn):
+    intent_id, owner = _draft(conn)
+    changes = {"expires_at": "2026-10-12T08:00:00Z"}
+
+    error = None
+    try:
+        edit_draft(conn, intent_id, user_id=_user(), changes=changes, now=T)
+    except MandateNotFound as e:
+        error = e
+    assert error is not None, "another user's mandate was edited"
+    assert _column(conn, intent_id, "expires_at") == "2026-10-11T08:00:00Z"
+    edit_draft(conn, intent_id, user_id=owner, changes=changes, now=T)
+    assert _column(conn, intent_id, "expires_at") == "2026-10-12T08:00:00Z", (
+        "owner could not edit their own mandate"
+    )

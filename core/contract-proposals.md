@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C17.
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C18.
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -44,3 +44,12 @@ Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while bu
 - Seeds and top-ups share one idempotency-key space; replaying a key with a different kind, wallet or amount is refused (`idempotency_key_reused`).
 - D12's invariant restated as "all balances sum to total top-ups plus total seeds". In signed form, which Core tests: every transfer's two entries sum to 0, so all entries together sum to 0, with `stripe_in` and `seed` carrying the negative side.
 **Affects.** contracts.md §6, decisions D12.
+
+## C17. A zero or negative ceiling [draft]
+
+**Gap.** §1 counts any non-null `max_total` or `max_price` as a spending ceiling, so a mandate with `max_total: 0` or `-1` passes the `unbounded` check, registers and can be signed, yet no cart can fill it. It fails closed (every price is positive, so no money can move under it), but the user signs a mandate that can never be used, and nothing tells them why.
+**Proposal.**
+- Reject `max_total < 1` and `hard.max_price < 1` on write as a 422, like an empty `color` list (D31's reasoning: a bad value is refused where it is written).
+- Do not report it as `unbounded` at register: that would mislabel a mandate that does have a ceiling, and give the frontend a reason the contract doesn't list.
+- Core changes no code for this until the team adopts it; today such a mandate registers.
+**Affects.** contracts.md §1 (`max_total`, `hard.max_price`), `PATCH /intents/{id}`, `POST /intents`.

@@ -1,4 +1,4 @@
-"""Mandates: create a DRAFT, register it, and check an agent's pick against its slots.
+"""Mandates: create a DRAFT, edit it, register it, and check an agent's pick against its slots.
 
 A mandate holds 1 to 3 slots, each with its own `hard` and `soft`, plus a mandate-level
 `max_total` (D25, contracts §1). The models validate every client-shaped input and sort
@@ -7,11 +7,15 @@ every write, so two lists with the same members sign the same (D26). A bad input
 pydantic.ValidationError before anything is written.
 
 create_mandate stores a DRAFT whose `expires_at` Core sets to `created_at` + 24 h; a draft
-may be unbounded. register_mandate locks the row, moves it DRAFT -> REGISTERED through
-lifecycle.check_transition (D13, D16), refuses an unbounded mandate, and returns the
+may be unbounded. edit_draft changes a DRAFT's `expires_at` and `seller_allowlist` (D28,
+D35); a new expiry must lie in `now + 1 h <= expires_at <= now + 30 d`. register_mandate
+locks the row, moves it DRAFT -> REGISTERED through lifecycle.check_transition (D13, D16),
+refuses it with every failing reason (`unbounded`, then the expiry range), and returns the
 passkey challenge: the raw 32-byte sha256 over the canonical signed fields (contracts
-Conventions "Hashes", §1 "What gets signed"). check_pick is pure: it returns every failing
-reason of a pick in the contract's fixed order (§5 "Core <-> LLM service").
+Conventions "Hashes", §1 "What gets signed"). Both answer only to the mandate's own user:
+another user's mandate is not found, the same as a missing one (D37). check_pick is pure:
+it returns every failing reason of a pick in the contract's fixed order (§5 "Core <-> LLM
+service").
 
 Lines marked `# rule:` are each guarded by a deletion test.
 """
@@ -22,19 +26,30 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Literal, TypedDict
 
 from psycopg import Connection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    TypeAdapter,
+    field_validator,
+    with_config,
+)
 
+from core import lifecycle
 from core.canonical import canonical_json
 from core.db import require_transaction
 from core.lifecycle import Move, TransitionRejected, check_transition
 
 # Strict: a signed value is never coerced (True, 1.0 and "1" are not the integer 1).
 _MODEL_CONFIG = ConfigDict(extra="forbid", strict=True)
+
+# One size set for every category (D29).
+_SIZES = frozenset({"XS", "S", "M", "L", "XL"})
 
 # The passkey challenge covers these and nothing else (contracts §1 "What gets signed").
 _SIGNED_FIELDS = (
@@ -88,6 +103,13 @@ class Hard(BaseModel):
             raise ValueError("qty must be at least 1")
         return qty
 
+    @field_validator("size")
+    @classmethod
+    def _size(cls, size: str | None) -> str | None:
+        if size is not None and size not in _SIZES:  # rule: size_in_set
+            raise ValueError("size must be one of XS, S, M, L, XL")
+        return size
+
     @field_validator("color")
     @classmethod
     def _color(cls, color: list[str] | None) -> list[str] | None:
@@ -120,6 +142,26 @@ class PickItem(BaseModel):
     qty: int
 
 
+def _allowlist(sellers: list[str] | None) -> list[str] | None:
+    """`null` means any seller; a list is a non-empty set (D31). Shared by create and edit."""
+    if sellers == []:  # rule: allowlist_not_empty
+        raise ValueError("seller_allowlist must not be empty")
+    sellers = sorted(set(sellers)) if sellers is not None else None  # rule: allowlist_set
+    return sellers
+
+
+def _signed_expiry(text: str) -> str:
+    """An RFC 3339 time with an offset, in the signed form: UTC, whole seconds, literal Z."""
+    moment = datetime.fromisoformat(text)
+    if moment.utcoffset() is None:  # rule: expires_at_has_offset
+        raise ValueError("expires_at needs an offset")
+    moment = moment.astimezone(UTC)  # rule: expires_at_to_utc
+    return _format_time(moment.replace(microsecond=0))
+
+
+_Allowlist = Annotated[list[str] | None, AfterValidator(_allowlist)]
+
+
 class _Draft(BaseModel):
     """The client-shaped fields of create_mandate, validated together."""
 
@@ -128,7 +170,7 @@ class _Draft(BaseModel):
     mode: Literal["autonomous", "confirm"]
     slots: list[Slot]
     max_total: int | None
-    seller_allowlist: list[str] | None
+    seller_allowlist: _Allowlist
 
     @field_validator("slots")
     @classmethod
@@ -141,30 +183,40 @@ class _Draft(BaseModel):
             raise ValueError("duplicate slot id")
         return slots
 
-    @field_validator("seller_allowlist")
-    @classmethod
-    def _allowlist(cls, sellers: list[str] | None) -> list[str] | None:
-        sellers = sorted(set(sellers)) if sellers is not None else None  # rule: allowlist_set
-        return sellers
+
+@with_config(_MODEL_CONFIG)
+class _Changes(TypedDict, total=False):
+    """The client-shaped changes of edit_draft, like a PATCH body: a key left out is
+    unchanged, and any other key is refused."""
+
+    expires_at: Annotated[str, AfterValidator(_signed_expiry)]
+    seller_allowlist: _Allowlist
+
+
+_CHANGES = TypeAdapter(_Changes)
 
 
 class Reason(StrEnum):
     """Why a mandate was refused."""
 
     UNBOUNDED = "unbounded"
+    EXPIRES_TOO_SOON = "expires_too_soon"
+    EXPIRES_TOO_LATE = "expires_too_late"
+    NOT_DRAFT = "not_draft"
 
 
 class MandateRejected(Exception):
-    """The mandate may not be registered. Deliberately not a ValueError, so a programming
-    error is never caught as a rejection (as with CheckoutRejected)."""
+    """The mandate may not be registered or edited; `reasons` lists every failing reason in
+    the order found. Deliberately not a ValueError, so a programming error is never caught
+    as a rejection (as with CheckoutRejected)."""
 
-    def __init__(self, reason: Reason) -> None:
-        super().__init__(reason.value)
-        self.reason = reason
+    def __init__(self, reasons: list[Reason]) -> None:
+        super().__init__(", ".join(reason.value for reason in reasons))
+        self.reasons = list(reasons)
 
 
 class MandateNotFound(LookupError):
-    """No mandate has this intent_id."""
+    """No mandate has this intent_id, or it belongs to another user (D37)."""
 
 
 def create_mandate(
@@ -221,22 +273,64 @@ def create_mandate(
     return intent_id
 
 
-def register_mandate(conn: Connection, intent_id: str, *, now: datetime | None = None) -> bytes:
+def edit_draft(
+    conn: Connection,
+    intent_id: str,
+    *,
+    user_id: str,
+    changes: dict,
+    now: datetime | None = None,
+) -> None:
+    """Change a DRAFT's `expires_at` and `seller_allowlist`; no log entry (not a status change).
+
+    `changes` is client-shaped, like a PATCH body: the keys `expires_at` (an RFC 3339 time
+    with an offset, stored in the signed form) and `seller_allowlist` (`null` or a non-empty
+    list, stored as a sorted set); a key left out is unchanged.
+
+    Raises TypeError for a `now` without a timezone and pydantic.ValidationError for changes
+    that do not fit, both before any read. Raises MandateNotFound for a missing mandate or
+    another user's, MandateRejected([NOT_DRAFT]) if it is not a DRAFT, and
+    MandateRejected(reasons) for a new expiry out of range; nothing is written in those
+    cases. If the stored expiry has passed, the draft is not edited: its move to EXPIRED is
+    committed, then TransitionRejected(EXPIRED) is raised (D16, D28).
+    """
+    if now is None:
+        now = datetime.now(UTC)
+    if not isinstance(now, datetime) or now.utcoffset() is None:
+        raise TypeError(f"now must be a timezone-aware datetime, got {now!r}")
+    edit = _CHANGES.validate_python(changes)
+    with conn.transaction():
+        # The status and expiry checks read this locked row (D13).
+        row = _lock_own(conn, intent_id, user_id)
+        if row["status"] != "DRAFT":  # rule: edit_only_draft
+            raise MandateRejected([Reason.NOT_DRAFT])
+        expiry = _expiry_move(row, now)
+        if expiry is None:
+            _apply_edit(conn, intent_id, edit, now)
+            return
+        _record_move(conn, intent_id, expiry, "expired", now)  # rule: persist_expiry_on_edit
+    # Raised outside the block, so the EXPIRED move above is committed, not rolled back.
+    raise TransitionRejected(lifecycle.Reason.EXPIRED, expiry)
+
+
+def register_mandate(
+    conn: Connection, intent_id: str, *, user_id: str, now: datetime | None = None
+) -> bytes:
     """Move the mandate DRAFT -> REGISTERED and return the raw 32-byte passkey challenge.
 
-    Raises MandateNotFound if there is no such mandate, MandateRejected(UNBOUNDED) if it
-    has no spending ceiling, and TransitionRejected if the lifecycle refuses the move;
-    nothing is written in those cases, except that an expired mandate's move to EXPIRED
-    is committed before the TransitionRejected is raised (D16). TypeError for a naive
-    `now` comes from check_transition.
+    Raises MandateNotFound if there is no such mandate or it belongs to another user (D37),
+    MandateRejected(reasons) with every failing reason in order (`unbounded` if it has no
+    spending ceiling, then `expires_too_soon` or `expires_too_late` if the stored expiry is
+    out of range), and TransitionRejected if the lifecycle refuses the move; nothing is
+    written in those cases, except that an expired mandate's move to EXPIRED is committed
+    before the TransitionRejected is raised (D16). TypeError for a naive `now` comes from
+    check_transition.
     """
     if now is None:
         now = datetime.now(UTC)
     with conn.transaction():
-        # The ceiling check and the challenge both read this locked row (D13).
-        row = conn.cursor(row_factory=dict_row).execute(_LOCK_MANDATE, [intent_id]).fetchone()
-        if row is None:
-            raise MandateNotFound(intent_id)
+        # The owner, ceiling and range checks and the challenge all read this locked row (D13).
+        row = _lock_own(conn, intent_id, user_id)
         try:
             move = check_transition(
                 row["status"], "REGISTERED", actor="user", expires_at=row["expires_at"], now=now
@@ -247,8 +341,12 @@ def register_mandate(conn: Connection, intent_id: str, *, now: datetime | None =
             expired = e
             _record_move(conn, intent_id, e.move, "expired", now)  # rule: persist_expiry
         else:
+            reasons: list[Reason] = []
             if _unbounded(row):  # rule: unbounded
-                raise MandateRejected(Reason.UNBOUNDED)
+                reasons.append(Reason.UNBOUNDED)
+            reasons.extend(_expiry_reasons(row["expires_at"], now))  # rule: range_at_register
+            if reasons:  # rule: reject_at_register
+                raise MandateRejected(reasons)
             _record_move(conn, intent_id, move, "registered", now)
             return _challenge(row)
     # Raised outside the block, so the EXPIRED move above is committed, not rolled back.
@@ -278,6 +376,63 @@ def check_pick(
 def _format_time(moment: datetime) -> str:
     """The signed time format: second precision, literal Z (contracts Conventions)."""
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_time(text: str) -> datetime:
+    """The inverse of _format_time, for a string Core wrote."""
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+
+
+def _expiry_reasons(expires_at: str, now: datetime) -> list[Reason]:
+    """The range `now + 1 h <= expires_at <= now + 30 d`, both bounds allowed (D28)."""
+    moment = _parse_time(expires_at)
+    reasons = []
+    if moment < now + timedelta(hours=1):  # rule: expires_too_soon
+        reasons.append(Reason.EXPIRES_TOO_SOON)
+    if moment > now + timedelta(days=30):  # rule: expires_too_late
+        reasons.append(Reason.EXPIRES_TOO_LATE)
+    return reasons
+
+
+def _lock_own(conn: Connection, intent_id: str, user_id: str) -> dict:
+    """Lock the mandate row; another user's mandate is not found, like a missing one (D37)."""
+    row = conn.cursor(row_factory=dict_row).execute(_LOCK_MANDATE, [intent_id]).fetchone()
+    if row is None:
+        raise MandateNotFound(intent_id)
+    if row["user_id"] != user_id:  # rule: owner_only
+        raise MandateNotFound(intent_id)
+    return row
+
+
+def _expiry_move(row: Mapping, now: datetime) -> Move | None:
+    """The move to EXPIRED if the stored expiry has passed, else None; lifecycle decides."""
+    try:
+        return check_transition(
+            row["status"], "EXPIRED", actor="platform_ops", expires_at=row["expires_at"], now=now
+        )
+    except TransitionRejected as e:
+        if e.reason != lifecycle.Reason.NOT_EXPIRED:
+            raise
+        return None
+
+
+def _apply_edit(conn: Connection, intent_id: str, edit: dict, now: datetime) -> None:
+    """Range-check a new expiry, then write only the fields the edit gives."""
+    new_expiry = edit.get("expires_at")
+    reasons: list[Reason] = []
+    reasons += _expiry_reasons(new_expiry, now) if new_expiry else []  # rule: range_at_edit
+    if reasons:  # rule: reject_at_edit
+        raise MandateRejected(reasons)
+    if "expires_at" in edit:
+        conn.execute(
+            "UPDATE mandates SET expires_at = %s WHERE intent_id = %s", [new_expiry, intent_id]
+        )
+    if "seller_allowlist" in edit:
+        sellers = edit["seller_allowlist"]
+        conn.execute(
+            "UPDATE mandates SET seller_allowlist = %s WHERE intent_id = %s",
+            [Jsonb(sellers) if sellers is not None else None, intent_id],
+        )
 
 
 def _record_move(conn: Connection, intent_id: str, move: Move, reason: str, at: datetime) -> None:
