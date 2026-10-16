@@ -36,7 +36,9 @@ Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while bu
 - `q` is English full-text over `prod_name` and `detail_desc`, every word required. A stop-word-only `q` matches nothing, and any word not in the text (such as "navy") empties the result, so the agent prompt should put colour, size and price in their own fields and use `q` only for listing words.
 **Affects.** contracts.md §5 (`search` proposal and `/catalog/search`), the agent prompt (LLM owner), the frontend search.
 
-## C16. A `seed` account for the demo balance [draft]
+## C16. A `seed` account for the demo balance [accepted]
+
+Moved into contracts §6 and D38 (2026-10-16).
 
 **Gap.** D11 makes a seeded wallet balance the demo fallback when Stripe is not used, but §6's account list (`wallet:<user_id>`, `escrow`, `seller:<seller_id>`, `stripe_in`) has no source for that money, and D12's invariant ("all balances sum to total top-ups") counts only Stripe top-ups. Booking seeds from `stripe_in` would make the dispute history show a demo seed as a Stripe top-up.
 **Proposal.** What Core builds on `core/payment`:
