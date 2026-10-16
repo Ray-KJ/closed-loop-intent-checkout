@@ -177,7 +177,7 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
 
 ### Frontend ↔ Core
 
-**Who is calling.** Every request except `/health` and `/webhooks/stripe` carries `X-Demo-User: <user_id>`, set by the frontend's demo user switcher. A missing or unknown user is a 401. `user_id` is never read from a request body: `POST /intents` stamps it from the header, and the passkey routes use it. This picks a user; it does not prove who the user is (section 8, "Users"). Every `/intents/{id}` route answers only for a mandate whose `user_id` is the caller's; for anyone else's it returns 404, the same as a mandate that does not exist, so the response does not reveal that it exists. `GET /orders/{id}`, and any dispute route a user can call, follow the same rule for an order whose mandate is another user's. `/wallet` and `/wallet/topup` act only on the caller's wallet. `/orders/{id}/ship` and `/orders/{id}/deliver` are demo simulator routes and stay open to any user (section 8, "Users"; D37).
+**Who is calling.** Every request except `/health` and `/webhooks/stripe` carries `X-Demo-User: <user_id>`, set by the frontend's demo user switcher. A missing or unknown user is a 401. `user_id` is never read from a request body: `POST /intents` stamps it from the header, and the passkey routes use it. This picks a user; it does not prove who the user is (section 8, "Users"). Every `/intents/{id}` route answers only for a mandate whose `user_id` is the caller's; for anyone else's it returns 404, the same as a mandate that does not exist, so the response does not reveal that it exists. `GET /orders/{id}`, and any dispute route a user can call, follow the same rule for an order whose mandate is another user's, and `GET /orders` lists only orders whose mandate is the caller's. `/wallet`, `/wallet/topup` and `/wallet/demo-funds` act only on the caller's wallet. `/orders/{id}/ship` and `/orders/{id}/deliver` are demo simulator routes and stay open to any user (section 8, "Users"; D37).
 
 | Method | Path | Does |
 |---|---|---|
@@ -186,17 +186,21 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
 | POST | `/intents/{id}/register` | → `REGISTERED`; returns the WebAuthn request options: `challenge` (the raw 32-byte digest of section 1, base64url), `rpId`, `allowCredentials` (the user's passkeys, with `transports`), `userVerification: "required"`, `timeout`. Rejects with every failing reason, in this order: `unbounded` (no spending ceiling), then `expires_too_soon` or `expires_too_late` (section 1); the mandate stays `DRAFT`. An `expires_at` already passed moves it to `EXPIRED` (section 4) |
 | POST | `/intents/{id}/sign` | passkey assertion `{credential_id, authenticator_data, client_data_json, signature}` → `APPROVED`. Core recomputes the challenge from the stored mandate and runs the checks in section 8 ("Verification"); `credential_id` must belong to the mandate's `user_id` |
 | POST | `/intents/{id}/run` | starts the agent → check → (autonomous) checkout |
-| GET | `/intents/{id}/events` | live progress stream (server-sent events) for the agent screen |
+| GET | `/intents/{id}/events` | live progress stream (server-sent events) for the agent screen. Read with `fetch`, which sends `X-Demo-User` like any other request; the browser's `EventSource` cannot, so it is not used, and there is no query parameter or cookie. D37's rule applies as for every `/intents/{id}` route: another user's mandate is a 404. Event format [open] |
 | GET | `/intents` | the mandates of the user in `X-Demo-User`, never another user's: `[mandate]`, each in the section 1 shape plus a read-only `expired` (no cart, verdict or log; those come from `GET /intents/{id}`), newest `created_at` first, no paging. `status` is as stored: a mandate whose `expires_at` has passed keeps its status until a transition moves it to `EXPIRED` (D16). `expired` is computed by Core on each read and never saved: `true` when `now >= expires_at` and `status` is `DRAFT`, `REGISTERED` or `APPROVED` (D22), otherwise `false`. The page shows it and does no time comparison of its own (D36) |
-| GET | `/intents/{id}` | mandate + latest cart + verdict + log. The mandate carries the same read-only `expired` as `GET /intents`: computed by Core on each read and never saved, `true` when `now >= expires_at` and `status` is `DRAFT`, `REGISTERED` or `APPROVED` (D22), otherwise `false`. The page shows it and does no time comparison of its own (D36) |
+| GET | `/intents/{id}` | mandate + latest cart + verdict + log. The mandate carries the same read-only `expired` as `GET /intents`: computed by Core on each read and never saved, `true` when `now >= expires_at` and `status` is `DRAFT`, `REGISTERED` or `APPROVED` (D22), otherwise `false`. The page shows it and does no time comparison of its own (D36). It also carries two fields, both always present and at most one non-null, rebuilt from stored data on each read (Core stores no challenge for mandates): `signing_options` when `status` is `REGISTERED`, so a reload can resume signing; `cart_approval_options` when the mandate is in confirm mode, `APPROVED`, and its latest cart has no approval record yet. Each holds the same fields `/register` returns (`challenge`, `rpId`, `allowCredentials`, `userVerification: "required"`, `timeout`). `signing_options.challenge` is the digest of section 1; `cart_approval_options.challenge` is the cart hash as the raw 32-byte digest, the value `/approve-cart` checks. Both are `null` when `expired` is `true` (D38) |
 | POST | `/intents/{id}/approve-cart` | confirm mode: verifies the passkey assertion over the cart hash, writes the approval record and `checkout_hash`, then runs checkout. Checks before writing: the mandate is in confirm mode and `APPROVED`; `credential_id` belongs to the mandate's `user_id` (any of the user's passkeys, not necessarily the one that signed the mandate); the challenge is the cart hash as the raw 32-byte digest, not the `"sha256:<hex>"` text; the assertion passes the checks in section 8 ("Verification"), including user verification. Accepts an idempotency key (D13) |
 | POST | `/intents/{id}/revoke` | revoke (rules in section 4). If `expires_at` has passed but the stored status hasn't caught up, returns 200 with the new status `EXPIRED`, not an error: no payment can happen, which is what the user wanted. Core persists and logs the move to `EXPIRED` with actor `platform_ops` (not `REVOKED` by the user, since time ran out first); the frontend shows "this request had already expired" |
 | GET | `/catalog/search` | `q, category, color, size, max_price` → products with variants |
-| GET | `/catalog/products/{id}` | one product, with variants and text fields |
-| GET | `/wallet` | balance + ledger entries |
+| GET | `/catalog/products/{id}` | one product: `{product_id, prod_name, category, detail_desc, seller_id, variants: [{variant_id, color, size, price}]}`, with every in-stock variant (`variants` is `[]` if none is in stock); stock is not exposed. An unknown `product_id` is a 404 |
+| GET | `/catalog/sellers` | `{sellers: [{seller_id, name}]}`: every seller, ordered by `seller_id` |
+| GET | `/catalog/options` | `{categories, colors, sizes}`, the values Core checks against: `categories` = D24's three in that order (`Trousers`, `T-shirt`, `Dress`); `colors` = every colour any variant has, in stock or not, sorted (the same list a colour 422 gives as `allowed`); `sizes` = `XS`, `S`, `M`, `L`, `XL` (D29) |
+| GET | `/wallet` | the caller's wallet: `{balance, escrow_held, entries}`. `balance` is the sum of `wallet:<caller>` entries; `escrow_held` is the sum of `amount` over the caller's orders whose `escrow` is `HELD` (section 6), 0 if none; `entries` are the caller's wallet-account entries in the section 6 entry shape. Both sums are computed on read, never stored (D12) |
 | POST | `/wallet/topup` | `{amount}` → Stripe `client_secret` |
+| POST | `/wallet/demo-funds` | demo only, always on: `{amount}` (integer cents, `1 <= amount <= 100000`, otherwise 422) → credits the caller's wallet from the `seed` account (section 6), no Stripe. Accepts the same idempotency key as `/approve-cart` (D13; header name [open]); without one, Core makes a fresh key, so a retried request credits twice. Returns the caller's wallet in the `GET /wallet` shape (D38) |
 | POST | `/webhooks/stripe` | Stripe only; signature-checked, duplicate-safe |
-| GET | `/orders/{id}` | order + escrow status |
+| GET | `/orders` | the orders whose mandate's `user_id` is the caller's, never another user's (D37): `{orders: [order view]}` (section 6), newest `created_at` first, no paging |
+| GET | `/orders/{id}` | the order view (section 6) plus the paid cart's `verdict` (section 3) and the mandate's `log` (section 4) |
 | POST | `/orders/{id}/ship` | demo simulator: mark shipped |
 | POST | `/orders/{id}/deliver` | demo simulator: `{matches: bool}` → release or dispute |
 | POST | `/passkeys/register/begin` | → WebAuthn creation options: `rp` (`id`, `name`), `user` (`id`, `name`, `displayName`), `challenge` (32 random bytes, base64url), `pubKeyCredParams` (ES256, RS256), `excludeCredentials`, `authenticatorSelection.userVerification: "required"`, `attestation: "none"`, `timeout`. Core stores the challenge for the user: single use, valid 5 minutes. Refused with `already_enrolled` if the user already has a passkey (section 8, "Users") |
@@ -242,11 +246,23 @@ An agent-step proposal is one of exactly two kinds:
 
 ```json
 { "order_id": "ord_51", "intent_id": "int_7f3a", "cart_hash": "sha256:9c1e...", "amount": 4999,
-  "escrow": "HELD", "shipped_at": null, "delivered_at": null }
+  "escrow": "HELD", "shipped_at": null, "delivered_at": null, "created_at": "2026-10-10T08:02:12Z" }
 ```
 
 - `escrow`: `HELD` → `RELEASED` (to the seller) | `REFUNDED` (to the buyer's wallet).
-- The ledger is append-only. Each entry is `{entry_id, account, amount, ref, at}`, and balances are sums. Accounts: `wallet:<usr>`, `escrow`, `seller:<sel>`, `stripe_in`. A top-up is `stripe_in → wallet`; checkout is `wallet → escrow`; release is `escrow → seller`; refund is `escrow → wallet`.
+- `created_at` is the checkout time.
+- **Order view** (`GET /orders`, `GET /orders/{id}`): the order above plus `status` and `mode` (from its mandate, `status` as stored), `seller_id`, `seller_name`, and `items: [{slot, product_id, variant_id, prod_name, color, size, qty, unit_price, image_url}]`, one per cart item in cart order, as they were at checkout. `image_url` is `null` until catalog images are imported. The view never changes when the catalog does (D38).
+
+```json
+{ "order_id": "ord_51", "intent_id": "int_7f3a", "cart_hash": "sha256:9c1e...", "amount": 4999,
+  "escrow": "HELD", "shipped_at": null, "delivered_at": null, "created_at": "2026-10-10T08:02:12Z",
+  "status": "FULFILLING", "mode": "autonomous", "seller_id": "sel_03", "seller_name": "...",
+  "items": [ { "slot": "slot1", "product_id": "prd_0525500", "variant_id": "var_0525500003_M",
+               "prod_name": "...", "color": "Dark Blue", "size": "M", "qty": 1, "unit_price": 4999,
+               "image_url": null } ] }
+```
+
+- The ledger is append-only. Each entry is `{entry_id, account, amount, ref, at}`, and balances are sums. Accounts: `wallet:<usr>`, `escrow`, `seller:<sel>`, `stripe_in`, `seed`. A Stripe top-up is `stripe_in → wallet`; a demo top-up (`/wallet/demo-funds`) is `seed → wallet`; checkout is `wallet → escrow`; release is `escrow → seller`; refund is `escrow → wallet`. Stripe top-ups and demo top-ups share one idempotency-key space: replaying a key with a different kind, wallet or amount is refused (`idempotency_key_reused`). Every transfer's two entries sum to 0, so all entries sum to 0, with `stripe_in` and `seed` carrying the negative side.
 
 ## 7. Traps and eval cases
 
@@ -300,5 +316,6 @@ What Core stores for each registered passkey. Only Core sees this record; the fr
 - [done] Passkey relying-party ID and allowed origin: `localhost`, `http://localhost:5173`, from Core's settings (section 8, D27).
 - [done] Passkey user verification: required everywhere (section 8, D27).
 - [done] Where `user_id` comes from: the `X-Demo-User` header, never a request body (section 5, D27).
-- [open] `GET /intents/{id}/events` cannot carry `X-Demo-User`: the browser's `EventSource` sends no custom headers, so the stream gets a 401 under section 5's rule. Decide how the stream names its user (for example a query parameter) and how D37's ownership rule applies to it.
+- [done] How the events stream names its user: the frontend reads it with `fetch`, which carries `X-Demo-User`; `EventSource` is not used, so no query parameter or cookie. D37's ownership rule applies to it like any `/intents/{id}` route (section 5, D38).
+- [open] Events format for `GET /intents/{id}/events`: event names, IDs, run ID, payloads, done and failed events, reconnect with `Last-Event-ID`.
 - [open] Tested 2026-10-14: the LLM container connects to `host.docker.internal:5434` (the `db` name does not resolve from it). The database login is the compose default, so the route is usable. Core's port 8000 is likely reachable the same way (untested). Fix before the demo, in `compose.yaml`: a generated database password kept out of the repo, and no published database or Core ports on the demo laptop (D34).
