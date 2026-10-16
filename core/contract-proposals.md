@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C18.
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C19.
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -55,3 +55,10 @@ Moved into contracts §6 and D38 (2026-10-16).
 - Do not report it as `unbounded` at register: that would mislabel a mandate that does have a ceiling, and give the frontend a reason the contract doesn't list.
 - Core changes no code for this until the team adopts it; today such a mandate registers.
 **Affects.** contracts.md §1 (`max_total`, `hard.max_price`), `PATCH /intents/{id}`, `POST /intents`.
+
+## C18. An expires_at outside the years 1000 to 9999 [draft]
+
+**Gap.** Contracts §1 "Input" names a missing offset and `null` as a 422, but not a time that has no four-digit-year UTC form. `9999-12-31T23:30:00-01:00` is past 9999 once moved to UTC, `0001-01-01T00:30:00+01:00` is before year 1, and `0999-12-31T23:59:59Z` can't be written as the signed form's `YYYY`. Each raised a bare error from `edit_draft`, so a route would have answered 500.
+**Proposal.**
+- Such a time is a 422 as invalid input, before any other check, with the detail "expires_at must lie in the years 1000 to 9999 in UTC". It is not `expires_too_late` or `expires_too_soon`: the value is malformed, and no `now` puts it in range.
+**Affects.** contracts.md §1 ("Input"), `PATCH /intents/{id}`.
