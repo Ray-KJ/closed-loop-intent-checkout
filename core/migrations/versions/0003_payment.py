@@ -81,11 +81,11 @@ def upgrade() -> None:
         """
     )
 
-    op.execute("ALTER TABLE ledger_transfers ADD CONSTRAINT ledger_transfers_idempotency_key_unique UNIQUE (idempotency_key)")  # noqa: E501  # rule: idempotency_key_unique
-    op.execute("CREATE UNIQUE INDEX escrow_holds_one_per_order ON escrow_holds (order_id)")  # noqa: E501  # rule: one_hold_index
-    op.execute("CREATE UNIQUE INDEX ledger_transfers_settle_once ON ledger_transfers (order_id) WHERE kind IN ('release', 'refund')")  # noqa: E501  # rule: settle_once_index
-    op.execute("CREATE TRIGGER ledger_entries_append_only BEFORE UPDATE OR DELETE ON ledger_entries FOR EACH ROW EXECUTE FUNCTION ledger_append_only()")  # noqa: E501  # rule: entries_append_only
-    op.execute("CREATE TRIGGER ledger_transfers_append_only BEFORE UPDATE OR DELETE ON ledger_transfers FOR EACH ROW EXECUTE FUNCTION ledger_append_only()")  # noqa: E501  # rule: transfers_append_only
+    op.execute("ALTER TABLE ledger_transfers ADD CONSTRAINT ledger_transfers_idempotency_key_unique UNIQUE (idempotency_key)")  # noqa: E501  # fmt: skip  # rule: idempotency_key_unique
+    op.execute("CREATE UNIQUE INDEX escrow_holds_one_per_order ON escrow_holds (order_id)")  # noqa: E501  # fmt: skip  # rule: one_hold_index
+    op.execute("CREATE UNIQUE INDEX ledger_transfers_settle_once ON ledger_transfers (order_id) WHERE kind IN ('release', 'refund')")  # noqa: E501  # fmt: skip  # rule: settle_once_index
+    op.execute("CREATE TRIGGER ledger_entries_append_only BEFORE UPDATE OR DELETE ON ledger_entries FOR EACH ROW EXECUTE FUNCTION ledger_append_only()")  # noqa: E501  # fmt: skip  # rule: entries_append_only
+    op.execute("CREATE TRIGGER ledger_transfers_append_only BEFORE UPDATE OR DELETE ON ledger_transfers FOR EACH ROW EXECUTE FUNCTION ledger_append_only()")  # noqa: E501  # fmt: skip  # rule: transfers_append_only
 
 
 def downgrade() -> None:
