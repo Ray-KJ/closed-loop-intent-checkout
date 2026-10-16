@@ -19,6 +19,7 @@ from typing import Annotated, Literal, NotRequired, TypedDict
 
 import httpx
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
 from psycopg import Connection
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -44,6 +45,10 @@ Caller = Annotated[str, Depends(caller)]
 Conn = Annotated[Connection, Depends(get_conn)]
 Now = Annotated[datetime, Depends(now)]
 LLMClient = Annotated[httpx.Client, Depends(llm.client)]
+
+# /register and GET /intents/{id} carry request options. Their models document the shape in
+# OpenAPI, but the routes return a JSONResponse, so FastAPI does not re-validate it: the
+# omitted-transports rule in passkeys.request_options is the one guard of that key.
 
 # Request bodies refuse unknown keys at every level and never coerce a value.
 _BODY_CONFIG = ConfigDict(extra="forbid", strict=True)
@@ -282,7 +287,7 @@ def edit_intent(
 
 
 @router.post("/intents/{intent_id}/register", response_model=RequestOptions)
-def register_intent(intent_id: str, user_id: Caller, conn: Conn, moment: Now) -> dict:
+def register_intent(intent_id: str, user_id: Caller, conn: Conn, moment: Now) -> JSONResponse:
     try:
         challenge = register_mandate(conn, intent_id, user_id=user_id, now=moment)
     except MandateNotFound as e:
@@ -291,7 +296,7 @@ def register_intent(intent_id: str, user_id: Caller, conn: Conn, moment: Now) ->
         raise refusals(422, [reason.value for reason in e.reasons]) from e
     except TransitionRejected as e:
         raise refusal(409, e.reason.value) from e
-    return passkeys.request_options(conn, user_id, challenge)
+    return JSONResponse(passkeys.request_options(conn, user_id, challenge))
 
 
 @router.post("/intents/{intent_id}/sign", response_model=MandateView)
@@ -315,8 +320,8 @@ def list_intents(user_id: Caller, conn: Conn, moment: Now) -> list[dict]:
 
 
 @router.get("/intents/{intent_id}", response_model=IntentDetail)
-def read_intent(intent_id: str, user_id: Caller, conn: Conn, moment: Now) -> dict:
+def read_intent(intent_id: str, user_id: Caller, conn: Conn, moment: Now) -> JSONResponse:
     try:
-        return intents.intent_detail(conn, intent_id, user_id, now=moment)
+        return JSONResponse(intents.intent_detail(conn, intent_id, user_id, now=moment))
     except MandateNotFound as e:
         raise _not_found(e) from e
