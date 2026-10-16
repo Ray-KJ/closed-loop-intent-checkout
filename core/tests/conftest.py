@@ -6,8 +6,11 @@ host and port; it never skips (Q5). No fixture changes the environment: the test
 URL is DATABASE_URL with only the database name swapped, passed explicitly.
 """
 
+import secrets
 import socket
+from datetime import UTC, datetime
 
+import httpx
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
@@ -80,3 +83,67 @@ def silent_url():
         silent.bind(("127.0.0.1", 0))
         silent.listen(1)
         yield f"postgresql://postgres:dev@127.0.0.1:{silent.getsockname()[1]}/x"
+
+
+T0 = datetime(2030, 1, 1, tzinfo=UTC)
+
+
+class Clock:
+    """A settable clock for create_app: `clock.now = ...` moves the time every route sees."""
+
+    def __init__(self, now: datetime = T0) -> None:
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+class FakeLLM:
+    """The LLM service, faked: records each request and answers `status` with `body` as JSON,
+    or raises `error` (an httpx exception) when set."""
+
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+        self.status = 200
+        self.body: object = {"slots": [], "max_total": None}
+        self.error: Exception | None = None
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.error is not None:
+            raise self.error
+        return httpx.Response(self.status, json=self.body)
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
+
+
+@pytest.fixture
+def fake_llm() -> FakeLLM:
+    return FakeLLM()
+
+
+@pytest.fixture
+def api(test_database_url: str, fake_llm: FakeLLM, clock: Clock):
+    """The app on the test database with the fake LLM and the settable clock. A route crash
+    is a 500 response, so a test's own status assert catches it."""
+    app = create_app(
+        test_database_url, llm_transport=httpx.MockTransport(fake_llm.handle), clock=clock
+    )
+    with TestClient(app, raise_server_exceptions=False) as c:
+        yield c
+
+
+@pytest.fixture
+def fresh_user(test_database_url: str):
+    """A function that inserts a new user `usr_t<16 hex>` and returns its id."""
+
+    def _fresh_user(name: str = "Test User") -> str:
+        user_id = "usr_t" + secrets.token_hex(8)
+        with psycopg.connect(test_database_url, connect_timeout=3, autocommit=True) as conn:
+            conn.execute("INSERT INTO users (user_id, name) VALUES (%s, %s)", [user_id, name])
+        return user_id
+
+    return _fresh_user
