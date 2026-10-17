@@ -80,7 +80,10 @@ def _refused(status: int, reason: str) -> tuple:
 
 
 def _answer(r) -> tuple:
-    return (r.status_code, r.json())
+    try:
+        return (r.status_code, r.json())
+    except ValueError:
+        return (r.status_code, r.text)
 
 
 def _is_validation_422(r) -> bool:

@@ -22,7 +22,10 @@ def _refused(status: int, reason: str) -> tuple:
 
 
 def _answer(r) -> tuple:
-    return (r.status_code, r.json())
+    try:
+        return (r.status_code, r.json())
+    except ValueError:
+        return (r.status_code, r.text)
 
 
 def _listed(api, user_id: str) -> list:
