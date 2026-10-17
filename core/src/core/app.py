@@ -3,30 +3,55 @@
 create_app builds the app around one database: the given conninfo, or DATABASE_URL when
 none is given. The URL is read when the app starts, not at import, so importing this module
 needs no database. Tests call create_app with the test database's URL.
+
+The lifespan also opens one httpx client for the LLM service (D5), with a fixed timeout so
+a hung service costs a request at most LLM_TIMEOUT_S; tests pass a fake transport. `clock`
+is the only source of the time for routes (core.users.now); tests pass a settable one.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
+import httpx
 from fastapi import FastAPI
 
 from core import settings
 from core.db import make_pool
 from core.routes import ROUTERS
 
+LLM_TIMEOUT_S = 20
 
-def create_app(conninfo: str | None = None, *, pool_min_size: int = 4) -> FastAPI:
+
+def _system_clock() -> datetime:
+    return datetime.now(UTC)
+
+
+def create_app(
+    conninfo: str | None = None,
+    *,
+    pool_min_size: int = 4,
+    llm_transport: httpx.BaseTransport | None = None,
+    clock: Callable[[], datetime] | None = None,
+) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         pool = make_pool(conninfo or settings.database_url(), min_size=pool_min_size)
         pool.open(wait=False)
         app.state.pool = pool
         try:
-            yield
+            with httpx.Client(
+                base_url=settings.llm_service_url(),
+                transport=llm_transport,
+                timeout=LLM_TIMEOUT_S,
+            ) as llm:
+                app.state.llm = llm
+                yield
         finally:
             pool.close()
 
     app = FastAPI(title="Core", lifespan=lifespan)
+    app.state.clock = clock or _system_clock
     for router in ROUTERS:
         app.include_router(router)
     return app

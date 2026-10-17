@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C19.
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C22 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -68,3 +68,21 @@ Moved into contracts §1 and D39 (2026-10-17).
 **Proposal.**
 - Such a time is a 422 as invalid input, before any other check, with the detail "expires_at must lie in the years 1000 to 9999 in UTC". It is not `expires_too_late` or `expires_too_soon`: the value is malformed, and no `now` puts it in range.
 **Affects.** contracts.md §1 ("Input"), `PATCH /intents/{id}`.
+
+## C19. `/parse` takes the draft being edited and may answer with a reply [draft]
+
+**Gap.** Contracts §5 "Core ↔ LLM service" gives `/parse` as `{raw_request}` → `{slots, max_total}`. But `POST /intents/parse` (§5, D39), the frontend's multi-turn brief, takes `current: {slots, max_total} | null`, the draft being edited, and answers `{slots, max_total, reply}`. Core can only relay those if `/parse` itself takes `current` and can return `reply`; today's row has neither.
+**Proposal.**
+- `/parse` takes `{raw_request, current?}`. `current` is `{slots, max_total}` in the mandate's shape, sent only when the user is editing a draft; Core leaves the key out otherwise, so a parse of a new request is unchanged.
+- `/parse` answers `{slots, max_total, reply?}`. `reply` is a string for the chat, or `null` or left out when the service has none; Core passes `null` on.
+- Core sends `current` exactly as `POST /intents/parse` received it, and `POST /intents` never sends it.
+**Affects.** contracts.md §5 ("Core ↔ LLM service", the `/parse` row). LLM service: `/parse` (LLM owner). Core: `core/llm.py` on `core/passkeys`, built to this already.
+
+## C21. Finish refuses a user who enrolled meanwhile [draft]
+
+**Gap.** Contracts §5 lists `already_enrolled` for `POST /passkeys/register/begin` only. A user can call begin twice before either finish inserts (the first finish has used up its challenge but not yet stored the credential), so begin's check alone lets both finishes store a passkey, against "one passkey per user" (§8 "Users"). Core now refuses the second at finish, with a reason the contract doesn't list for that route.
+**Proposal.**
+- `POST /passkeys/register/finish` also refuses with 409 `already_enrolled` when the user has a passkey by the time finish stores the credential. Core enforces it with a unique index on `passkey_credentials.user_id`, so it holds however two finishes overlap.
+- Both places in §5 that list finish's reasons gain it: the route table's finish row ("Reasons: `challenge_expired`, `verification_failed`, `uv_required`, `credential_exists`") and the "Errors" table's finish row ("409: `credential_exists`" becomes "409: `already_enrolled`, `credential_exists`").
+- An addition only, so the freeze (D39) allows it.
+**Affects.** contracts.md §5 (the `/passkeys/register/finish` row of the route table and of "Errors"). Core: `core/passkeys.py` and migration 0005 on `core/passkeys`, built to this already. Frontend: treat `already_enrolled` from finish as from begin.
