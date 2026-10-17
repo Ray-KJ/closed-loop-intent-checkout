@@ -87,7 +87,10 @@ def _answer(r) -> tuple:
 
 
 def _is_validation_422(r) -> bool:
-    return r.status_code == 422 and isinstance(r.json().get("detail"), list)
+    try:
+        return r.status_code == 422 and isinstance(r.json().get("detail"), list)
+    except ValueError:
+        return False
 
 
 def _listed(api, user_id: str) -> list:
@@ -263,17 +266,23 @@ def test_create_intent_zero_max_price_from_parse_is_parse_invalid(api, fake_llm,
     assert _listed(api, user_id) == []
 
 
-def test_create_intent_unknown_colour_from_parse_is_unknown_value(api, fake_llm, fresh_user):
+def test_create_intent_unknown_colour_from_parse_is_unknown_value(
+    api, fake_llm, fresh_user, test_database_url
+):
+    colour = f"Test Colour {_hex()}"
+    _insert_variant(test_database_url, colour)
     user_id = fresh_user()
     assert _listed(api, user_id) == []
+    unknown = f"No Such Colour {_hex()}"
 
-    r = _create(api, fake_llm, user_id, slots=[_slot(color=[f"No Such Colour {_hex()}"])])
+    r = _create(api, fake_llm, user_id, slots=[_slot(color=[unknown])])
 
     assert r.status_code == 422, r.text
     detail = r.json()["detail"]
     assert detail["reasons"] == ["unknown_value"]
     assert detail["field"] == "color"
-    assert isinstance(detail["allowed"], list)
+    assert colour in detail["allowed"]
+    assert unknown not in detail["allowed"]
     assert "value" not in detail
     assert _listed(api, user_id) == []
 
@@ -446,7 +455,9 @@ def test_patch_registered_is_409_not_draft(api, fake_llm, fresh_user):
 
     r = _patch(api, user_id, intent_id, {"max_total": 9000})
 
-    assert _answer(r) == _refused(409, "not_draft"), r.text
+    assert _answer(r) == _refused(409, "not_draft"), (
+        f"PATCH on a registered mandate was not 409 not_draft: {r.text}"
+    )
 
 
 def test_patch_expired_draft_is_409_expired(api, fake_llm, fresh_user, clock):

@@ -278,7 +278,7 @@ def edit_intent(
     except MandateNotFound as e:
         raise _not_found(e) from e
     except MandateRejected as e:
-        if Reason.NOT_DRAFT in e.reasons:
+        if Reason.NOT_DRAFT in e.reasons:  # rule: patch_not_draft_is_409
             raise refusal(409, Reason.NOT_DRAFT.value) from e
         raise refusals(422, [reason.value for reason in e.reasons]) from e
     except TransitionRejected as e:
