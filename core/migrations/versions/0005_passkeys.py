@@ -4,8 +4,9 @@
 `users` is seeded with the frontend's three demo users. `credential_id` is the base64url
 text, unique across all users; `public_key` is the COSE key bytes as the authenticator sent
 them. A credential is never deleted (contracts §8). `passkey_challenges` holds at most one
-pending registration challenge per user. `mandates.user_id` gets no foreign key: existing
-mandates tests create mandates for users that are not seeded.
+pending registration challenge per user. A unique index on `passkey_credentials.user_id`
+refuses a second passkey per user, however two enrolments overlap. `mandates.user_id` gets
+no foreign key: existing mandates tests create mandates for users that are not seeded.
 
 Revision ID: 0005
 Revises: 0004
@@ -18,6 +19,10 @@ revision = "0005"
 down_revision = "0004"
 branch_labels = None
 depends_on = None
+
+_ONE_PASSKEY_PER_USER = (
+    "CREATE UNIQUE INDEX passkey_credentials_user_id_idx ON passkey_credentials (user_id)"
+)
 
 
 def upgrade() -> None:
@@ -38,7 +43,7 @@ def upgrade() -> None:
         )
         """
     )
-    op.execute("CREATE INDEX passkey_credentials_user_id_idx ON passkey_credentials (user_id)")
+    op.execute(_ONE_PASSKEY_PER_USER)  # rule: one_passkey_per_user
     op.execute(
         """
         CREATE TABLE passkey_challenges (

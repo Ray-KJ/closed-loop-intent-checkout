@@ -434,7 +434,7 @@ def sign_mandate(
                 row["status"], "APPROVED", actor="user", expires_at=row["expires_at"], now=now
             )
         except TransitionRejected as e:
-            if e.move is None:
+            if e.move is None:  # rule: sign_reraises_other_rejection
                 raise
             expired = e
             _record_move(conn, intent_id, e.move, "expired", now)  # rule: persist_expiry_on_sign

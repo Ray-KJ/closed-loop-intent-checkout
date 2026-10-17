@@ -4,7 +4,9 @@ Registration is two calls. begin_registration stores a random 32-byte challenge 
 user (single use, valid CHALLENGE_TTL) and returns the WebAuthn creation options, built by
 hand so they carry exactly the contract's keys. finish_registration uses that challenge up,
 whether the response then passes or not, and verifies the response with py_webauthn
-(attestation "none"). A user enrols one passkey (`already_enrolled`).
+(attestation "none"). A user enrols one passkey (`already_enrolled`): begin refuses an
+enrolled user, and the database's unique index on `user_id` refuses a second passkey at
+finish, however two enrolments overlap.
 
 verify_assertion runs inside the caller's transaction (/sign today, /approve-cart later):
 it locks the credential row, so the sign-count comparison and update cannot interleave with
@@ -20,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 
 import webauthn
 from psycopg import Connection
+from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from webauthn.helpers import base64url_to_bytes, bytes_to_base64url, parse_authenticator_data
@@ -31,6 +34,8 @@ from core.db import require_transaction
 CHALLENGE_TTL = timedelta(minutes=5)
 # How long the browser may wait for the user, in ms: the challenge's lifetime.
 TIMEOUT_MS = 300_000
+# The unique index that holds a user to one passkey (migration 0005).
+_USER_ID_INDEX = "passkey_credentials_user_id_idx"
 
 # Anything parsing or verifying a response can raise for a malformed or failing one.
 _VERIFY_ERRORS = (WebAuthnException, KeyError, TypeError, ValueError)
@@ -126,7 +131,8 @@ def finish_registration(conn: Connection, user_id: str, response: dict, *, now: 
     Every call that finds a challenge uses it up, refused or not: the challenge is taken in
     its own transaction, committed before any refusal below is raised. Raises
     PasskeyRejected: `challenge_expired` (none stored, or older than CHALLENGE_TTL),
-    `verification_failed`, `uv_required`, `credential_exists`.
+    `verification_failed`, `uv_required`, `credential_exists`, `already_enrolled` (the user
+    gained a passkey after their begin).
     """
     with conn.transaction():
         cur = conn.cursor(row_factory=dict_row)
@@ -155,17 +161,22 @@ def finish_registration(conn: Connection, user_id: str, response: dict, *, now: 
             raise PasskeyRejected("credential_exists", 409)
         transports = _transports(response)
         transports = transports or None  # rule: transports_empty_is_null
-        conn.execute(
-            _INSERT_CREDENTIAL,
-            [
-                credential_id,
-                user_id,
-                verified.credential_public_key,
-                verified.sign_count,
-                Jsonb(transports) if transports is not None else None,
-                now,
-            ],
-        )
+        try:
+            conn.execute(
+                _INSERT_CREDENTIAL,
+                [
+                    credential_id,
+                    user_id,
+                    verified.credential_public_key,
+                    verified.sign_count,
+                    Jsonb(transports) if transports is not None else None,
+                    now,
+                ],
+            )
+        except UniqueViolation as e:
+            if e.diag.constraint_name == _USER_ID_INDEX:  # rule: unique_user_is_already_enrolled
+                raise _already_enrolled() from e
+            raise
     return {"credential_id": credential_id, "created_at": _format_time(now)}
 
 

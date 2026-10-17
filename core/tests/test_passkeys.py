@@ -131,6 +131,27 @@ def test_begin_refused_when_enrolled(api, fresh_user):
     )
 
 
+def test_finish_when_enrolled_meanwhile_is_already_enrolled(api, fresh_user, test_database_url):
+    user_id = fresh_user()
+    options = _begin(api, user_id)
+    inserted = b64url(secrets.token_bytes(16))
+    with psycopg.connect(test_database_url, connect_timeout=3, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO passkey_credentials"
+            " (credential_id, user_id, public_key, sign_count, transports, created_at)"
+            " VALUES (%s, %s, %s, 0, NULL, %s)",
+            [inserted, user_id, b"\x00", T0],
+        )
+    assert [p["credential_id"] for p in _listed(api, user_id)] == [inserted]
+
+    r = _finish(api, user_id, SoftAuthenticator().attest(options["challenge"]))
+
+    assert _answer(r) == _refused(409, "already_enrolled"), (
+        f"finish for an enrolled user was not refused: {r.text}"
+    )
+    assert [p["credential_id"] for p in _listed(api, user_id)] == [inserted]
+
+
 def test_finish_twice_is_challenge_expired(api, fresh_user):
     user_id = fresh_user()
     auth = SoftAuthenticator()

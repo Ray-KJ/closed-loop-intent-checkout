@@ -815,7 +815,9 @@ def test_sign_draft_is_409_not_allowed(api, fake_llm, fresh_user):
 
     r = _sign(api, user_id, intent_id, auth.sign(b"\0" * 32))
 
-    assert _answer(r) == _refused(409, "not_allowed"), r.text
+    assert _answer(r) == _refused(409, "not_allowed"), (
+        f"sign on a draft was not 409 not_allowed: {r.text}"
+    )
     assert _status(api, user_id, intent_id) == "DRAFT"
 
 
