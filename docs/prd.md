@@ -83,7 +83,7 @@ Note: the usability test is small by design. It informs design decisions and sup
 | Oct 10 | Contracts frozen, dataset imported, service skeletons running |
 | Oct 24 | **Course milestone: React frontend.** Mandate capture + signing, catalog search, agent loop, rules + judge; frontend on the real API for the core flow |
 | Oct 28 | **STePS registration** |
-| Nov 7 | Checkout transaction, ledger + escrow, Stripe top-up, fulfilment simulator, both review screens; the three demo scenarios scripted; poster done |
+| Nov 7 | Checkout transaction, ledger + escrow, Stripe top-up, fulfilment simulator, both review screens; the four demo scenarios scripted (D40); poster done |
 | Nov 11 | **STePS demo** (D19) |
 | Nov 22 | **Final.** Offline eval, judge agreement and usability test run; results in `eval/` and the README |
 

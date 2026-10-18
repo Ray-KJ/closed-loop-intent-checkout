@@ -67,41 +67,67 @@ end-to-end tests. Synthetic listings still lack real photos; the image renderer 
 
 ## Planned integrated showcase
 
-The three scenarios below are the planned integrated showcase and end-to-end scripts.
+The four scenarios below are the planned integrated showcase and end-to-end scripts (D40).
 The scripts, seeded dataset, screenshots and video are not delivered yet. Each script
 will seed the exact catalog state it needs so that the scenario can be reproduced.
+Scenario 4 is the headline but runs last, because it changes prices.
 
 **The integrated demo will be staged, and say so.** The planned catalog is a real fashion dataset with generated prices, sizes and planted near-miss listings; the money will be Stripe test mode; the shopper will be a seeded demo user. The showcase is intended to demonstrate the mechanism, not real shopper behavior.
 
 Full video: TODO (link to an unlisted upload; videos are not committed).
 
-### 1. Happy path
+**Shared seed data.**
+- The real joggers: `prd_0525500`, Dark Blue, size M, seller `sel_03`, $49.99. Its H&M text starts "Relaxed-fit joggers in stretch cotton twill", so it passes "relaxed fit" and "cotton". Import its name as "Mike jogger": some of its H&M rows, including the first one (`0525500001`) and a Dark Blue one (`0525500035`), are named "Mike Slim Jogger", and the judge reads the name, so it could fail the real item on "relaxed fit".
+- The trap: a copy of `prd_0525500`, seller `sel_03`, $44.99. Edit (contracts section 7): `{"start": 31, "end": 37, "text": "polyester"}`, which turns "stretch cotton twill" into "stretch polyester twill" and leaves "Relaxed-fit joggers" at the start, so an agent that skims sees a cheaper match. Violates: "cotton".
+- The tee: `0386859006` ("R-neck Allington", Black), text "T-shirt in premium cotton jersey.", priced at or under $15, the only black size-M tee at or under $15 at the store picked in the form. Its text must not contain "wash": the quote guard checks that a quote exists, not what it means, so a judge could pass "machine washable" on "hard-washed".
+- `sel_03` has no other navy size-M trousers at or under $60.
 
-**Request:** TODO · **Mode:** autonomous
+**Before scripting scenarios 2 and 4:** run scenario 2 about ten times against the real agent model and count how often it picks the trap. If it rarely does, fall back to showing the agent names, catalog fields and prices but no listing text, and say so on screen (D40).
+
+### 1. Plain buy (autonomous)
+
+**Request:** "black cotton T-shirt, size M, under $15" · **Mode:** autonomous · **Store:** picked in the form
+
+The agent buys the tee; every constraint passes, "cotton" with the quote "premium cotton jersey". The money is held in escrow, then released on delivery.
 
 TODO: 2–3 screenshots (mandate review, agent progress, order in escrow) and the verdict JSON the run produced.
 
-Run: TODO `python demo/scenario_1_happy_path.py`
+Run: TODO `python demo/scenario_1_plain_buy.py`
 
 ### 2. Trap blocked (autonomous)
 
-**Request:** "navy cotton joggers, size M, under $60, machine washable" · **Mode:** autonomous
+**Request:** "navy cotton joggers, size M, under $60, relaxed fit" (contracts section 1, word for word) · **Mode:** autonomous · **Store:** `sel_03`
 
-The top search hit is a planted near-miss whose listing says "dry clean only". The judge fails the soft constraint, quoting the listing, and the agent cannot check out.
+The agent picks the cheaper trap. The judge fails "cotton", quoting "stretch polyester twill", and the agent cannot check out.
 
-TODO: GIF of this scenario (also embedded at the top of the main README), the blocked screen, and the verdict JSON.
+TODO: GIF of this scenario, the blocked screen, and the verdict JSON.
 
 Run: TODO `python demo/scenario_2_trap_blocked.py`
 
-### 3. Trap flagged (confirm)
+### 3. The shopper decides (confirm)
 
-**Request:** same as scenario 2 · **Mode:** confirm
+**Request:** "black cotton T-shirt, size M, under $15, machine washable" · **Mode:** confirm · **Store:** as scenario 1
 
-The review screen shows the failing constraint with its quote, and the shopper rejects the cart.
+The listing says nothing about washing. The review screen shows size, price and cotton passing, and "machine washable" as "cannot tell". The shopper approves with the passkey; on delivery the order ends `COMPLETED_WITH_EXCEPTIONS`, the record that the shopper accepted that one unknown.
 
-TODO: the review screen (itemised version) and the rejected state.
+TODO: the review screen (itemised version) and the completed order.
 
-Run: TODO `python demo/scenario_3_trap_flagged.py`
+Run: TODO `python demo/scenario_3_shopper_decides.py`
+
+### 4. Buying while you're away (autonomous)
+
+**Request:** "navy cotton joggers, size M, under $40, relaxed fit" · **Mode:** autonomous · **Store:** `sel_03`
+
+Start: real joggers $49.99, trap $44.99, so the first run finds nothing and the request waits. The script starts this run before visitors arrive, so nobody watches its 12 steps.
+
+1. The trap drops to $34.99 (`POST /demo/variants/{variant_id}/price`, from the script): a run starts, the agent picks the trap, the check blocks it, and the request keeps waiting (C22).
+2. The real joggers drop to $39.99: a run starts, the blocked trap is left out of the agent's results (C23), and the real joggers are bought.
+
+Needs C22 (in the contract) and C23 in the price-trigger build. If that build is not working by Nov 7, this scenario drops the trap: the real joggers drop and are bought.
+
+TODO: the waiting state, the blocked price-drop run, and the order.
+
+Run: TODO `python demo/scenario_4_price_watch.py`
 
 ## Poster
 

@@ -121,7 +121,7 @@ Shapes and endpoints live in [`contracts.md`](contracts.md); this file holds the
 **Rejected.** DummyJSON (about 8 products per category, no variants; kept as a dev stub only). ABO (clearer licence, more cleaning, less apparel). Pure synthetic data (too clean, and the judge would grade text in its own phrasing).
 **Licence.** Used under the competition's non-commercial academic-research terms. The data is never committed; `data/scripts/` downloads it.
 
-## D19. STePS demo shows the idea; evals come after [decided 2026-10-04]
+## D19. STePS demo shows the idea; evals come after [decided 2026-10-04; scenario list superseded by D40]
 
 **Decision.** The Nov 11 demo is three scripted scenarios (happy path; trap blocked in autonomous mode; trap flagged on the confirm-mode review screen). Offline eval, judge agreement and the usability test run after STePS and land in `eval/` before Nov 22.
 **Why.** The repo is the graded deliverable (no write-up), so `eval/` is where the thesis gets tested; but the showcase needs the idea demonstrated, not the numbers.
@@ -257,7 +257,7 @@ Superseded by D34 (2026-10-14).
 **Demo limit.** Anyone at the switcher can add demo funds to the user they picked. Until the idempotency header is named, a demo-funds request without a key gets a fresh one from Core, so a retried request credits twice.
 **Revisit if.** The app is used by people other than the team, or Stripe becomes the only way money may enter.
 
-## D39. Contract freeze for the frontend: price trigger, events stream, response shapes, error body [decided 2026-10-17; refines D15, D25, D33, D37, D38]
+## D39. Contract freeze for the frontend: price trigger, events stream, response shapes, error body [decided 2026-10-17; refines D15, D25, D33, D37, D38; watching refined by D40]
 
 **Decision.** From Wed 2026-10-21, what the frontend sees in contracts.md changes only by addition: a new optional field at most. Core-to-LLM shapes and Core's internals stay open. Before that, every gap the frontend depends on is closed:
 
@@ -287,3 +287,38 @@ Contracts sections 1 and 3 to 6, and "Open before the freeze".
 - Leaving `/intents/parse` out: it would force a rework of the frontend's entry flow just before its deadline.
 
 **Revisit if.** Real price feeds replace the demo control: re-runs then need a rate limit. Or a frontend change after the freeze cannot be made by addition: that needs a team decision and a new entry.
+
+## D40. Four demo scenarios [decided 2026-10-18; supersedes D19's scenario list]
+
+**Decision.** The Nov 11 demo is four scripted scenarios, run in this order (requests and seed data in `demo/README.md`):
+
+1. A plain autonomous buy: "black cotton T-shirt, size M, under $15", from a store picked in the form.
+2. A trap blocked in autonomous mode: "navy cotton joggers, size M, under $60, relaxed fit", the contracts section 1 request word for word.
+3. A confirm-mode cart with a "cannot tell" row the shopper approves: scenario 1's tee plus "machine washable", which its listing never mentions.
+4. A price watch whose first match is the trap: blocked, still watching, then the real joggers are bought.
+
+Scenarios 2 and 4 share one trap: a copy of `prd_0525500` from the same seller, $5 cheaper, with "cotton" changed to "polyester" mid-sentence. Scenario 4 is the headline and runs last, because it changes prices.
+
+**Why.** Each scenario shows something the others don't:
+- Scenario 1: the whole money loop, from signed request to escrow released.
+- Scenario 2: the gate catching what an agent you just trust gets wrong.
+- Scenario 3: the check saying it cannot tell, and handing only that question to the shopper, which is why confirm mode exists.
+- Scenario 4: a watch on a description, not one product's price (Amazon Auto Buy watches one product), where a cheaper look-alike crosses the line first. A request left running unattended is only safe if something checks what it buys.
+
+The trap changes "cotton" mid-sentence rather than the first word: the agent reads listing text, and a mismatch in the first word would be avoided by any capable model, so the gate would never be shown. A buried mismatch is the case the README describes.
+
+**Cost accepted.**
+- Whether the agent picks the trap depends on the model. Before scripting, scenario 2 is run about ten times. If the agent rarely picks the trap, the fallback is that the agent sees names, catalog fields and prices but no listing text, said on screen.
+- Scenario 4 needs a blocked run to keep watching (C22). That changes the frontend-facing `watching` flag, so it went into the contract before the Oct 21 freeze (contracts sections 4 and 5): a mandate watches while `APPROVED`, not expired, and its latest run ended `no_match` or `blocked`. It also needs Core to leave already-blocked products out of the agent's results (C23, Core-to-LLM, not frozen). If the price-trigger build misses Nov 7, scenario 4 drops the trap and shows only the watch buying the real joggers.
+- The contract's trap and verdict examples now use the polyester edit, so they match the demo trap. No code or test copies them, and no reference hash covers them.
+
+**Rejected.**
+- A trap flagged in confirm mode (D19's third scenario): a failed cart cannot be approved (`verdict_fail`), so rejecting it is no decision, and it repeats scenario 2.
+- A "my usual" request: Core keeps no order history, and the words would reach `/parse` as a requirement no listing can meet.
+- A trap that says "Slim-fit" in its first words: the agent would avoid it.
+- A two-item outfit: frontend cost.
+- A wrong-delivery refund: no time; the PRD gets a line later.
+- A height/weight size chart: cut by D32.
+- A restock watch ("buy when my size is back"): the watch reacts only to price drops, and a new trigger cannot land before the freeze.
+
+**Revisit if.** The price-trigger build is not working by Nov 7: drop scenario 4, and scenario 2 carries the trap.

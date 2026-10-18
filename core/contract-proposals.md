@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C22 (C20 is in the contract PR that goes with `core/passkeys`).
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C24 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -10,11 +10,13 @@ Gaps found in `docs/contracts.md` (and, from C5 on, in the PRD and D18) while bu
 
 | Decision | Options | Recommendation | Blocks |
 |---|---|---|---|
-| [open] C8 size half (K-pop scenario) | Add / leave out | Add: needed for requests like "I'm 170/70" | The K-pop demo scenario |
+| [rejected] C8 size half (K-pop scenario) | Add / leave out | Rejected 2026-10-18: the height/weight size chart was cut (D32) | — |
 | [open] Frontend prototype alignment | Catalog: DummyJSON beauty / H&M; manual cart checkout: keep / cut | H&M (D18, D24); cut the manual cart unless the team wants it in scope. Its two agent modes already match the PRD | Frontend build against the contract |
 | [open] Dataset ownership | Who downloads and imports; who generates traps | Core owner imports (writes Core's tables); LLM owner generates traps | 10 Oct "dataset imported" milestone |
 
-## C8. A size chart, for vague requests (size half) [draft]
+## C8. A size chart, for vague requests (size half) [rejected]
+
+Rejected 2026-10-18: the height/weight size chart was cut from the demo (D32); the user picks a size from `XS`–`XL` directly.
 
 **Gap.** A request like "I'm 170 cm / 70 kg, want a K-pop look, about $100" can't be written as a mandate: H&M has no sizes, so nothing turns height and weight into a size.
 **Proposal.**
@@ -86,3 +88,22 @@ Moved into contracts §1 and D39 (2026-10-17).
 - Both places in §5 that list finish's reasons gain it: the route table's finish row ("Reasons: `challenge_expired`, `verification_failed`, `uv_required`, `credential_exists`") and the "Errors" table's finish row ("409: `credential_exists`" becomes "409: `already_enrolled`, `credential_exists`").
 - An addition only, so the freeze (D39) allows it.
 **Affects.** contracts.md §5 (the `/passkeys/register/finish` row of the route table and of "Errors"). Core: `core/passkeys.py` and migration 0005 on `core/passkeys`, built to this already. Frontend: treat `already_enrolled` from finish as from begin.
+
+## C22. A blocked run keeps watching [accepted]
+
+Moved into contracts §4, §5 and D40 (2026-10-18).
+
+**Gap.** Contracts section 4 makes a mandate watch for a price drop only when its latest run ended `no_match`. A watch whose first match is a trap ends `blocked`, stops watching, and the real item's later drop starts nothing (demo scenario 4, D40). `watching` is frontend-facing, so from the freeze on Oct 21 its meaning cannot change.
+**Proposal.**
+- `watching` is `true` when `status` is `APPROVED`, `expired` is `false`, and the latest run ended `no_match` or `blocked`. A confirm-mode run, which ends `awaiting_approval`, is unchanged.
+- The price trigger and the events stream's closing rule follow, since both are written in terms of watching.
+- Into the contract before 2026-10-21; Core's code can follow with the price-trigger build.
+**Affects.** contracts.md section 4 ("Watching"), section 5 (the mandate view's `watching` note), D39. Frontend: no change; a blocked mandate with `watching: true` shows as waiting.
+
+## C23. A watch does not pick a product it already blocked [draft]
+
+**Gap.** After C22, the next price drop re-runs a blocked mandate, and the agent can pick the same product again. The run is blocked again and the real item is never bought.
+**Proposal.**
+- For each mandate, Core leaves out of the search results it sends to `/agent/step` every product whose verdict in an earlier run of that mandate was `fail`. The run step's `results` show what the agent was sent.
+- Core enforces it rather than asking the agent, so it holds whatever the model does. A product that only had `exception` rows is not left out.
+**Affects.** contracts.md section 5 ("Core ↔ LLM service", not frozen), Core's orchestrator.
