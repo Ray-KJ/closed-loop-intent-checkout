@@ -419,3 +419,44 @@ def test_price_must_be_integer_cents(api, fresh_user, test_database_url):
     for body in ({"price": "4999"}, {"price": 49.99}, {"price": 5000, "extra": 1}):
         r = _price(api, user_id, variant_id, body)
         assert _is_validation_422(r), f"price {body['price']!r} accepted: {r.text}"
+
+
+# Added in revision 3
+
+
+def test_completed_run_needs_outcome(api, fake_llm, fresh_user, conn):
+    user_id = fresh_user()
+    intent_id = _draft(api, fake_llm, user_id)
+    run_id = start_run(conn, intent_id, trigger="user", now=T0)
+    assert _detail(api, user_id, intent_id)["latest_run"]["state"] == "running"
+
+    with pytest.raises(psycopg.errors.CheckViolation):
+        complete_run(conn, run_id, outcome=None, reason=None, now=T0)
+
+
+def test_failed_run_needs_reason(api, fake_llm, fresh_user, conn):
+    user_id = fresh_user()
+    intent_id = _draft(api, fake_llm, user_id)
+    run_id = start_run(conn, intent_id, trigger="user", now=T0)
+    assert _detail(api, user_id, intent_id)["latest_run"]["state"] == "running"
+
+    with pytest.raises(psycopg.errors.CheckViolation):
+        fail_run(conn, run_id, reason=None, now=T0)
+
+
+def test_drop_survives_unreadable_expiry(api, fake_llm, fresh_user, conn, test_database_url):
+    user_a = _user(api, fresh_user)
+    intent_a = _watching_mandate(api, fake_llm, conn, user_a, category="Trousers")
+    assert _mandate(api, user_a[0], intent_a)["watching"] is True
+    intent_b = _draft(api, fake_llm, fresh_user())
+    conn.execute("UPDATE mandates SET expires_at = 'not a time' WHERE intent_id = %s", [intent_b])
+    stored = conn.execute(
+        "SELECT expires_at FROM mandates WHERE intent_id = %s", [intent_b]
+    ).fetchone()
+    assert stored[0] == "not a time"
+    variant_id, _ = _variant(test_database_url, "Trousers")
+
+    r = _price(api, user_a[0], variant_id, {"price": 5000})
+
+    assert r.status_code == 200, r.text
+    assert [s["intent_id"] for s in r.json()["runs_started"]] == [intent_a]

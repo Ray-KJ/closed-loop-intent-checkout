@@ -20,7 +20,8 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 
 from core import lifecycle, passkeys, runs
-from core.mandates import MandateNotFound, _format_time, _parse_time, mandate_challenge
+from core.checkout_gate import _parse_expires_at
+from core.mandates import MandateNotFound, _format_time, mandate_challenge
 
 _COLUMNS = (
     "intent_id, user_id, raw_request, mode, slots, max_total, seller_allowlist,"
@@ -108,7 +109,10 @@ def _expired(row: Mapping, now: datetime) -> bool:
     """Whether the mandate has passed `expires_at` while it could still pay (D22)."""
     if row["status"] not in lifecycle.EXPIRING_STATES:  # rule: expired_only_before_payment
         return False
-    return now >= _parse_time(row["expires_at"])  # rule: expired_at_instant
+    deadline = _parse_expires_at(row["expires_at"])
+    if deadline is None:  # rule: unreadable_expiry_expired
+        return True
+    return now >= deadline  # rule: expired_at_instant
 
 
 def _signing_options(conn: Connection, row: Mapping, *, expired: bool) -> dict | None:
