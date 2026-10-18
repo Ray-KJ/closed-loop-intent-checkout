@@ -108,11 +108,13 @@ Moved into contracts §4, §5 and D40 (2026-10-18).
 - Core enforces it rather than asking the agent, so it holds whatever the model does. A product that only had `exception` rows is not left out.
 **Affects.** contracts.md section 5 ("Core ↔ LLM service", not frozen), Core's orchestrator.
 
-## C24. A slot with no category never fits a price drop [draft]
+## C24. A slot with no category never fits a price drop [accepted]
+
+Moved into contracts section 4 (2026-10-19).
 
 **Gap.** Contracts section 4 ("Watching") starts a run on a drop for a mandate with "a slot whose `category` is the variant's product's category". It gives `null` a meaning only for `max_price` ("no ceiling"), not for `category`, so whether a slot with `category: null` fits every drop is left open.
 **Proposal.**
 - A slot whose `category` is `null` never fits a price drop: read literally, `null` is not any product's category. The price-trigger build does this (Q3, 2026-10-18).
 - The other reading, `null` fitting any category, would re-run such a mandate on every drop in the catalog, which goes beyond the contract's words.
-- To confirm or flip before the freeze on 2026-10-21; only Core's matching changes either way.
+- Decided 2026-10-19, before the freeze on 2026-10-21; only Core's matching was ever in question.
 **Affects.** contracts.md section 4 ("Watching"). Frontend: no change in shape; a slot with no category never brings its mandate a `price_drop` run.
