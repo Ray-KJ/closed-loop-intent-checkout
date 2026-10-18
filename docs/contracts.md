@@ -122,9 +122,9 @@ The result of checking one cart against one mandate.
     { "constraint": "slot1.hard.size", "result": "pass", "actor": "rule_engine",
       "evidence": { "field": "variant.size", "value": "M" } },
     { "constraint": "slot1.hard.max_price", "result": "pass", "actor": "rule_engine",
-      "evidence": { "field": "item.unit_price", "value": 4999 } },
-    { "constraint": "slot1.soft.s2", "result": "fail", "actor": "llm_judge",
-      "evidence": { "quote": "Slim-fit joggers", "source_field": "detail_desc" },
+      "evidence": { "field": "item.unit_price", "value": 4499 } },
+    { "constraint": "slot1.soft.s1", "result": "fail", "actor": "llm_judge",
+      "evidence": { "quote": "stretch polyester twill", "source_field": "detail_desc" },
       "model": "<model id>" }
   ],
   "checked_at": "2026-10-10T08:02:11Z"
@@ -160,7 +160,7 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
 - After shipment, revocation is rejected; the order goes to the delivery check or a dispute.
 - **One cart is one order**, however many items it holds: one checkout, one escrow hold, one delivery, one dispute. Delivery and disputes are all-or-nothing for the order; there is no partial release or refund.
 - **Runs and watching.** A run is one pass of the orchestrator: agent loop, pricing, check, then checkout (autonomous, verdict `pass`) or waiting for `/approve-cart` (confirm). `POST /intents/{id}/run` starts one (trigger `user`); a price drop starts one (trigger `price_drop`). A run never moves the mandate except through checkout, so an `APPROVED` mandate stays `APPROVED` whatever the run finds. A run ends with one outcome: `checked_out`, `awaiting_approval`, `blocked` (autonomous, verdict not `pass`), `no_match` (12 steps with no accepted pick), `checkout_failed` (reason `insufficient_funds` or `cart_changed`), or `stopped` (reason `expired` or `revoked`). Or it fails on an error (reason `llm_unavailable` or `internal_error`).
-- **Watching.** A mandate is watching while it is `APPROVED`, not expired, and its latest run ended `no_match`. It does not fail. When a variant's price goes down, Core starts a run for every watching mandate, of any user, that has a slot whose `category` is the variant's product's category and whose `max_price` is `null` or at least the new price. A mandate with a run in progress is skipped. A price rise starts nothing. In the demo, the only thing that changes a price is the demo control (`POST /demo/variants/{variant_id}/price`, section 5). A watching mandate still expires at `expires_at` (D16, D22), and then no run starts. The check is unchanged: `max_price` and `max_total` are hard constraints, so a cart above them fails before money moves.
+- **Watching.** A mandate is watching while it is `APPROVED`, not expired, and its latest run ended `no_match` or `blocked`. It does not fail. A blocked run keeps watching so that a cheaper look-alike crossing the price line first does not end the watch (D40). When a variant's price goes down, Core starts a run for every watching mandate, of any user, that has a slot whose `category` is the variant's product's category and whose `max_price` is `null` or at least the new price. A mandate with a run in progress is skipped. A price rise starts nothing. In the demo, the only thing that changes a price is the demo control (`POST /demo/variants/{variant_id}/price`, section 5). A watching mandate still expires at `expires_at` (D16, D22), and then no run starts. The check is unchanged: `max_price` and `max_total` are hard constraints, so a cart above them fails before money moves.
 - **Checkout is one database transaction:** the cart hash equals `checkout_hash`, then the verdict check (autonomous: a verdict with `overall = pass` whose `intent_id` matches the mandate and whose `cart_hash` matches the cart being paid for; confirm: a stored approval record whose `intent_id` matches the mandate and whose `cart_hash` matches the cart being paid for), then the mandate moves APPROVED → FULFILLING, then the wallet is debited into escrow. All of it happens or none of it does.
 - **Approval record** (confirm mode), read by the confirm branch above:
 
@@ -245,7 +245,7 @@ Every field shown is always present, except one whose name ends in `?`, which ma
   "expired": bool, "watching": bool }
 ```
 
-`expired` is as in `GET /intents`. `watching` is `true` when `status` is `APPROVED`, `expired` is `false`, and the latest run ended `no_match` (section 4), otherwise `false`. Both are computed on each read and never saved. `signature` is `null` until `APPROVED`.
+`expired` is as in `GET /intents`. `watching` is `true` when `status` is `APPROVED`, `expired` is `false`, and the latest run ended `no_match` or `blocked` (section 4), otherwise `false`. Both are computed on each read and never saved. `signature` is `null` until `APPROVED`.
 
 **Intent detail** (`GET /intents/{id}`):
 
@@ -447,8 +447,8 @@ Planted near-misses are both seed data and the eval's correct answers, so their 
 ```json
 { "trap_id": "trp_012", "product_id": "prd_9000012", "copied_from": "prd_0525500",
   "changed_field": "detail_desc", "original_sha256": "<hex>",
-  "edit": { "start": 0, "end": 11, "text": "Slim-fit" },
-  "violates": ["relaxed fit"], "generator_model": "<model id>" }
+  "edit": { "start": 31, "end": 37, "text": "polyester" },
+  "violates": ["cotton"], "generator_model": "<model id>" }
 ```
 
 ```json
@@ -496,7 +496,7 @@ What Core stores for each registered passkey. Only Core sees this record; the fr
 - [done] Where `user_id` comes from: the `X-Demo-User` header, never a request body (section 5, D27).
 - [done] How the events stream names its user: the frontend reads it with `fetch`, which carries `X-Demo-User`; `EventSource` is not used, so no query parameter or cookie. D37's ownership rule applies to it like any `/intents/{id}` route (section 5, D38).
 - [done] Events stream: five named events with JSON payloads, a per-mandate counter as event ID, replay after `Last-Event-ID`, keep-alive, and closing rules (section 5, "Events stream", D39).
-- [done] Price trigger: a run with no match leaves the mandate `APPROVED` and watching; a price drop re-runs it; it still expires at `expires_at`; the demo control is `POST /demo/variants/{variant_id}/price` (sections 4 and 5, D39).
+- [done] Price trigger: a run with no match, or a blocked one (C22, D40), leaves the mandate `APPROVED` and watching; a price drop re-runs it; it still expires at `expires_at`; the demo control is `POST /demo/variants/{variant_id}/price` (sections 4 and 5, D39).
 - [done] Idempotency header: `Idempotency-Key` on `/approve-cart` and `/wallet/demo-funds`; `/run` takes none and refuses a second run while one is in progress (section 5, D39).
 - [done] Every frontend-facing route has a typed response and its errors, with one error body (section 5, "Response shapes" and "Errors", D39).
 - [done] Intent detail wrapper, with the latest run and its steps (section 5, D39).
