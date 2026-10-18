@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C24 (C20 is in the contract PR that goes with `core/passkeys`).
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C25 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -107,3 +107,12 @@ Moved into contracts §4, §5 and D40 (2026-10-18).
 - For each mandate, Core leaves out of the search results it sends to `/agent/step` every product whose verdict in an earlier run of that mandate was `fail`. The run step's `results` show what the agent was sent.
 - Core enforces it rather than asking the agent, so it holds whatever the model does. A product that only had `exception` rows is not left out.
 **Affects.** contracts.md section 5 ("Core ↔ LLM service", not frozen), Core's orchestrator.
+
+## C24. A slot with no category never fits a price drop [draft]
+
+**Gap.** Contracts section 4 ("Watching") starts a run on a drop for a mandate with "a slot whose `category` is the variant's product's category". It gives `null` a meaning only for `max_price` ("no ceiling"), not for `category`, so whether a slot with `category: null` fits every drop is left open.
+**Proposal.**
+- A slot whose `category` is `null` never fits a price drop: read literally, `null` is not any product's category. The price-trigger build does this (Q3, 2026-10-18).
+- The other reading, `null` fitting any category, would re-run such a mandate on every drop in the catalog, which goes beyond the contract's words.
+- To confirm or flip before the freeze on 2026-10-21; only Core's matching changes either way.
+**Affects.** contracts.md section 4 ("Watching"). Frontend: no change in shape; a slot with no category never brings its mandate a `price_drop` run.

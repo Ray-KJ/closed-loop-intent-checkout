@@ -7,8 +7,8 @@ REGISTERED or APPROVED. `signing_options` is rebuilt from the stored row for a R
 mandate and is null once expired; Core stores no challenge for mandates. Every read answers
 only for the caller's own mandate; another user's is not found, like a missing one (D37).
 
-`watching` and `cart_approval_options` are stubs until the tasks that add runs and carts
-fill them; each already takes what its real version needs.
+`cart_approval_options` is a stub until the task that adds carts fills it; it already
+takes what its real version needs.
 
 Lines marked `# rule:` are each guarded by a deletion test.
 """
@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from psycopg import Connection
 from psycopg.rows import dict_row
 
-from core import lifecycle, passkeys
+from core import lifecycle, passkeys, runs
 from core.mandates import MandateNotFound, _format_time, _parse_time, mandate_challenge
 
 _COLUMNS = (
@@ -55,7 +55,7 @@ def mandate_view(conn: Connection, row: Mapping, *, now: datetime) -> dict:
         "checkout_hash": row["checkout_hash"],
         "created_at": _format_time(row["created_at"].astimezone(UTC)),
         "expired": expired,
-        "watching": _watching(conn, row, expired=expired),
+        "watching": watching(conn, row, now=now),
     }
 
 
@@ -96,7 +96,7 @@ def intent_detail(conn: Connection, intent_id: str, user_id: str, *, now: dateti
             }
             for entry in log
         ],
-        "latest_run": None,
+        "latest_run": runs.latest_run(conn, intent_id),
         "run_events": [],
         "order_id": None,
         "signing_options": _signing_options(conn, row, expired=expired),
@@ -120,11 +120,12 @@ def _signing_options(conn: Connection, row: Mapping, *, expired: bool) -> dict |
     return passkeys.request_options(conn, row["user_id"], mandate_challenge(row))
 
 
-def _watching(conn: Connection, row: Mapping, *, expired: bool) -> bool:
-    """Stub, always False: whether an APPROVED mandate's latest run ended `no_match`
-    (contracts §4 "Watching"). The price-trigger task (next) fills it when it adds runs and
-    their outcomes."""
-    return False
+def watching(conn: Connection, row: Mapping, *, now: datetime) -> bool:
+    """Whether the mandate waits for a price drop: APPROVED, not expired, and its latest run
+    ended `no_match` or `blocked` (contracts §4 "Watching", C22)."""
+    return runs.is_watching(
+        row["status"], expired=_expired(row, now), latest=runs.latest_run(conn, row["intent_id"])
+    )
 
 
 def _cart_approval_options(conn: Connection, row: Mapping, *, expired: bool) -> dict | None:
