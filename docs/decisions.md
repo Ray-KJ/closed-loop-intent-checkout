@@ -310,6 +310,7 @@ The trap changes "cotton" mid-sentence rather than the first word: the agent rea
 **Cost accepted.**
 - Whether the agent picks the trap depends on the model. Before scripting, scenario 2 is run about ten times. If the agent rarely picks the trap, the fallback is that the agent sees names, catalog fields and prices but no listing text, said on screen.
 - Scenario 4 needs a blocked run to keep watching (C22). That changes the frontend-facing `watching` flag, so it went into the contract before the Oct 21 freeze (contracts sections 4 and 5): a mandate watches while `APPROVED`, not expired, and its latest run ended `no_match` or `blocked`. It also needs Core to leave already-blocked products out of the agent's results (C23, Core-to-LLM, not frozen). If the price-trigger build misses Nov 7, scenario 4 drops the trap and shows only the watch buying the real joggers.
+- A blocked request keeps watching until it is revoked or expires, so a later price drop can make it buy something else. In the demo, scenario 2's request is revoked before scenario 4, and the database is reset before the showcase (`demo/README.md`).
 - The contract's trap and verdict examples now use the polyester edit, so they match the demo trap. No code or test copies them, and no reference hash covers them.
 
 **Rejected.**

@@ -78,9 +78,11 @@ Full video: TODO (link to an unlisted upload; videos are not committed).
 
 **Shared seed data.**
 - The real joggers: `prd_0525500`, Dark Blue, size M, seller `sel_03`, $49.99. Its H&M text starts "Relaxed-fit joggers in stretch cotton twill", so it passes "relaxed fit" and "cotton". Import its name as "Mike jogger": some of its H&M rows, including the first one (`0525500001`) and a Dark Blue one (`0525500035`), are named "Mike Slim Jogger", and the judge reads the name, so it could fail the real item on "relaxed fit".
-- The trap: a copy of `prd_0525500`, seller `sel_03`, $44.99. Edit (contracts section 7): `{"start": 31, "end": 37, "text": "polyester"}`, which turns "stretch cotton twill" into "stretch polyester twill" and leaves "Relaxed-fit joggers" at the start, so an agent that skims sees a cheaper match. Violates: "cotton".
+- The trap: a copy of `prd_0525500`, seller `sel_03`, $44.99. Edit (contracts section 7): `{"start": 31, "end": 37, "text": "polyester"}`, which turns "stretch cotton twill" into "stretch polyester twill" and leaves "Relaxed-fit joggers" at the start, so an agent that skims sees a cheaper match. Violates: "cotton". Its name is the real product's imported name, "Mike jogger", not the first H&M row's "Mike Slim Jogger": "Slim" in the name would give the trap away to the agent.
 - The tee: `0386859006` ("R-neck Allington", Black), text "T-shirt in premium cotton jersey.", priced at or under $15, the only black size-M tee at or under $15 at the store picked in the form. Its text must not contain "wash": the quote guard checks that a quote exists, not what it means, so a judge could pass "machine washable" on "hard-washed".
 - `sel_03` has no other navy size-M trousers at or under $60.
+
+**Before the demo:** reset the database and re-enrol the passkey on the demo laptop (contracts section 8). A price drop re-runs every watching request of every user, so a request left from a rehearsal could buy on stage in scenario 4.
 
 **Before scripting scenarios 2 and 4:** run scenario 2 about ten times against the real agent model and count how often it picks the trap. If it rarely does, fall back to showing the agent names, catalog fields and prices but no listing text, and say so on screen (D40).
 
@@ -120,6 +122,7 @@ Run: TODO `python demo/scenario_3_shopper_decides.py`
 
 Start: real joggers $49.99, trap $44.99, so the first run finds nothing and the request waits. The script starts this run before visitors arrive, so nobody watches its 12 steps.
 
+0. The script revokes scenario 2's request (`POST /intents/{id}/revoke`). Its run ended blocked, so it is still watching "navy cotton joggers, size M, under $60" (C22); the trap's drop would re-run it with the trap left out (C23), and it would buy the real joggers at $49.99 before scenario 4 does.
 1. The trap drops to $34.99 (`POST /demo/variants/{variant_id}/price`, from the script): a run starts, the agent picks the trap, the check blocks it, and the request keeps waiting (C22).
 2. The real joggers drop to $39.99: a run starts, the blocked trap is left out of the agent's results (C23), and the real joggers are bought.
 
