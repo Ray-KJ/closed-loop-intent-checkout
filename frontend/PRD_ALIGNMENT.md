@@ -43,7 +43,7 @@ failed carts even in confirm mode, and permit manual acceptance of exceptions.
 Legacy signed payloads are not rewritten. Local fixtures and deterministic verdicts
 are demonstrations, not model evaluations or the planned integrated dataset.
 
-Setup hardening (database credentials and exposed ports), LLM implementation,
-dataset/trap generation and integrated scenario scripts are separate workstreams.
-They are deferred from this frontend change. See the [walkthrough](../demo/README.md)
+Database credentials and exposed ports are handled by the [setup workflow](../docs/setup.md).
+LLM implementation, dataset/trap generation and integrated scenario scripts remain
+separate workstreams. See the [walkthrough](../demo/README.md)
 and [detailed API requirements](../docs/frontend-api-requirements.md).

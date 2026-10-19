@@ -144,87 +144,98 @@ Frontend handoff: [API URL/input/output list](docs/frontend-api-list.md),
 
 ## Requirements and first run
 
-Install Git, Docker with Compose v2 and Make. Docker Desktop must be running. Windows users
-can use WSL2 with Docker Desktop integration. No host Python, Node or PostgreSQL is required.
+Install Git, Docker with Compose v2 and Make. Docker Desktop must be running.
+Windows users can use WSL2 with Docker Desktop integration. No host Python, Node
+or PostgreSQL is required for the full Docker stack.
 
 ```sh
 make up
+make migrate
 make check
 make smoke
 ```
 
-`make up` copies missing environment files, builds locked images and waits for service
-readiness. It does not overwrite existing environment files. `make down` stops this Compose
-project and preserves database/dependency volumes.
+`make up` generates missing local configuration, builds locked images and waits for
+service readiness. `make migrate` explicitly applies Core's versioned database
+migrations. Existing users of the old default database password should first run
+`make db-password`; it updates the existing role without deleting the database.
 
-| Service | Local address | Baseline behavior |
+Only the frontend is published to the host by default. Vite's `/api` proxy reaches
+Core internally, and Core reaches the independent LLM service and database.
+
+| Service | Default access | Current behavior |
 |---|---|---|
-| Frontend | http://localhost:5173 | Shopping demo with local mock data; `/api/*` proxy available for Core integration |
-| Core | http://localhost:8000/docs | `/health` checks its PostgreSQL connection |
-| LLM | http://localhost:8001/docs | `/health` reports `model: not_configured`; model routes return 501 |
-| Database | `127.0.0.1:5434` | PostgreSQL 16 / pgvector; no business tables |
+| Frontend | http://localhost:5173 | Local mock demo by default; `/api/*` proxy for Core mode |
+| Core | Internal `core:8000`; browser `/api/health` | Health, catalog search, passkey, intent and demo-price routes; remaining shopping routes pending |
+| LLM | Internal `llm:8001` | Health reports model not configured; model routes return 501 |
+| Database | Internal `db:5432` | PostgreSQL 16 / pgvector; Core migrations create business tables |
 
-On a fresh database volume, `db/init/001-pgvector.sql` enables the vector extension. This
-initialization runs only when the volume is first created. Keep existing database volumes;
-if reusing an older volume, check the extension with `make smoke` and handle schema changes
-through the Core owner's migrations.
+`make down` retains database and dependency volumes. Fresh volumes run
+`db/init/001-pgvector.sql` once. Existing schemas change through Core migrations,
+not by removing volumes. Full instructions, the password upgrade and native CLI
+examples are in [the setup guide](docs/setup.md).
 
 ## Structure and boundaries
 
 ```text
-frontend/       React/Vite entry point and development proxy
-core/           Core health scaffold and readiness tests
-llm/            Independent service scaffold and boundary tests
+frontend/       React/Vite app and development proxy
+core/           Core API, database, rules and payment functions
+llm/            Independent model-service scaffold and boundary tests
 db/init/        Fresh-database extension initialization
-scripts/        Read-only live environment check
+scripts/        Environment bootstrap, upgrade and setup/live checks
 ```
 
-Only Core receives database configuration. LLM is not attached to the database network and has no Core token,
-wallet credentials or repository-wide source mount. Frontend receives only its Vite proxy
-target. Core is the intended caller of LLM; the model service does not perform purchases.
-Private service networks and separate localhost/debug bridges keep the service boundaries
-distinct. All published ports bind to `127.0.0.1`.
+Only DB/Core receive database credentials. `make env` generates a random password
+into the ignored root `.env`; Compose has no default password. A matching native
+Core URL is generated in `core/.env` when it is empty. Existing custom settings
+are retained. Neither file is mounted into LLM or included in its image.
 
-Network membership does not yet enforce the full intended boundary: the latest
-contracts record an LLM-to-database route through the host's published port.
-See [integration gaps](frontend/PRD_ALIGNMENT.md) and the contracts' open deployment
-item before the integrated demo.
-
-Compose uses project `relay-dev`, a pgvector database volume and port 5434, independent of
-the original PostgreSQL 17 scaffold on port 5433. That earlier database is not deleted.
+The default database network is internal, with no host port or external bridge.
+Backend host ports are enabled only through `compose.native.yaml`. Core and LLM
+share their HTTP service network; this setup does not claim a one-way firewall
+between them. `make smoke` probes the formerly open host DB/Core route from LLM.
 
 ## Reproducible dependencies and configuration
 
 - Node 24.4.1, Python 3.13.16 and uv 0.13.0 are pinned through version files and image digests.
-- Commit `frontend/package-lock.json`, `core/uv.lock` and `llm/uv.lock` with their manifests.
-- Source mounts support live reload. Container dependencies live in named volumes and are
-  synchronized from the locks, using package caches prepared during image builds.
-- Root `.env` configures Compose from `.env.example`. Core/LLM examples prepare optional
-  native work; Compose sets its service environment explicitly. Real `.env` files are ignored.
-- Change the named port variables in root `.env` if ports are occupied. Internal ports stay
-  fixed. Future provider keys belong only in the LLM service configuration.
+- Keep package manifests and `frontend/package-lock.json`, `core/uv.lock`, `llm/uv.lock` together.
+- Source mounts support reload; container dependencies use named volumes and locked caches.
+- Each machine keeps its own generated password and local database. No shared password goes in Git.
+- Root `.env` configures Compose; Core/LLM local files support native work. Provider keys belong only in LLM configuration.
+- Frontend's default host port is 5173. Backend port settings apply only to the native override.
+
+For native Core/frontend development, use `make native-up` to start DB/LLM with
+localhost ports. `make native-core` also runs Core in Docker with its localhost
+port. Run `make native-down` when finished. The native override intentionally
+opens the host route for development; return to the default stack for the demo.
+[The setup guide](docs/setup.md) lists native uv/npm commands and port configuration.
+
+Compose uses project `relay-dev` and its existing pgvector volume. The earlier
+PostgreSQL 17 scaffold on port 5433 and its data are not removed or reused.
 
 ## Commands and checks
 
 | Command | Purpose |
 |---|---|
+| `make env` | Generate missing local config and a private random database password |
 | `make setup` | Build images without starting services |
-| `make up` / `make down` | Start / stop the complete environment |
+| `make up` / `make down` | Start / stop the complete stack; retain volumes |
+| `make migrate` | Apply Core's database migrations explicitly |
+| `make db-password` | Upgrade an existing database password and matching local config |
+| `make native-up` / `make native-core` | Opt in to localhost backend ports for native work |
+| `make native-down` | Stop the native-port stack; retain volumes |
 | `make status` / `make logs` | Inspect services / follow logs |
 | `make frontend` / `make core` / `make llm` | Start one service and its prerequisites |
 | `make db-up` / `make db-down` | Start / stop the database |
-| `make check` | Frontend lint/test runner/build, Core lint/tests and LLM lint/tests |
-| `make smoke` | Verify live PostgreSQL/pgvector, Core, LLM and frontend proxy |
+| `make setup-check` | Validate both Compose modes and environment-upgrade behavior |
+| `make check` | Setup, frontend, Core and LLM lint/tests; frontend production build |
+| `make smoke` | Verify live services, frontend proxy and the default LLM boundary |
 | `make local-frontend-setup` / `make local-frontend-check` | Optional host Node workflow |
 
-Frontend tests cover identity, catalogue, briefs, signing hashes, agent checkout and
-wallet/order lifecycle. Core tests check successful readiness,
-connection failures and missing configuration; LLM tests check liveness and explicit 501
-responses. GitHub Actions runs the same Make commands. Native frontend work uses the Node
-version from `.nvmrc`.
-
-Use `COMPOSE` to select an isolated project for parallel verification, for example
-`make COMPOSE='docker compose -p relay-setup-review' up`, with different host port variables.
+Core tests use branch-specific test databases. GitHub Actions runs the same Make
+checks. To verify in a separate project, use e.g.
+`make COMPOSE='docker compose -p relay-setup-review' check`; choose a different
+FRONTEND_PORT before starting a second full stack on the same host.
 
 ---
 

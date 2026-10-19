@@ -5,14 +5,12 @@ services:
     image: pgvector/pgvector:0.8.2-pg16-bookworm@sha256:00ba258a66dac104fd5171074a0084462a64a1369d8513f3d0a634e2f24d15bc
     environment:
       POSTGRES_USER: ${CORE_DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${CORE_DB_PASSWORD:-dev}
+      POSTGRES_PASSWORD: ${CORE_DB_PASSWORD:?Run make env to generate a database password}
       POSTGRES_DB: ${CORE_DB_NAME:-checkout}
-    ports:
-      - "127.0.0.1:${CORE_DB_PORT:-5434}:5432"
     volumes:
       - core_postgres_data:/var/lib/postgresql/data
       - ./db/init:/docker-entrypoint-initdb.d:ro
-    networks: [database, database_access]
+    networks: [database]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 3s
@@ -24,11 +22,9 @@ services:
     working_dir: /workspace/core
     command: ["uv", "run", "--frozen", "uvicorn", "core.app:app", "--reload", "--host", "0.0.0.0", "--port", "8000"]
     environment:
-      DATABASE_URL: postgresql://${CORE_DB_USER:-postgres}:${CORE_DB_PASSWORD:-dev}@db:5432/${CORE_DB_NAME:-checkout}
+      DATABASE_URL: postgresql://${CORE_DB_USER:-postgres}:${CORE_DB_PASSWORD:?Run make env to generate a database password}@db:5432/${CORE_DB_NAME:-checkout}
       LLM_SERVICE_URL: http://llm:8001
       UV_OFFLINE: "1"
-    ports:
-      - "127.0.0.1:${CORE_PORT:-8000}:8000"
     volumes:
       - ./core:/workspace/core
       - core_venv:/workspace/core/.venv
@@ -51,8 +47,6 @@ services:
     command: ["uv", "run", "--frozen", "uvicorn", "llm_service.app:app", "--reload", "--host", "0.0.0.0", "--port", "8001"]
     environment:
       UV_OFFLINE: "1"
-    ports:
-      - "127.0.0.1:${LLM_PORT:-8001}:8001"
     volumes:
       - ./llm:/workspace/llm
       - llm_venv:/workspace/llm/.venv
@@ -91,8 +85,7 @@ networks:
     internal: true
   llm:
     internal: true
-  # Dedicated bridges for localhost debug ports and future provider calls.
-  database_access:
+  # Only LLM needs provider egress; database has no external bridge or host port.
   llm_egress:
   application:
 

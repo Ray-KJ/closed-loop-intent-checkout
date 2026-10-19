@@ -1,18 +1,25 @@
 COMPOSE ?= docker compose
+NATIVE_COMPOSE = $(COMPOSE) -f compose.yaml -f compose.native.yaml
+SETUP_CHECK = $(COMPOSE) run --build --rm --no-deps -v "$(CURDIR)/scripts:/checks:ro" core
 
 .PHONY: help env setup up down logs status db-up db-down frontend core llm \
-        check frontend-check core-check llm-check smoke local-frontend-setup local-frontend-check
+        check setup-check frontend-check core-check llm-check smoke db-password \
+        native-up native-core native-down migrate local-frontend-setup local-frontend-check
 
 help:
 	@echo "make up      Build and start Frontend, Core, LLM and PostgreSQL"
 	@echo "make check   Run frontend checks and service boundary tests"
 	@echo "make smoke   Verify live services and the frontend proxy"
 	@echo "make down    Stop services; keep database and dependency volumes"
+	@echo "make native-up    Opt in to localhost DB/LLM ports for native development"
+	@echo "make native-core  Also run Core with its localhost port"
+	@echo "make db-password  Rotate an existing DB password without deleting data"
 
 env:
-	@test -f .env || cp .env.example .env
-	@test -f core/.env || cp core/.env.example core/.env
-	@test -f llm/.env || cp llm/.env.example llm/.env
+	@sh scripts/setup-env.sh
+
+db-password:
+	@RELAY_COMPOSE="$(COMPOSE)" sh scripts/rotate-db-password.sh
 
 setup: env
 	$(COMPOSE) build
@@ -44,7 +51,25 @@ core: env
 llm: env
 	$(COMPOSE) up -d --build --wait llm
 
-check: frontend-check core-check llm-check
+native-up: env
+	$(NATIVE_COMPOSE) up -d --build --wait db llm
+
+native-core: env
+	$(NATIVE_COMPOSE) up -d --build --wait core
+
+native-down:
+	$(NATIVE_COMPOSE) down
+
+migrate: env
+	$(COMPOSE) up -d --wait db
+	$(COMPOSE) run --build --rm --no-deps core uv run --frozen alembic upgrade head
+
+check: setup-check frontend-check core-check llm-check
+
+setup-check: env
+	$(COMPOSE) config --format json | $(SETUP_CHECK) python /checks/check_compose.py
+	$(NATIVE_COMPOSE) config --format json | $(SETUP_CHECK) python /checks/check_compose.py --native
+	$(SETUP_CHECK) sh -c 'uv run --frozen ruff check --config /workspace/core/pyproject.toml /checks && python -m unittest discover -s /checks -p "test_setup_env.py"'
 
 frontend-check: env
 	$(COMPOSE) run --build --rm --no-deps frontend sh -c 'npm ci --offline --no-audit --no-fund && npm run lint && npm run test && npm run build'
@@ -58,6 +83,7 @@ llm-check: env
 
 smoke:
 	$(COMPOSE) exec -T core uv run --frozen python - < scripts/smoke.py
+	$(COMPOSE) exec -T llm python - < scripts/check_boundary.py
 
 local-frontend-setup:
 	npm --prefix frontend ci
