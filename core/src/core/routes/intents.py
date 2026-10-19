@@ -14,17 +14,23 @@ error's path and value. POST /intents/parse relays the LLM's parse and stores no
 Lines marked `# rule:` are each guarded by a deletion test.
 """
 
+import re
 from datetime import datetime
 from typing import Annotated, Literal, NotRequired, TypedDict
+from uuid import uuid4
 
 import httpx
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from psycopg import Connection
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from core import intents, llm, passkeys
+from core import checkout, intents, llm, passkeys, payment
+from core.checkout_gate import CheckoutRejected
+from core.checkout_gate import Reason as GateReason
 from core.db import get_conn
+from core.lifecycle import Reason as TransitionReason
 from core.lifecycle import TransitionRejected
 from core.mandates import (
     MandateNotFound,
@@ -45,6 +51,13 @@ Caller = Annotated[str, Depends(caller)]
 Conn = Annotated[Connection, Depends(get_conn)]
 Now = Annotated[datetime, Depends(now)]
 LLMClient = Annotated[httpx.Client, Depends(llm.client)]
+
+# 1 to 255 printable ASCII characters (contracts §5 "Idempotency").
+_KEY = re.compile(r"[\x20-\x7e]{1,255}")
+# The checkout reasons that mean the cart the user approved is no longer the cart to pay.
+_CART_CHANGED = frozenset(
+    {GateReason.CART_HASH_MISMATCH, GateReason.NO_CHECKOUT_HASH, GateReason.OUT_OF_STOCK}
+)
 
 # /register and GET /intents/{id} carry request options. Their models document the shape in
 # OpenAPI, but the routes return a JSONResponse, so FastAPI does not re-validate it: the
@@ -120,6 +133,12 @@ class Assertion(BaseModel):
     authenticator_data: str
     client_data_json: str
     signature: str
+
+
+class Approved(TypedDict):
+    intent_id: str
+    status: Literal["FULFILLING"]
+    order_id: str
 
 
 class SoftOut(TypedDict):
@@ -222,6 +241,32 @@ def _not_found(e: MandateNotFound) -> Exception:
     return refusal(404, "not_found")
 
 
+def _bad_key(key: str) -> RequestValidationError:
+    """FastAPI's validation 422 for a malformed `Idempotency-Key`."""
+    return RequestValidationError(
+        [
+            {
+                "type": "string_pattern_mismatch",
+                "loc": ("header", "idempotency-key"),
+                "msg": "Idempotency-Key must be 1 to 255 printable ASCII characters",
+                "input": key,
+            }
+        ]
+    )
+
+
+def idempotency_key(
+    key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> str:
+    """The request's key, or a fresh one when the header is absent."""
+    if key is not None and not _KEY.fullmatch(key):  # rule: key_format
+        raise _bad_key(key)
+    return key or str(uuid4())
+
+
+IdempotencyKey = Annotated[str, Depends(idempotency_key)]
+
+
 @router.post("/intents", status_code=201, response_model=MandateView)
 def create_intent(
     body: CreateIntent, user_id: Caller, conn: Conn, client: LLMClient, moment: Now
@@ -312,6 +357,40 @@ def sign_intent(
     except passkeys.PasskeyRejected as e:
         raise refusal(e.status, e.reason) from e
     return intents.mandate_view(conn, intents.own_row(conn, intent_id, user_id), now=moment)
+
+
+@router.post("/intents/{intent_id}/approve-cart", response_model=Approved)
+def approve_cart(
+    intent_id: str, body: Assertion, user_id: Caller, conn: Conn, moment: Now, key: IdempotencyKey
+) -> dict:
+    try:
+        return checkout.approve_cart(
+            conn,
+            intent_id,
+            user_id=user_id,
+            assertion=body.model_dump(),
+            idempotency_key=key,
+            now=moment,
+        )
+    except MandateNotFound as e:
+        raise _not_found(e) from e
+    except checkout.ApproveRefused as e:
+        raise refusal(409, e.reason) from e
+    except TransitionRejected as e:
+        invalid = e.reason == TransitionReason.INVALID_EXPIRES_AT
+        raise refusal(409, "expired" if invalid else e.reason.value) from e
+    except CheckoutRejected as e:
+        if e.reason in _CART_CHANGED:
+            raise refusal(409, "cart_changed") from e
+        if e.reason == GateReason.VERDICT_FAIL:
+            raise refusal(409, GateReason.VERDICT_FAIL.value) from e
+        raise  # any other reason is a bug upstream: fail closed as a 500
+    except payment.PaymentRejected as e:
+        if e.reason == payment.Reason.INSUFFICIENT_FUNDS:
+            raise refusal(409, e.reason.value) from e
+        raise
+    except passkeys.PasskeyRejected as e:
+        raise refusal(e.status, e.reason) from e
 
 
 @router.get("/intents", response_model=list[MandateView])

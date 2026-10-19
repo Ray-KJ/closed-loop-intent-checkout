@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C25 (C20 is in the contract PR that goes with `core/passkeys`).
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C27 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -118,3 +118,21 @@ Moved into contracts section 4 (2026-10-19).
 - The other reading, `null` fitting any category, would re-run such a mandate on every drop in the catalog, which goes beyond the contract's words.
 - Decided 2026-10-19, before the freeze on 2026-10-21; only Core's matching was ever in question.
 **Affects.** contracts.md section 4 ("Watching"). Frontend: no change in shape; a slot with no category never brings its mandate a `price_drop` run.
+
+## C25. approve-cart on a cart that has no verdict [draft]
+
+**Gap.** Contracts section 5 lists `no_cart` for `/approve-cart` and says `cart_approval_options` needs a verdict that is not `fail`, but not what a cart that is stored and not yet checked (verdict still null) gets. Section 5 has no reason for "not checked yet".
+**Proposal.**
+- `/approve-cart` on a latest cart with no verdict is 409 `no_cart`, the same as having no cart; `cart_approval_options` is `null` for it. This is checked before the passkey, so the user is never asked to sign a cart the check has not finished with.
+- Chosen over a new `not_checked` reason (one more reason for the frontend to learn before the freeze) and `run_in_progress` (wrong when no run is active).
+- To settle by Tue 2026-10-20, before the freeze on Wed 2026-10-21.
+**Affects.** contracts.md section 5 (`/approve-cart` errors, `cart_approval_options`). Frontend: no new reason.
+
+## C26. An idempotency replay returns only a success [draft]
+
+**Gap.** Contracts section 5 says a repeat with the same key and the same request "returns the first response (status and body)", which read literally includes a stored 409 or 422.
+**Proposal.**
+- Core stores a response under an `Idempotency-Key` only when the call succeeded (200), and replays only that. A refusal is recomputed from the current state on a retry and changes nothing, so it gives the same answer unless the state moved.
+- The case that decides it: a 409 `insufficient_funds` stored under the key would stay stuck after the user tops up and retries with the same key.
+- To settle by Tue 2026-10-20, before the freeze on Wed 2026-10-21.
+**Affects.** contracts.md section 5 ("Idempotency"). Frontend: a retry with the same key after a refusal runs again instead of replaying the refusal.
