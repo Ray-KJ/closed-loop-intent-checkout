@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C27 (C20 is in the contract PR that goes with `core/passkeys`).
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C28 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -136,3 +136,12 @@ Moved into contracts section 4 (2026-10-19).
 - The case that decides it: a 409 `insufficient_funds` stored under the key would stay stuck after the user tops up and retries with the same key.
 - To settle by Tue 2026-10-20, before the freeze on Wed 2026-10-21.
 **Affects.** contracts.md section 5 ("Idempotency"). Frontend: a retry with the same key after a refusal runs again instead of replaying the refusal.
+
+## C27. A database deadlock has no reason for the frontend [draft]
+
+**Gap.** Checkout locks a mandate row and then its variants; a demo price change (`POST /demo/variants/{id}/price`) locks a variant and then, when it starts a run, the mandate row (the run's foreign key). Run together they can deadlock, and Postgres aborts one transaction. Core has no mapping for that error, so the client gets a bare 500 with no way to know a retry would work. The contract's `/approve-cart` error table (section 5) has no reason for it.
+**Proposal.**
+- Core maps a deadlock abort to 409 `try_again` on `/approve-cart` and on the demo price route. The aborted transaction rolled back completely and stored nothing under the idempotency key, so retrying with the same key is safe.
+- Or take the lock order out of the question: the price route locks the mandate rows it starts runs for before the variant. That fixes the cause but edits the price-trigger code.
+- The frontend-facing reason must be settled before the freeze on Wed 2026-10-21; the lock-order fix can follow.
+**Affects.** contracts.md section 5 ("Errors" for `/approve-cart` and `/demo/variants/{id}/price`), `price_trigger.py`. Frontend: one new retryable reason.

@@ -58,8 +58,7 @@ def price_cart(
     slots = cur.execute(_READ_SLOTS, [intent_id]).fetchone()["slots"]
     position = {slot["id"]: i for i, slot in enumerate(slots)}
     query = _READ_VARIANTS
-    if lock:
-        query += sql.SQL(" FOR SHARE OF v")  # rule: variant_lock
+    query += sql.SQL(" FOR SHARE OF v" if lock else "")  # rule: variant_lock
     found = {
         row["variant_id"]: row
         for row in cur.execute(query, [[item["variant_id"] for item in items]]).fetchall()

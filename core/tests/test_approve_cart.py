@@ -39,7 +39,12 @@ def _refused(status: int, reason: str) -> tuple:
 
 
 def _answer(r) -> tuple:
-    return (r.status_code, r.json())
+    """Status and body; a body that is not JSON (a crash's 500) comes back as its text, so a
+    rule's own assert message is reached instead of a decoding error."""
+    try:
+        return (r.status_code, r.json())
+    except ValueError:
+        return (r.status_code, r.text)
 
 
 def _confirm(api, url, fresh_user, **kwargs):
@@ -304,14 +309,15 @@ def test_idempotency_key_belongs_to_the_caller(api, test_database_url, fresh_use
 
 
 def test_approve_cart_rejects_a_malformed_key(api, test_database_url, fresh_user):
-    for name, key in (("256 characters", "a" * 256), ("empty", "")):
+    cases = (("a 256-character key", "a" * 256), ("an empty key", ""))
+    for name, key in cases:
         actor, s = _confirm(api, test_database_url, fresh_user, funds=20000)
         _starting_state(test_database_url, s, 20000)
 
         r = _approve(api, s.user_id, s.intent_id, approval_body(actor, s.cart_hash), key)
 
         assert r.status_code == 422 and isinstance(r.json().get("detail"), list), (
-            f"key_format: a {name} key was accepted ({r.status_code} {r.text})"
+            f"key_format: {name} was accepted ({r.status_code} {r.text})"
         )
         _starting_state(test_database_url, s, 20000)
 
