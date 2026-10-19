@@ -7,8 +7,9 @@ REGISTERED or APPROVED. `signing_options` is rebuilt from the stored row for a R
 mandate and is null once expired; Core stores no challenge for mandates. Every read answers
 only for the caller's own mandate; another user's is not found, like a missing one (D37).
 
-`cart_approval_options` is a stub until the task that adds carts fills it; it already
-takes what its real version needs.
+`latest_cart` and `verdict` come from the mandate's newest stored cart, `order_id` from its
+order. `cart_approval_options` is the request options over that cart's hash (the raw 32-byte
+digest) while a confirm-mode mandate can still approve it, and null otherwise.
 
 Lines marked `# rule:` are each guarded by a deletion test.
 """
@@ -19,7 +20,7 @@ from datetime import UTC, datetime
 from psycopg import Connection
 from psycopg.rows import dict_row
 
-from core import lifecycle, passkeys, runs
+from core import carts, lifecycle, passkeys, runs
 from core.checkout_gate import _parse_expires_at
 from core.mandates import MandateNotFound, _format_time, mandate_challenge
 
@@ -33,6 +34,8 @@ _LIST_MANDATES = (
     " WHERE user_id = %(user_id)s"  # rule: list_own_only
     " ORDER BY created_at DESC, intent_id DESC"  # rule: list_newest_first
 )
+_READ_ORDER = "SELECT order_id FROM orders WHERE intent_id = %s"
+_READ_APPROVAL = "SELECT 1 FROM approvals WHERE intent_id = %s AND cart_hash = %s"
 _READ_LOG = (
     "SELECT intent_id, from_status, to_status, actor, reason, at FROM mandate_log"
     " WHERE intent_id = %s ORDER BY log_id"
@@ -82,10 +85,12 @@ def intent_detail(conn: Connection, intent_id: str, user_id: str, *, now: dateti
     row = own_row(conn, intent_id, user_id)
     expired = _expired(row, now)
     log = conn.cursor(row_factory=dict_row).execute(_READ_LOG, [intent_id]).fetchall()
+    latest = carts.latest_cart(conn, intent_id)
+    order = conn.execute(_READ_ORDER, [intent_id]).fetchone()
     return {
         "mandate": mandate_view(conn, row, now=now),
-        "latest_cart": None,
-        "verdict": None,
+        "latest_cart": latest["cart"] if latest is not None else None,
+        "verdict": latest["verdict"] if latest is not None else None,
         "log": [
             {
                 "intent_id": entry["intent_id"],
@@ -99,9 +104,9 @@ def intent_detail(conn: Connection, intent_id: str, user_id: str, *, now: dateti
         ],
         "latest_run": runs.latest_run(conn, intent_id),
         "run_events": [],
-        "order_id": None,
+        "order_id": order[0] if order is not None else None,
         "signing_options": _signing_options(conn, row, expired=expired),
-        "cart_approval_options": _cart_approval_options(conn, row, expired=expired),
+        "cart_approval_options": _cart_approval_options(conn, row, latest, expired=expired),
     }
 
 
@@ -132,8 +137,24 @@ def watching(conn: Connection, row: Mapping, *, now: datetime) -> bool:
     )
 
 
-def _cart_approval_options(conn: Connection, row: Mapping, *, expired: bool) -> dict | None:
-    """Stub, always None: the request options over the latest cart's hash for a confirm-mode
-    APPROVED mandate (contracts §5 `GET /intents/{id}`). The checkout-transaction task (by
-    Oct 24) fills it when it adds carts, verdicts and approval records."""
-    return None
+def _cart_approval_options(
+    conn: Connection, row: Mapping, latest: Mapping | None, *, expired: bool
+) -> dict | None:
+    """The request options over the newest cart's hash (the raw 32-byte digest), or None
+    unless a confirm-mode APPROVED mandate can still approve it (contracts §5
+    `GET /intents/{id}`)."""
+    if latest is None:
+        return None
+    approved = conn.execute(_READ_APPROVAL, [row["intent_id"], latest["cart_hash"]]).fetchone()
+    checks = [
+        row["mode"] == "confirm",  # rule: opts_confirm_only
+        row["status"] == "APPROVED",  # rule: opts_approved_only
+        not expired,  # rule: opts_not_expired
+        latest["verdict"] is not None,  # rule: opts_has_verdict
+        (latest["verdict"] or {}).get("overall") != "fail",  # rule: opts_verdict_not_fail
+        approved is None,  # rule: opts_no_approval_yet
+    ]
+    if not all(checks):
+        return None
+    challenge = bytes.fromhex(latest["cart_hash"].removeprefix("sha256:"))
+    return passkeys.request_options(conn, row["user_id"], challenge)

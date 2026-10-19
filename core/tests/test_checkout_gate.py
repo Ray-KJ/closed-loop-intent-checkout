@@ -67,6 +67,26 @@ def reason_of(mandate=None, cart=None, verdict=_DEFAULT, now=NOW):
     return exc.value.reason
 
 
+def outcome_of(mandate=None, cart=None, verdict=_DEFAULT, approval=None, now=NOW):
+    """Run the gate and return the Reason it rejected with, or None if it allowed checkout,
+    so a missing rejection fails on the rule's own message instead of on `pytest.raises`."""
+    try:
+        check_checkout(
+            mandate if mandate is not None else MANDATE,
+            cart if cart is not None else CART,
+            VERDICT if verdict is _DEFAULT else verdict,
+            now=now,
+            approval=approval,
+        )
+    except CheckoutRejected as e:
+        return e.reason
+    return None
+
+
+CONFIRM = {**MANDATE, "mode": "confirm"}
+APPROVAL = {"intent_id": "int_7f3a", "cart_hash": CART_HASH, "credential_id": "cred"}
+
+
 # --- Required ---
 
 
@@ -96,16 +116,55 @@ def test_autonomous_rejects_unless_pass(verdict, reason):
     assert reason_of(verdict=verdict) == reason
 
 
+# --- Confirm mode: the approval record and the verdict ---
+
+
+def test_gate_confirm_without_approval_is_rejected():
+    assert outcome_of(mandate=CONFIRM, approval=APPROVAL) is None, "valid confirm case rejected"
+    got = outcome_of(mandate=CONFIRM, approval=None)
+    assert got == Reason.NO_CART_APPROVAL, (
+        f"confirm_needs_approval: confirm checkout allowed without an approval record (got {got})"
+    )
+
+
+def test_gate_confirm_approval_for_another_cart_is_rejected():
+    assert outcome_of(mandate=CONFIRM, approval=APPROVAL) is None, "valid confirm case rejected"
+    cases = {
+        "another cart_hash": {**APPROVAL, "cart_hash": "sha256:" + "0" * 64},
+        "another intent_id": {**APPROVAL, "intent_id": "int_0000"},
+    }
+    for name, approval in cases.items():
+        got = outcome_of(mandate=CONFIRM, approval=approval)
+        assert got == Reason.APPROVAL_NOT_FOR_THIS_CART, (
+            f"approval_for_this_cart: an approval for another cart was accepted ({name}, got {got})"
+        )
+
+
+def test_gate_confirm_refuses_a_verdict_that_is_not_pass_or_exception():
+    assert outcome_of(mandate=CONFIRM, approval=APPROVAL) is None, "valid confirm case rejected"
+    for overall in ("fail", "bogus"):
+        verdict = {**VERDICT, "overall": overall}
+        got = outcome_of(mandate=CONFIRM, approval=APPROVAL, verdict=verdict)
+        assert got == Reason.VERDICT_FAIL, (
+            "confirm_refuses_fail: a confirm checkout went ahead on a verdict that is not pass "
+            f"or exception ({overall!r}, got {got})"
+        )
+    autonomous = outcome_of(verdict={**VERDICT, "overall": "exception"})
+    assert autonomous == Reason.VERDICT_NOT_PASS, f"autonomous exception gave {autonomous}"
+
+
+def test_gate_allows_a_confirm_cart_with_approval_and_pass_or_exception():
+    for overall in ("pass", "exception"):
+        verdict = {**VERDICT, "overall": overall}
+        got = outcome_of(mandate=CONFIRM, approval=APPROVAL, verdict=verdict)
+        assert got is None, f"confirm with approval and {overall!r} was rejected: {got}"
+
+
 # --- Supporting ---
 
 
 def test_allows_valid_autonomous_checkout():
     assert check_checkout(MANDATE, CART, VERDICT, now=NOW) is None
-
-
-def test_confirm_mode_returns_not_implemented():
-    mandate = {**MANDATE, "mode": "confirm"}
-    assert reason_of(mandate=mandate) == Reason.CONFIRM_NOT_IMPLEMENTED
 
 
 def test_rejects_fulfilling_as_already_fulfilling():
@@ -201,9 +260,13 @@ def test_reasons_are_exactly_the_brief_list():
         "expired",
         "no_checkout_hash",
         "cart_hash_mismatch",
-        "confirm_not_implemented",
+        "no_cart_approval",
+        "approval_not_for_this_cart",
         "unknown_mode",
         "verdict_missing",
         "verdict_not_for_this_cart",
         "verdict_not_pass",
+        "verdict_fail",
+        "out_of_stock",
+        "no_cart",
     }
