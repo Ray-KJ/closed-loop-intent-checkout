@@ -19,6 +19,26 @@ No password or account creation is needed. Switching users and choosing Alex aga
 returns to that local identity; legacy local identities remain in the switcher. In Settings, choose **Create passkey** if
 one is not already marked ready. Each predefined local identity gets SGD 200 once.
 
+### Five sample authorizations in the normal list
+
+In Settings, choose **Prepare five samples**, which returns to Authorizations.
+The list contains revoked, expired, failed/refunded, completed/released and one
+waiting-for-price-drop case. Existing matching historical
+records are reused; older duplicates are archived without deleting related records.
+The watching request can be run, revoked or triggered with the demo price control.
+The preparation will refuse to hide existing active permissions and will not duplicate
+records if repeated. There is no separate scenario preview page.
+
+### Test the price control on the watching sample
+
+Select the Relay Clothing watch (initial budget SGD 19.99), then expand **Demo price
+control**. Enter variant `var_0108775015_M` (Cotton joggers, Dark Blue, M).
+Set **New unit price (SGD)** to `30.00`: the price drops from 49.99 but remains above
+the budget, so the request keeps watching. Then set it to `19.00`: the matching
+listing passes the checks and autonomous checkout creates one order in escrow.
+These are local mock prices and funds. Raising the price back to `49.99` does not
+undo an order or reactivate a fulfilled authorization; create a new brief to repeat.
+
 ### Happy path: purchase, escrow, delivery
 
 1. In Catalogue, filter Trousers, Dark Blue and M. Choose **Cotton joggers**
@@ -48,13 +68,25 @@ debit should occur. Existing orders and wallet history remain visible.
 
 Repeat the slim-cut brief with **Confirm before paying**. After the agent runs,
 inspect the failed fit under **Every requirement**, then compare **Summary**.
-Open the cart approval dialog, review its evidence and choose **Keep reviewing**
-to close without approving. Revoke the authorization if rejecting the purchase;
-there should be no checkout or wallet debit.
-The mock also permits explicit flagged-cart approval. Only actual exception rows
-lead to COMPLETED_WITH_EXCEPTIONS; whether fail-only approval is allowed still needs
-the clarification recorded in
-[alignment gaps](../frontend/PRD_ALIGNMENT.md).
+The screen explains that the failed cart cannot be approved; no approval button
+should appear. Revoke the authorization if rejecting the purchase. There should
+be no checkout or wallet debit.
+
+For the distinct **Cannot tell** path, use a T-shirt brief in confirm mode and add
+"machine washable" as a requirement. The local listing has no washing evidence.
+Review that exception, approve the exact cart, and complete matching delivery to
+see COMPLETED_WITH_EXCEPTIONS. An exception permits an informed choice; a failed
+requirement does not.
+
+### Waiting for a price drop (local fixtures)
+
+An autonomous request with no affordable match stays APPROVED and displays Watching.
+Open **Demo price change** on its authorization, enter a matching fixture variant ID
+and a lower SGD price, then update it. Eligible watching requests run another check;
+a passing cart purchases once, while a blocked cart keeps watching. Price changes
+affect the shared local fixture catalog and can trigger other users' watching requests.
+Revoke rehearsal requests when finished. These local fixtures differ from the planned
+integrated catalog below.
 
 For a refund walkthrough, create another passing purchase, mark it shipped and
 choose **Delivery mismatch · Refund**. Expect FAILED, REFUNDED and restoration of

@@ -29,5 +29,10 @@ export const markShipped = (...args) => api.markShipped(...args)
 export const markDelivered = (...args) => api.markDelivered(...args)
 export const getWallet = (...args) => api.getWallet(...args)
 export const addDemoFunds = (...args) => api.addDemoFunds(...args)
+export const setDemoPrice = (...args) => api.setDemoPrice(...args)
+export const prepareAuthorizationSamples = (...args) => {
+  if (isCoreMode) throw new Error('Sample authorizations are available only in the local demo.')
+  return api.prepareAuthorizationSamples(...args)
+}
 export const createTopUp = (...args) => api.createTopUp(...args)
 export const watchAuthorization = (...args) => isCoreMode ? api.watchAuthorization(...args) : () => {}

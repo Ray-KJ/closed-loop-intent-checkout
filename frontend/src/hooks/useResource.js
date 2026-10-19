@@ -7,7 +7,7 @@ export function useResource(loader) {
   const reload = useCallback(() => setVersion((value) => value + 1), [])
   useEffect(() => {
     let current = true
-    loader().then((data) => {
+    Promise.resolve().then(loader).then((data) => {
       if (current) setState({ data, error: '', loader, version })
     }).catch((error) => {
       if (current) setState({ data: null, error: error.message || 'Something went wrong.', loader, version })

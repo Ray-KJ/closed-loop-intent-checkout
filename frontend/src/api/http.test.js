@@ -53,3 +53,15 @@ test('cancelled WebAuthn prompts do not produce a fake credential', async () => 
   vi.stubGlobal('navigator', { credentials: { get: vi.fn().mockResolvedValue(null) } })
   await expect(signWithPasskey({ challenge: 'AQ' })).rejects.toThrow('cancelled')
 })
+
+
+test.each([
+  [{ reasons: ['unknown_value'], field: 'slots[0].hard.color', allowed: ['Black', 'Dark Blue'], value: 'purple' }, ['purple', 'Black', 'Dark Blue']],
+  [{ reasons: ['parse_invalid'], field: 'slots[0].hard.max_price', value: 0 }, ['invalid', '0']],
+  [[{ loc: ['body', 'amount'], msg: 'Input should be a valid integer', type: 'int_type' }], ['amount', 'valid integer']],
+])('structured refusals and FastAPI validation produce readable hints', async (detail, hints) => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ detail }), { status: 422 })))
+  const error = await coreRequest('/intents', { userId: 'usr_01' }).catch((error) => error)
+  for (const hint of hints) expect(error.message).toContain(hint)
+  expect(error.detail).toEqual(detail)
+})

@@ -35,14 +35,28 @@ fallback if storage is blocked. Switching away and back does not reseed a wallet
 
 Passkeys, parsing, judging, stock and ledger transfers are simulated. The fixture
 agent searches each allowed color and picks one variant. Failed or unverifiable
-checks block autonomous checkout; confirm mode can explicitly approve a flagged
-cart. Order snapshots retain the checked listing. Delivery with exceptions completes
-WITH_EXCEPTIONS; a fail-only approved cart does not use that exception status.
+checks block autonomous checkout. Confirm mode can approve an exception (displayed
+as Cannot tell), but a failed cart cannot be approved. Order snapshots retain the
+checked listing. Delivery with accepted exceptions completes WITH_EXCEPTIONS.
+Requests with no match or an autonomous blocked cart watch for price drops until
+expiry; the authorization page includes a demo price-change control.
 
 GET list/detail are read-only. Attempting an expired transition can persist EXPIRED;
 revoking an already-expired authorization succeeds with EXPIRED. Paid records do not
 expire. Intent/order reads are scoped to the selected user; demo ship/deliver controls
 can be operated by any selected user. Real server enforcement is still required.
+
+## Five sample authorizations
+
+Settings → Prepare five samples configures the normal local authorization list with
+one revoked, one expired, one failed/refunded, one completed/released and one
+signed request watching for a price drop. Existing terminal
+examples are reused. Older duplicates are archived from the list, with their
+records, orders and ledger retained. Active permissions must be finished or revoked
+first. Preparation is once per user; repeating it does not duplicate records or funds.
+New purchases can subsequently be added normally. These are mock-store records,
+not a separate preview page or backend/LLM results. Demo funding is added only if a
+missing sample purchase needs it. Expired authorizations have no Revoke button.
 
 ## Core integration mode
 
@@ -51,7 +65,6 @@ Copy `.env.example` to `frontend/.env.local` and configure:
 ```dotenv
 VITE_API_MODE=core
 VITE_CORE_API_BASE=/api
-VITE_CORE_INTENT_SCHEMA=single
 ```
 
 Restart Vite. Configure CORE_PROXY_TARGET and VITE_DEMO_USERS_JSON with the team's
@@ -64,15 +77,21 @@ It uses browser WebAuthn registration/signing and fetch-based SSE. Stripe test
 Payment Element needs VITE_STRIPE_PUBLISHABLE_KEY=pk_test_... and a Core-created
 client_secret. Only the verified server webhook credits the wallet.
 
-The default single PATCH wire schema is a proposal matching the team's new decision.
-`VITE_CORE_INTENT_SCHEMA=slots` can target the earlier contract using exactly one
-slot, without changing the single-product UI or total-budget semantics. Confirm the
-wire schema before enabling Core mode. Some response extensions also need agreement.
+The wire format always uses exactly one slot. The UI total budget maps to
+max_total; a separate per-unit price control is not introduced. Parsing receives
+current slots and returns the complete replacement. Order pages display bought
+item snapshots, and wallet pages use escrow_held and transaction kinds.
 
-Inspected branches core/skeleton, core/catalog-search, core/payment and core/mandates
-currently expose only health/search, not a complete shopping API. Enabling Core mode
-now will show missing-route errors for the remaining features. The frontend's real
-passkey/payment paths cannot yet be verified against those branches.
+Core mode keeps Add demo funds, with an idempotency key reused on retry. It follows
+latest_run and watching via SSE, resumes with Last-Event-ID after disconnects,
+and never repeats a purchase POST merely because a stream disconnected. Failures
+show structured refusal reasons rather than substituting demo data.
+
+Main at 3b840e4 includes catalog search, passkeys, mandate routes and demo price
+changes. Several catalog routes, wallet/order routes, run/events, approval/revoke
+and the run worker are still missing; model endpoints remain scaffolded. Full
+Core/LLM/payment integration therefore remains pending. See PRD_ALIGNMENT.md for
+the route inventory and the API list for all required endpoints.
 
 ## Team handoff
 

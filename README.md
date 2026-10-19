@@ -126,10 +126,12 @@ Shapes, lifecycle and endpoints: [`docs/contracts.md`](docs/contracts.md). Why i
 Shared development setup for a React frontend, a Core API and an independent LLM service.
 The frontend provides a local shopping demo with catalogue, authorizations, agent evidence,
 wallet and orders. It keeps one product per purchase following the team update.
-Default mode uses local mocks; an optional Core adapter prepares WebAuthn, SSE and
-Stripe test top-up UI. Core and LLM provide service entry points and environment
-checks; the shopping API routes and end-to-end model/payment integration remain work. The teammate's Core
-implementation is integrated separately with its Git history.
+Default mode uses local mocks; the Core adapter uses one slot per purchase,
+WebAuthn, reconnecting progress streams and order snapshots. It supports demo wallet
+funds alongside the optional Stripe test top-up UI. Main now includes catalog search,
+passkey and mandate routes, plus demo price changes; the remaining shopping routes,
+run worker and end-to-end model/payment integration are still work. See the frontend
+alignment document for the current route inventory.
 
 The architecture and scenarios above describe the intended integrated system.
 The current frontend uses local mock data, simulated passkeys and demo ledger funds;
