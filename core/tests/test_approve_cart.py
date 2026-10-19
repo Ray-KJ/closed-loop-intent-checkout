@@ -198,6 +198,25 @@ def test_approve_cart_with_another_users_passkey_is_wrong_user(api, test_databas
     _starting_state(test_database_url, s, 20000)
 
 
+def test_approve_cart_stores_the_credential_id_unpadded(api, test_database_url, fresh_user):
+    actor, s = _confirm(api, test_database_url, fresh_user, funds=20000)
+    padded = actor.credential_id + "=" * (-len(actor.credential_id) % 4)
+    assert padded != actor.credential_id, "the enrolled id must need padding for this test"
+    _starting_state(test_database_url, s, 20000)
+    body = {**approval_body(actor, s.cart_hash), "credential_id": padded}
+
+    r = _approve(api, s.user_id, s.intent_id, body)
+
+    assert r.status_code == 200, r.text
+    with connect(test_database_url) as conn:
+        stored = conn.execute(
+            "SELECT credential_id FROM approvals WHERE intent_id = %s", [s.intent_id]
+        ).fetchone()[0]
+    assert stored == actor.credential_id, (
+        f"credential_id_normalised: the stored credential id kept its padding (got {stored!r})"
+    )
+
+
 def test_approve_cart_catches_a_price_rise_since_the_check(api, test_database_url, fresh_user):
     actor, s = _confirm(api, test_database_url, fresh_user, funds=20000)
     _starting_state(test_database_url, s, 20000)

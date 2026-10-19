@@ -150,7 +150,8 @@ def _approve(
     passkeys.verify_assertion(conn, user_id=user_id, assertion=assertion, challenge=challenge)  # noqa: E501  # rule: approve_verifies_passkey
 
     # The same normalisation verify_assertion applies before it checks the credential.
-    credential_id = bytes_to_base64url(base64url_to_bytes(assertion["credential_id"]))
+    credential_id = assertion["credential_id"]
+    credential_id = bytes_to_base64url(base64url_to_bytes(credential_id))  # noqa: E501  # rule: credential_id_normalised
     raw = {k: assertion[k] for k in _ASSERTION_FIELDS[1:]}
     conn.execute(
         _INSERT_APPROVAL, [intent_id, latest["cart_hash"], credential_id, Jsonb(raw), now]
