@@ -103,7 +103,8 @@ def check_checkout(
     if mode == "confirm":
         if approval is None:  # rule: confirm_needs_approval
             raise CheckoutRejected(Reason.NO_CART_APPROVAL)
-        if approval["cart_hash"] != cart_hash or approval["intent_id"] != mandate["intent_id"]:  # noqa: E501  # rule: approval_for_this_cart
+        wanted = (mandate["intent_id"], cart_hash)
+        if approval is not None and (approval["intent_id"], approval["cart_hash"]) != wanted:  # noqa: E501  # rule: approval_for_this_cart
             raise CheckoutRejected(Reason.APPROVAL_NOT_FOR_THIS_CART)
     elif mode != "autonomous":
         raise CheckoutRejected(Reason.UNKNOWN_MODE)
