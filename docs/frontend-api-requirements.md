@@ -104,4 +104,4 @@ HTTP timeout 30 秒，長於目前 Core 的單次 LLM timeout；串流獨立使�
 main 3b840e4 已有 intent create/parse/edit/register/sign/list/detail、passkey、catalog search、demo price 路由。
 Wallet/order、catalog detail/sellers/options、run/events/approve/revoke 等路由及真正 orchestrator 仍需 Core 補齊。
 因此目前以 contracts 格式的 HTTP fixtures 測試 adapter、重連與畫面；不得宣稱真實服務已端到端驗收。
-Setup 的密碼／ports 隔離、LLM provider／parse/judge 實作與四個整合示範腳本，留給後續獨立工作。
+Setup 的密碼與 ports 隔離見 [setup](setup.md)；LLM provider／parse/judge 實作與四個整合示範腳本，留給後續獨立工作。

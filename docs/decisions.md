@@ -223,10 +223,11 @@ Superseded by D34 (2026-10-14).
 **Rejected.** A per-exception accept step.
 **Revisit if.** Disputes over an exception the user approved come into scope; the cheaper fix then is to include the list of exceptions in the signed approval.
 
-## D34. Dev setup: the compose stack is the team standard and the demo start [decided 2026-10-14; supersedes D21]
+## D34. Dev setup: the compose stack is the team standard and the demo start [decided 2026-10-14; updated 2026-10-19; supersedes D21]
 
-**Decision.** The compose setup from PR #6 is the team standard and the demo start: `make up`; Postgres with pgvector on `127.0.0.1:5434`; the LLM service is not on the database's compose network, but that alone does not keep it from the database: tested 2026-10-14, it connects through the host-published port (`host.docker.internal:5434`), and the compose default login works. The fix is listed in "Open before the freeze" in contracts.md. Running one service natively against the compose database is allowed.
-**Why.** It is already built and the team uses it. It is meant to move the "LLM has no database" boundary (D5) into the network layout; that needs the fix listed in "Open before the freeze". It gives the one-command start that D21 deferred. Source mounts keep live reload.
+**Decision.** The compose setup from PR #6 is the team standard and the demo start: `make up`. Default mode publishes only the frontend; Postgres is internal at `db:5432` and Core at `core:8000`. `make env` generates a database password in the ignored root `.env`; Compose has no default password. Native development is opt-in through `compose.native.yaml` (`make native-up` or `make native-core`), with backend ports bound to localhost. Existing volumes use `make db-password` to update the role and local configuration without deleting data. [Setup commands and checks](setup.md).
+
+**Why.** The stack is already built and the team uses it. Source mounts preserve reload, and native development remains possible. Tested 2026-10-14, LLM could connect to the host-published DB port using the known default login. Verified 2026-10-19, default mode closes that route: LLM cannot connect to `db:5432` or host ports 5434/8000, and receives no DB credentials. Core and LLM still share their HTTP network; this is not a one-way firewall between those services.
 **Rejected.** Keeping D21 (throws away a working setup and leaves the boundary to code alone). All-Docker only (blocks native work, which the Core build loop uses).
 **Revisit if.** The build loop can't reach the compose database.
 

@@ -1,0 +1,16 @@
+# Opt in only when a host process needs these services. Never loaded by default.
+# docker compose -f compose.yaml -f compose.native.yaml up -d --wait db llm
+services:
+  db:
+    ports:
+      - "127.0.0.1:${CORE_DB_PORT:-5434}:5432"
+    networks: [database_access]
+  core:
+    ports:
+      - "127.0.0.1:${CORE_PORT:-8000}:8000"
+  llm:
+    ports:
+      - "127.0.0.1:${LLM_PORT:-8001}:8001"
+
+networks:
+  database_access:
