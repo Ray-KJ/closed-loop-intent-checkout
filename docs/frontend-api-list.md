@@ -1,69 +1,89 @@
 # 前端 API 精簡清單
 
-**所有端點均列為待完成／待串接需求；本文件不記錄實作完成狀態。**
-依據目前 [contracts](contracts.md) 與 [decisions](decisions.md)，詳細欄位與待討論項目見 [API 需求](frontend-api-requirements.md)。
+前端交接入口，依 [contracts 第 5 節](contracts.md#5-endpoints) 整理（2026-10-19）。
+**所有端點均列為待完成／待串接需求；本文件不記錄後端實作完成狀態。**
+正式格式及決策以 [contracts](contracts.md)／[decisions](decisions.md) 為準；補充解釋見 [詳細需求](frontend-api-requirements.md)。
+舊 email 清單與平面 `{hard, soft}` 傳輸提案作廢，不再維護另一套 API。
 
-Core：`http://localhost:8000`。Vite 代理：`/api`，例如 `/api/catalog/search`。
-除 `/health` 與 Stripe webhook 外，請求附 `X-Demo-User: <user_id>`；`user_id` 不放 body。
-GET 輸入為 query；`{id}` 為路徑參數；POST／PATCH 為 JSON body。`—` 表示無 body，`?` 表示可省略。
+開發環境由 Vite `/api` 代理 Core。除 `/health`、Stripe webhook 外，均帶 `X-Demo-User: <user_id>`；不在 body 傳 user ID。
+GET 輸入為 query，POST／PATCH 為 JSON；`—` 為不需 body。金額均為 SGD 整數分。
 
-**2026-10-14 團隊更新：一份授權只買一種商品，保留目前總預算與數量設計。**
-以下 contracts 表仍反映 repo 中的 slots 格式；不代表前端要增加多商品功能。
-Core 必須確認新決定的 wire schema：單商品提案 `PATCH {hard?, soft?, seller_allowlist?, expires_at?}`，
-或保留只有一個 slot 的包裝。前端預設採 single 提案，也提供單 slot adapter；兩者不可混用金額語意。
-
-## Contracts 內的需求：全部待完成／待串接
-
-`Mandate`、`Cart`、`Verdict` 直接採用 contracts 第 1–3 節。
-未定義完整回應形狀的端點在下表明確標示，不能視為已定案。
+## 商品與商店：待完成／待串接
 
 | 方法與 URL | 輸入 | 輸出 |
 |---|---|---|
-| `GET /catalog/search` | `q?, category?, color?, size?, max_price?`；單色、單價分 | 商品與 variants；前端提案包裝 `{products: Product[]}` |
-| `GET /catalog/products/{id}` | `product_id` | `Product`，含 variants 與商品文字 |
-| `POST /intents` | `{raw_request, mode}` | `Mandate`，`DRAFT` |
-| `PATCH /intents/{id}` | `{slots?, max_total?, seller_allowlist?, expires_at?}` | 儲存後的 `Mandate`；只允許 `DRAFT` |
-| `GET /intents` | — | `(Mandate + expired)[]`，新到舊，無分頁，無 cart／verdict／log |
-| `GET /intents/{id}` | `intent_id` | mandate（含 `expired`）、最新 cart、verdict、log；包裝待議 |
-| `POST /intents/{id}/register` | — | WebAuthn `AssertionOptions`；狀態變成 `REGISTERED` |
-| `POST /intents/{id}/sign` | `Assertion` | `Mandate`，`APPROVED` |
-| `POST /intents/{id}/run` | — | 啟動執行；前端提案 `202 {run_id, intent_id}`，待議 |
-| `GET /intents/{id}/events` | `intent_id`；重連方式待議 | SSE 進度；事件格式與身分傳遞方式待議 |
-| `POST /intents/{id}/approve-cart` | `Assertion`；冪等 key（header 名稱待議） | 批准並 checkout；回應包裝待議，前端需 mandate／order ID |
-| `POST /intents/{id}/revoke` | — | 更新的 mandate；已過期時 `200`、`EXPIRED` |
-| `GET /wallet` | — | balance 與 ledger entries；前端額外需要 held escrow、currency，待議 |
-| `POST /wallet/topup` | `{amount}`，整數分 | `{client_secret}`，供 Stripe 使用 |
-| `GET /orders/{id}` | `order_id` | 訂單與 escrow；前端額外顯示欄位見詳細需求 |
-| `POST /orders/{id}/ship` | — | 標記出貨；前端需更新的訂單，回應形狀待議 |
-| `POST /orders/{id}/deliver` | `{matches: boolean}` | 釋放／退款；前端需更新的訂單，回應形狀待議 |
-| `POST /passkeys/register/begin` | — | WebAuthn `CreationOptions` |
-| `POST /passkeys/register/finish` | `RegistrationCredential` | `201 {credential_id, created_at}` |
+| `GET /catalog/search` | `q?, category?, color?, size?, max_price?`；單色、單價上限 | `{products: Product[]}`；最多 20 個，僅含符合條件且有庫存的 variants |
+| `GET /catalog/products/{id}` | product ID | `Product`；所有有庫存的 variants，無庫存時 `[]` |
+| `GET /catalog/sellers` | — | `{sellers: [{seller_id, name}]}` |
+| `GET /catalog/options` | — | `{categories, colors, sizes}`；與 Core 驗證使用同一詞彙 |
+
+Product 沒有 seller_name；前端以 seller_id 對照 sellers。完整欄位見 contracts 的 Product shape。
+
+## 授權與代理：待完成／待串接
+
+**一次只買一種商品，傳輸仍是 slots 陣列，長度固定為 1。**
+UI 的總預算放 `max_total`，slot 的單價上限 `hard.max_price` 設 `null`；不增加多商品或單價編輯畫面。
+
+| 方法與 URL | 輸入 | 輸出 |
+|---|---|---|
+| `POST /intents/parse` | `{raw_request, current: {slots, max_total} 或 null}` | 完整 `{slots, max_total, reply}`；不儲存資料 |
+| `POST /intents` | `{raw_request, mode}` | `201 MandateView`，DRAFT |
+| `PATCH /intents/{id}` | `{slots?, max_total?, seller_allowlist?, expires_at?}` | `MandateView`；僅 DRAFT 可改 |
+| `GET /intents` | — | `MandateView[]`，自己的授權，新到舊；含 expired／watching，沒有 cart／verdict／log |
+| `GET /intents/{id}` | intent ID | `IntentDetail`，包裝見下方 |
+| `POST /intents/{id}/register` | — | `RequestOptions`，移至 REGISTERED |
+| `POST /intents/{id}/sign` | `Assertion` | APPROVED 的 `MandateView` |
+| `POST /intents/{id}/run` | —；**不帶冪等 key** | `202 {intent_id, run_id}`；已有執行中工作時 409 run_in_progress |
+| `GET /intents/{id}/events` | fetch 加身分 header；重連帶 `Last-Event-ID` | SSE；事件格式以 contracts 為準 |
+| `POST /intents/{id}/approve-cart` | `Assertion`；header `Idempotency-Key` | `{intent_id, status: "FULFILLING", order_id}`；fail 不可批准，exception 可批准 |
+| `POST /intents/{id}/revoke` | — | `MandateView`；已過期時成功回 EXPIRED |
+
+IntentDetail：`{mandate, latest_cart, verdict, log, latest_run, run_events, order_id, signing_options, cart_approval_options}`。
+兩個 options 欄位由 Core 重建；前端重新整理後可接續簽署。過期時均為 null。
+不用額外 `/approve-cart/options` 端點，也不傳舊版的 challenge_id 包裝。
+
+## 訂單與錢包：待完成／待串接
+
+| 方法與 URL | 輸入 | 輸出 |
+|---|---|---|
+| `GET /orders` | — | `{orders: OrderView[]}`，自己的訂單，新到舊、無分頁 |
+| `GET /orders/{id}` | order ID | `OrderView` 加 verdict／log |
+| `POST /orders/{id}/ship` | — | 更新的 `OrderView` |
+| `POST /orders/{id}/deliver` | `{matches: boolean}` | 更新的 `OrderView`；釋放或退款 |
+| `GET /wallet` | — | `{balance, escrow_held, entries}` |
+| `POST /wallet/demo-funds` | `{amount}`，1–100000；header `Idempotency-Key` | 更新的 wallet；Core 模式也可用，不經 Stripe |
+| `POST /wallet/topup` | `{amount}`，至少 1 | `{client_secret}`；由驗簽 webhook 入帳 |
+| `POST /demo/variants/{variant_id}/price` | `{price}`，1–1000000 | `{variant_id, product_id, previous_price, price, runs_started: [{intent_id, run_id}]}`；示範降價觸發重新執行 |
+
+OrderView 使用已購買的 `items` snapshot，含 seller_id／seller_name；前端從 items[0] 轉成單商品畫面所需資料。
+Wallet entries 含 `kind`／`order_id`，不靠正負號猜加值或退款。
+每次獨立批准／示範加值使用新 key，同一次動作的重試沿用原 key。
+
+## 示範身分與 Passkey：待完成／待串接
+
+| 方法與 URL | 輸入 | 輸出 |
+|---|---|---|
+| `POST /passkeys/register/begin` | — | WebAuthn CreationOptions |
+| `POST /passkeys/register/finish` | Browser RegistrationCredential | `201 {credential_id, created_at}`；並行註冊可能 409 already_enrolled |
 | `GET /passkeys` | — | `[{credential_id, transports, created_at}]` |
-| `GET /health` | —，不需身分 header | `200 {status: "ok", database: "reachable"}` 或 `503 {status: "error", database: "unreachable"}` |
+| `GET /health` | —；不需身分 header | `200 {status: "ok", database: "reachable"}`，或 DB 不可用的 503 |
 
-`Assertion` = `{credential_id, authenticator_data, client_data_json, signature}`，binary 欄位以 base64url 傳遞。
-`RegistrationCredential` = `{id, rawId, response: {clientDataJSON, attestationObject, transports}, type}`。
-Passkey 註冊和 mandate 的 `/register` 是不同操作。
+示範使用者保留在 VITE_DEMO_USERS_JSON：usr_01 Alex、usr_02 Sam、usr_03 Jamie。
+不新增 `/demo/users`、`/auth/me`、login/signup/logout 或 demo-session 路由。
 
-## 前端補充提案：全部待討論／待完成／待串接
+Assertion：`{credential_id, authenticator_data, client_data_json, signature}`，binary 使用 base64url。
+RequestOptions：`{challenge, rpId, allowCredentials, userVerification: "required", timeout}`。
+Passkey enrolment 與 mandate register 是不同操作，完整 browser credential 欄位以 contracts 為準。
 
-這些 URL 尚未列入共同 contracts，須由團隊同意後實作。
+## 共同狀態與錯誤
 
-| 方法與 URL | 輸入 | 輸出／用途 |
-|---|---|---|
-| `GET /catalog/sellers` | — | `{sellers: [{seller_id, name}]}`；允許商店選擇器 |
-| `GET /catalog/options` | — | `{categories: string[], colors: string[], sizes: string[]}`；篩選選項，也可改用共用靜態清單 |
-| `GET /orders` | — | `{orders: OrderView[]}`；目前使用者的訂單，新到舊；分頁待議 |
-| `GET /demo/users` | —；初次取得身分清單的 header 規則待議 | `{users: [{user_id, name, email}]}`；也可由共用 seeded-user 設定取代此 API |
-| `POST /intents/parse` | `{raw_request, current: {slots, max_total}}` | `{slots, max_total, reply}`；若保留多輪對話，用 Core 呼叫 LLM；也可改為送完整請求到 `POST /intents`，取消此 API |
+- expired／watching 由 Core 計算，前端顯示，不自行改狀態。watching 也可能來自 blocked 的 run。
+- latest_run 提供 state／outcome／reason；不用 mock 的 run_note 作 Core 協定。
+- SSE：run.started、agent.step、check.done、run.completed、run.failed。watching 期間維持連線；斷線只重讀／重連，不重送 run 或 checkout。
+- Core 拒絕：`{detail: {reasons: [...], field?, allowed?, value?}}`；FastAPI 驗證的 detail 是陣列。
+- unknown_value／parse_invalid 應提示要修改的欄位和值；already_enrolled 後重新取得 passkey 狀態。
 
-另須決定如何取得 cart approval 的 WebAuthn request options：可擴充 `GET /intents/{id}` 回應或新增 options 端點。**目前沒有已定案的 URL。**
+## 後端配套：待完成（非前端直呼）
 
-## 後端配套需求（非前端直接呼叫）：待完成
-
-| 方法與 URL | 輸入 | 輸出 |
-|---|---|---|
-| `POST /webhooks/stripe` | Stripe event、`Stripe-Signature` header | 驗簽及去重後確認接收；HTTP／body 形狀待議 |
-
-前端不直接呼叫 LLM 的 `/parse`、`/agent/step`、`/judge`，也不需要獨立 `/checkout`。
-本機「Add demo funds」、儲存草稿、登出是 mock／本機操作，不能直接當成共同 API。
+`POST /webhooks/stripe` 接收 Stripe event 與 Stripe-Signature，驗簽、去重後入帳。
+前端不直接呼叫 LLM `/parse`、`/agent/step`、`/judge`，不需要獨立 `/checkout`。

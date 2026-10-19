@@ -69,3 +69,8 @@ export function checkIntent(mandate, product, variant, cart_hash) {
   }
   return { intent_id: mandate.intent_id, cart_hash, overall: checks.some((check) => check.result === 'fail') ? 'fail' : checks.some((check) => check.result === 'exception') ? 'exception' : 'pass', constraints: checks, checked_at: isoTime() }
 }
+
+export function updatedRequest(previous, message) {
+  const text = message.trim()
+  return previous?.trim() && previous.trim() !== text ? `${previous.trim()}\nUpdate: ${text}` : text
+}

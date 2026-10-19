@@ -1,23 +1,38 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { makeDraft } from '../mocks/agent'
 
-let api, storage, fetch, mandate, patched
+let api, storage, fetch, mandate, detail, patched, order, wallet
+const credentials = { challenge: 'AQ', rpId: 'localhost', allowCredentials: [], userVerification: 'required', timeout: 60000 }
 beforeEach(async () => {
   vi.resetModules()
   vi.stubEnv('VITE_API_MODE', 'core')
+  // An obsolete local flag cannot switch Core back to the removed flat proposal.
   vi.stubEnv('VITE_CORE_INTENT_SCHEMA', 'single')
   storage = new Map()
   vi.stubGlobal('localStorage', { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: (key) => storage.delete(key) })
-  mandate = { ...makeDraft(), raw_request: 'navy cotton joggers', intent_id: 'int_core', user_id: 'usr_01', status: 'DRAFT', expired: false, created_at: '2026-10-14T00:00:00Z' }
+  const draft = makeDraft()
+  mandate = { intent_id: 'int_core', user_id: 'usr_01', raw_request: 'navy cotton joggers', mode: 'confirm', slots: [{ id: 'slot1', hard: { ...draft.hard, max_price: null }, soft: [] }], max_total: 6000, seller_allowlist: null, expires_at: draft.expires_at, status: 'DRAFT', expired: false, watching: false, created_at: '2026-10-19T00:00:00Z' }
+  detail = { mandate, latest_cart: null, verdict: null, log: [], latest_run: null, run_events: [], order_id: null, signing_options: null, cart_approval_options: null }
+  order = { order_id: 'ord_1', intent_id: 'int_core', cart_hash: 'sha256:example', amount: 4999, escrow: 'HELD', shipped_at: null, delivered_at: null, created_at: '2026-10-19T01:00:00Z', status: 'FULFILLING', mode: 'confirm', seller_id: 'sel_03', seller_name: 'Relay Clothing', items: [{ slot: 'slot1', product_id: 'prd_0525500', variant_id: 'var_0525500035_M', prod_name: 'Mike jogger', category: 'Trousers', color: 'Dark Blue', size: 'M', qty: 1, unit_price: 4999, image_url: null }] }
+  wallet = { balance: 15001, escrow_held: 4999, entries: [{ entry_id: 1, account: 'wallet:usr_01', amount: 4999, ref: 1, kind: 'refund', order_id: 'ord_1', at: '2026-10-19T01:00:00Z' }] }
   patched = null
   fetch = vi.fn(async (url, options) => {
     let body
     if (url === '/api/passkeys') body = []
     else if (url === '/api/catalog/sellers') body = { sellers: [{ seller_id: 'sel_03', name: 'Relay Clothing' }] }
     else if (url === '/api/catalog/options') body = { categories: ['Trousers'], colors: ['Black', 'Dark Blue'], sizes: ['XS', 'S', 'M', 'L', 'XL'] }
+    else if (url === '/api/catalog/products/prd_0525500') body = { product_id: 'prd_0525500', prod_name: 'Mike jogger', category: 'Trousers', detail_desc: 'Synthetic listing.', seller_id: 'sel_03', variants: [] }
     else if (url === '/api/intents' && options.method === 'POST') body = mandate
+    else if (url === '/api/intents') body = [mandate]
+    else if (url === '/api/intents/parse') body = { slots: [{ id: 'slot1', hard: { category: 'Trousers', color: ['Black'], size: 'M', qty: 1, max_price: null }, soft: [] }], max_total: 4000, reply: 'Updated the whole brief.' }
     else if (url === '/api/intents/int_core' && options.method === 'PATCH') { patched = JSON.parse(options.body); body = mandate }
-    else if (url === '/api/intents/int_core') body = { mandate, latest_cart: null, verdict: null, log: [] }
+    else if (url === '/api/intents/int_core/sign') { mandate.status = 'APPROVED'; body = mandate }
+    else if (url === '/api/intents/int_core/run') body = { intent_id: 'int_core', run_id: 'run_1' }
+    else if (url === '/api/intents/int_core/approve-cart') body = { intent_id: 'int_core', status: 'FULFILLING', order_id: 'ord_1' }
+    else if (url === '/api/intents/int_core') body = detail
+    else if (url === '/api/orders') body = { orders: [order] }
+    else if (url === '/api/orders/ord_1') body = { ...order, verdict: { overall: 'exception', constraints: [] }, log: [] }
+    else if (url === '/api/wallet' || url === '/api/wallet/demo-funds') body = wallet
     else return new Response(JSON.stringify({ detail: 'Not Found' }), { status: 404 })
     return new Response(JSON.stringify(body))
   })
@@ -27,32 +42,96 @@ beforeEach(async () => {
 })
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
-test('Core adapter keeps a single-product total budget and sends permission edits separately', async () => {
+test('one-product UI always sends one slot and maps total budget without a unit-price limit', async () => {
   const draft = { ...makeDraft(), raw_request: 'navy cotton joggers' }
   await api.createAuthorization(draft)
   const create = fetch.mock.calls.find(([url, options]) => url === '/api/intents' && options.method === 'POST')
   expect(JSON.parse(create[1].body)).toEqual({ raw_request: draft.raw_request, mode: draft.mode })
-  expect(patched).toEqual({ hard: draft.hard, soft: draft.soft, seller_allowlist: draft.seller_allowlist, expires_at: draft.expires_at })
-  expect(patched.hard.max_price).toBe(6000)
+  expect(patched).toEqual({ slots: [{ id: 'slot1', hard: { ...draft.hard, max_price: null }, soft: draft.soft }], max_total: 6000, seller_allowlist: null, expires_at: draft.expires_at })
   expect(storage.has('relay.demo.v2')).toBe(false)
   expect(fetch.mock.calls.every(([, options]) => options.headers['X-Demo-User'] === 'usr_01')).toBe(true)
 })
 
-test('optional old-contract adapter sends exactly one slot without turning total budget into unit price', async () => {
-  vi.stubEnv('VITE_CORE_INTENT_SCHEMA', 'slots')
-  vi.resetModules()
-  api = await import('./index')
-  mandate = { ...mandate, slots: [{ id: 'slot1', hard: { ...mandate.hard, max_price: null }, soft: [] }], max_total: 6000 }
-  delete mandate.hard; delete mandate.soft
-  const result = await api.createAuthorization({ ...makeDraft(), raw_request: 'navy cotton joggers' })
-  expect(patched.slots).toHaveLength(1)
-  expect(patched.slots[0].hard.max_price).toBeNull()
+test('partial edits preserve untouched requirements and the stored slot id', async () => {
+  mandate.slots[0].id = 'top'
+  mandate.slots[0].hard.color = ['Dark Blue']
+  await api.updateAuthorization('int_core', { soft: [{ id: 's1', text: 'cotton' }] })
+  expect(patched.slots[0]).toMatchObject({ id: 'top', hard: { color: ['Dark Blue'], qty: 1 }, soft: [{ id: 's1', text: 'cotton' }] })
   expect(patched.max_total).toBe(6000)
-  expect(result.hard.max_price).toBe(6000)
 })
 
-test('missing signing endpoint cannot produce a mock signature or wallet state', async () => {
+test('chat sends current slots and replaces the complete returned draft while retaining request context', async () => {
+  const draft = { ...makeDraft(), raw_request: 'navy cotton joggers, size M' }
+  const result = await api.sendAgentMessage('black, under $40', draft)
+  const request = fetch.mock.calls.find(([url]) => url === '/api/intents/parse')
+  expect(JSON.parse(request[1].body).current).toMatchObject({ slots: [{ id: 'slot1' }], max_total: 6000 })
+  expect(result.patch).toMatchObject({ hard: { category: 'Trousers', color: ['Black'], max_price: 4000 }, soft: [], raw_request: 'navy cotton joggers, size M\nUpdate: black, under $40' })
+})
+
+test('Core orders render bought snapshots without catalog lookups or mock product/variant fields', async () => {
+  const [list] = await api.getOrders()
+  const value = await api.getOrder('ord_1')
+  expect(list).toMatchObject({ product: { prod_name: 'Mike jogger', category: 'Trousers', seller_name: 'Relay Clothing', image_url: null }, variant: { color: 'Dark Blue', size: 'M' }, cart: { items: [{ qty: 1, unit_price: 4999 }] } })
+  expect(value.verdict.overall).toBe('exception')
+  expect(fetch.mock.calls.some(([url]) => url.includes('/catalog/products'))).toBe(false)
+})
+
+test('wallet uses escrow_held and preserves reason and order metadata', async () => {
+  expect(await api.getWallet()).toMatchObject({ escrow_held: 4999, currency: 'SGD', entries: [{ kind: 'refund', order_id: 'ord_1' }] })
+})
+
+test('demo top-ups work in Core mode with a stable retry key and bounded integer cents', async () => {
+  await api.addDemoFunds(5000, 'retry-once')
+  await api.addDemoFunds(5000, 'retry-once')
+  const calls = fetch.mock.calls.filter(([url]) => url === '/api/wallet/demo-funds')
+  expect(calls).toHaveLength(2)
+  expect(calls.every(([, request]) => request.headers['Idempotency-Key'] === 'retry-once' && request.body === '{"amount":5000}')).toBe(true)
+  const before = fetch.mock.calls.length
+  for (const amount of [0, -1, 0.5, 100001]) await expect(api.addDemoFunds(amount)).rejects.toThrow('1,000')
+  expect(fetch.mock.calls).toHaveLength(before)
+})
+
+test('products obtain seller names from the seller list', async () => {
+  expect(await api.getProduct('prd_0525500')).toMatchObject({ seller_name: 'Relay Clothing' })
+})
+
+test('a failed cart is rejected before invoking WebAuthn or payment', async () => {
+  detail.verdict = { overall: 'fail', constraints: [] }
+  detail.cart_approval_options = credentials
+  await expect(api.approveCart('int_core')).rejects.toThrow('cannot be approved')
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('/approve-cart'))).toBe(false)
+})
+
+test('run returns its real id and never sends an idempotency header', async () => {
+  expect(await api.runAuthorization('int_core')).toMatchObject({ run_id: 'run_1', run_started: true })
+  const request = fetch.mock.calls.find(([url]) => url.endsWith('/run'))
+  expect(request[1].headers['Idempotency-Key']).toBeUndefined()
+})
+
+test('missing signing endpoints cannot produce a fake credential or initialize mock funds', async () => {
   await expect(api.registerAuthorization('int_core')).rejects.toThrow('not found')
   expect(storage.has('relay.demo.v2')).toBe(false)
-  await expect(api.addDemoFunds(100)).rejects.toThrow('unavailable in Core mode')
+})
+
+
+test('a reload resumes signing from the options rebuilt in detail', async () => {
+  mandate.status = 'REGISTERED'
+  detail.signing_options = credentials
+  vi.stubGlobal('isSecureContext', true)
+  vi.stubGlobal('PublicKeyCredential', function () {})
+  const bytes = new Uint8Array([1]).buffer
+  const get = vi.fn().mockResolvedValue({ id: 'AQ', response: { authenticatorData: bytes, clientDataJSON: bytes, signature: bytes } })
+  vi.stubGlobal('navigator', { credentials: { get } })
+  const result = await api.approveAuthorization('int_core')
+  expect(result.status).toBe('APPROVED')
+  expect(new Uint8Array(get.mock.calls[0][0].publicKey.challenge)).toEqual(new Uint8Array([1]))
+  const post = fetch.mock.calls.find(([url]) => url.endsWith('/sign'))
+  expect(JSON.parse(post[1].body)).toEqual({ credential_id: 'AQ', authenticator_data: 'AQ', client_data_json: 'AQ', signature: 'AQ' })
+})
+
+test('a changed reviewed cart cannot be signed silently', async () => {
+  detail.verdict = { overall: 'pass', cart_hash: 'sha256:new', constraints: [] }
+  detail.cart_approval_options = credentials
+  await expect(api.approveCart('int_core', { expectedCartHash: 'sha256:reviewed', idempotencyKey: 'same-action' })).rejects.toThrow('cart changed')
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('/approve-cart'))).toBe(false)
 })

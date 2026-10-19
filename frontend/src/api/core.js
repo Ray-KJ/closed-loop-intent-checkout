@@ -1,18 +1,18 @@
 import { coreRequest, readEventStream } from './http'
-import { CORE_INTENT_SCHEMA } from './config'
 import { demoUsers } from '../mocks/user'
 import { makeDraft, welcomeMessage } from '../mocks/agent'
-import { validateRequirements } from './requirements'
+import { validateRequirements, updatedRequest } from './requirements'
 import { validateExpiry } from '../lib/authorization'
 import { colorSet } from '../lib/colors'
 import { enrollPasskey, signWithPasskey } from '../lib/webauthn'
-import { TERMINAL_STATES } from '../lib/status'
+import { mandateView as view, singleFields, orderView, walletView } from './views'
+import { followProgress } from './progress'
 
 const USER_KEY = 'relay.core.user'
 let selectedId = null
 try { selectedId = localStorage.getItem(USER_KEY) } catch { /* Session survives in memory. */ }
 export function getDemoUsers() {
-  // A manifest avoids depending on an undecided /demo/users bootstrap endpoint.
+  // Core seeds the same identities; no /demo/users endpoint is used.
   const users = import.meta.env.VITE_DEMO_USERS_JSON ? JSON.parse(import.meta.env.VITE_DEMO_USERS_JSON) : demoUsers
   if (!Array.isArray(users) || users.some((user) => !user.user_id || !user.email)) throw new Error('Configure the seeded Core users in VITE_DEMO_USERS_JSON.')
   return Promise.resolve(users)
@@ -39,18 +39,31 @@ export async function signIn({ user_id }) {
 }
 export const signOut = async () => { select(null); return null }
 export async function createPasskey() {
-  const options = await call('/passkeys/register/begin', { method: 'POST' })
-  await call('/passkeys/register/finish', { method: 'POST', body: await enrollPasskey(options) })
+  try {
+    const options = await call('/passkeys/register/begin', { method: 'POST' })
+    await call('/passkeys/register/finish', { method: 'POST', body: await enrollPasskey(options) })
+  } catch (error) {
+    if (!error.reasons?.includes('already_enrolled')) throw error
+    const user = await getUser()
+    if (!user?.hasPasskey) throw error
+    return user
+  }
   return getUser()
 }
 export const getSellers = () => call('/catalog/sellers')
 export const getCatalogueOptions = () => call('/catalog/options')
 export async function getProducts(filters = {}) {
   const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value != null && value !== ''))
-  const data = await call(`/catalog/search${query.size ? `?${query}` : ''}`)
-  return { ...data, products: data.products.map((product) => ({ ...product, seller_name: product.seller_name || product.seller_id })) }
+  const [data, { sellers }] = await Promise.all([call(`/catalog/search${query.size ? `?${query}` : ''}`), getSellers()])
+  return { ...data, products: data.products.map((product) => withSeller(product, sellers)) }
 }
-export const getProduct = (id) => call(`/catalog/products/${encodeURIComponent(id)}`)
+function withSeller(product, sellers) {
+  return { ...product, seller_name: sellers.find((seller) => seller.seller_id === product.seller_id)?.name || product.seller_id }
+}
+export async function getProduct(id) {
+  const [product, { sellers }] = await Promise.all([call(`/catalog/products/${encodeURIComponent(id)}`), getSellers()])
+  return withSeller(product, sellers)
+}
 
 let savedDraft = null
 export async function getAgentSetup(productId, variantId) {
@@ -69,26 +82,12 @@ export async function saveAgentDraft(draft, messages) {
 }
 export async function sendAgentMessage(message, draft) {
   if (!message.trim()) throw new Error('Write a request first.')
-  // This additive conversation API still needs agreement with Core.
-  const data = await call('/intents/parse', { method: 'POST', body: { raw_request: message, current: CORE_INTENT_SCHEMA === 'slots' ? slotFields(draft) : { hard: draft.hard, soft: draft.soft } } })
-  return { patch: { raw_request: message, ...singleFields(data.patch || data) }, reply: data.reply || 'Review the parsed requirements before signing.' }
+  // Stateless, multi-turn parsing: Core/LLM returns the whole updated draft.
+  const data = await call('/intents/parse', { method: 'POST', body: { raw_request: message, current: slotFields(draft) } })
+  return { patch: { raw_request: updatedRequest(draft.raw_request, message), ...singleFields(data) }, reply: data.reply || 'Review the parsed requirements before signing.' }
 }
-function slotFields({ hard, soft }) {
-  return { slots: [{ id: 'slot1', hard: { ...hard, color: colorSet(hard.color), max_price: null }, soft }], max_total: hard.max_price }
-}
-function singleFields(value) {
-  if (!value.slots) return value
-  if (value.slots.length !== 1) throw new Error('This frontend supports one product per purchase. Ask Core to return one item.')
-  const slot = value.slots[0]
-  return { hard: { ...slot.hard, max_price: value.max_total ?? (slot.hard.max_price == null ? null : slot.hard.max_price * slot.hard.qty) }, soft: slot.soft }
-}
-function view(data) {
-  const mandate = data.mandate || data
-  const fields = singleFields(mandate)
-  const value = { ...mandate, ...fields, ...Object.fromEntries(Object.entries(data).filter(([key]) => key !== 'mandate')), run_events: data.run_events || mandate.run_events || [], log: data.log || mandate.log || [] }
-  if (value.verdict) value.verdict = { ...value.verdict, constraints: value.verdict.constraints.map((check) => ({ ...check, constraint: check.constraint.replace(/^slot1\./, '').replace(/^max_total$/, 'hard.max_price') })) }
-  value.can_revoke = data.can_revoke ?? (!TERMINAL_STATES.includes(mandate.status) && mandate.status !== 'FULFILLING')
-  return value
+function slotFields({ hard, soft, slot_id = 'slot1' }) {
+  return { slots: [{ id: slot_id, hard: { ...hard, color: colorSet(hard.color), max_price: null }, soft }], max_total: hard.max_price }
 }
 export async function createAuthorization(draft) {
   validateRequirements(draft); validateExpiry(draft.expires_at)
@@ -105,46 +104,58 @@ export async function getAuthorization(id) {
 }
 export async function updateAuthorization(id, changes) {
   const { hard, soft, ...permissions } = changes
-  const body = hard ? { ...permissions, ...(CORE_INTENT_SCHEMA === 'slots' ? slotFields({ hard, soft }) : { hard, soft }) } : permissions
+  let body = permissions
+  if (hard || soft) {
+    const stored = await call(intentPath(id))
+    const current = singleFields(stored.mandate)
+    body = { ...permissions, ...slotFields({ ...current, hard: hard || current.hard, soft: soft || current.soft }) }
+  }
   return view(await call(intentPath(id), { method: 'PATCH', body }))
 }
-const signingOptions = new Map()
 export async function registerAuthorization(id) {
-  const options = await call(`${intentPath(id)}/register`, { method: 'POST' })
-  signingOptions.set(id, options)
+  await call(`${intentPath(id)}/register`, { method: 'POST' })
   return getAuthorization(id)
 }
 export async function approveAuthorization(id) {
-  // Reloaded REGISTERED records require Core to expose the original options in detail.
-  const options = signingOptions.get(id) || (await getAuthorization(id)).signing_options
-  if (!options) throw new Error('Core must supply signing_options to resume a registered authorization after reload.')
+  const detail = await getAuthorization(id)
+  const options = detail.signing_options
+  if (!options) throw new Error('This authorization cannot be signed now. Refresh its status and check whether it has expired.')
   await call(`${intentPath(id)}/sign`, { method: 'POST', body: await signWithPasskey(options) })
-  signingOptions.delete(id)
   return getAuthorization(id)
 }
 export async function runAuthorization(id) {
-  await call(`${intentPath(id)}/run`, { method: 'POST' })
-  return { intent_id: id, run_started: true }
+  const result = await call(`${intentPath(id)}/run`, { method: 'POST' })
+  return { ...result, run_started: true }
 }
-export async function approveCart(id, { idempotencyKey } = {}) {
+export async function approveCart(id, { idempotencyKey, expectedCartHash } = {}) {
   const detail = await getAuthorization(id)
+  if (expectedCartHash && detail.verdict?.cart_hash !== expectedCartHash) throw new Error('The cart changed. Review the latest purchase before approving.')
+  if (detail.verdict?.overall === 'fail') throw new Error('This cart does not meet your requirements and cannot be approved.')
   if (!detail.cart_approval_options) throw new Error('Core must supply cart_approval_options before this cart can be signed.')
-  await call(`${intentPath(id)}/approve-cart`, { method: 'POST', body: await signWithPasskey(detail.cart_approval_options), headers: { 'Idempotency-Key': idempotencyKey } })
+  await call(`${intentPath(id)}/approve-cart`, { method: 'POST', body: await signWithPasskey(detail.cart_approval_options), headers: { 'Idempotency-Key': idempotencyKey || crypto.randomUUID() } })
   return getAuthorization(id)
 }
 export async function revokeAuthorization(id) {
   await call(`${intentPath(id)}/revoke`, { method: 'POST' })
   return getAuthorization(id)
 }
-export const getOrders = async () => (await call('/orders')).orders
-export const getOrder = (id) => call(orderPath(id))
-export async function markShipped(id) { await call(`${orderPath(id)}/ship`, { method: 'POST' }); return getOrder(id) }
-export async function markDelivered(id, body) { await call(`${orderPath(id)}/deliver`, { method: 'POST', body }); return getOrder(id) }
-export const getWallet = () => call('/wallet')
+export const getOrders = async () => (await call('/orders')).orders.map(orderView)
+export const getOrder = async (id) => orderView(await call(orderPath(id)))
+export async function markShipped(id) { return orderView(await call(`${orderPath(id)}/ship`, { method: 'POST' })) }
+export async function markDelivered(id, body) { return orderView(await call(`${orderPath(id)}/deliver`, { method: 'POST', body })) }
+export const getWallet = async () => walletView(await call('/wallet'))
 export const createTopUp = (amount) => call('/wallet/topup', { method: 'POST', body: { amount } })
-export const addDemoFunds = async () => { throw new Error('Demo funds are unavailable in Core mode. Use a Stripe test top-up.') }
+export const addDemoFunds = async (amount, idempotencyKey = crypto.randomUUID()) => {
+  if (!Number.isSafeInteger(amount) || amount < 1 || amount > 100000) throw new Error('Add between SGD 0.01 and SGD 1,000 per demo top-up.')
+  return walletView(await call('/wallet/demo-funds', { method: 'POST', body: { amount }, headers: { 'Idempotency-Key': idempotencyKey } }))
+}
+export const setDemoPrice = (id, price) => call(`/demo/variants/${encodeURIComponent(id)}/price`, { method: 'POST', body: { price } })
 export function watchAuthorization(id, onEvent, onError) {
-  const controller = new AbortController()
-  readEventStream(`${intentPath(id)}/events`, { userId: selectedId, signal: controller.signal, onEvent }).then(() => onEvent({ event: 'stream.closed' })).catch((error) => { if (error.name !== 'AbortError') onError(error) })
-  return () => controller.abort()
+  const userId = selectedId
+  return followProgress({
+    connect: (options) => readEventStream(`${intentPath(id)}/events`, { userId, ...options }),
+    snapshot: async (signal) => view(await coreRequest(intentPath(id), { userId, signal })),
+    active: () => selectedId === userId,
+    onEvent, onError,
+  })
 }

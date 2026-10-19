@@ -1,13 +1,18 @@
 import { CORE_BASE } from './config'
+import { refusalMessage } from './errors'
 
 export class ApiError extends Error {
-  constructor(message, status, detail) { super(message); this.status = status; this.detail = detail }
+  constructor(message, status, detail) {
+    super(message); this.status = status; this.detail = detail
+    this.reasons = Array.isArray(detail?.reasons) ? detail.reasons : []
+    this.field = detail?.field; this.allowed = detail?.allowed; this.value = detail?.value
+  }
 }
 export async function coreRequest(path, { method = 'GET', body, userId, headers = {}, signal } = {}) {
   if (!userId) throw new ApiError('Choose a demo user first.', 401)
   let response
   try {
-    response = await fetch(`${CORE_BASE}${path}`, { method, signal: signal || AbortSignal.timeout(15000), headers: { Accept: 'application/json', 'X-Demo-User': userId, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+    response = await fetch(`${CORE_BASE}${path}`, { method, signal: signal || AbortSignal.timeout(30000), headers: { Accept: 'application/json', 'X-Demo-User': userId, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   } catch (error) {
     if (error.name === 'AbortError') throw error
     throw new ApiError('Core is unavailable. Check the API service and proxy configuration.', 0)
@@ -15,8 +20,7 @@ export async function coreRequest(path, { method = 'GET', body, userId, headers 
   if (!response.ok) {
     const data = await response.json().catch(() => ({}))
     const detail = data.detail || data.error || data
-    const reasons = typeof detail === 'string' ? detail : JSON.stringify(detail)
-    throw new ApiError(response.status === 404 ? 'Resource or API route not found.' : `Core rejected the request (${response.status}): ${reasons}`, response.status, detail)
+    throw new ApiError(refusalMessage(detail, response.status), response.status, detail)
   }
   if (response.status === 204) return null
   return response.json()

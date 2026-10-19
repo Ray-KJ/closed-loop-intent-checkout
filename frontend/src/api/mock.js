@@ -1,8 +1,8 @@
 import { request, newId, addEvent, transition, transfer, balance } from './store'
 import { categories } from '../mocks/products'
 import { makeDraft, welcomeMessage } from '../mocks/agent'
-import { parseRequirements, validateRequirements, checkIntent } from './requirements'
-import { isoTime, validateExpiry } from '../lib/authorization'
+import { parseRequirements, validateRequirements, checkIntent, updatedRequest } from './requirements'
+import { isoTime, validateExpiry, expiryFromInput, singaporeDate } from '../lib/authorization'
 import { AUTHORIZATION_STATUS as A, AGENT_MODE as M, TERMINAL_STATES } from '../lib/status'
 import { canonicalHash, signedMandate } from '../lib/canonical'
 import { colorSet } from '../lib/colors'
@@ -105,7 +105,7 @@ export const saveAgentDraft = (draft, messages) => request((state) => {
 })
 export const sendAgentMessage = (message, draft) => request(() => {
   if (!message.trim()) throw new Error('Write a request first.')
-  return { patch: parseRequirements(message, draft), reply: 'I’ve separated your structured limits from the requirements that need evidence. Review both before signing. This is a simulated parser.' }
+  return { patch: { ...parseRequirements(message, draft), raw_request: updatedRequest(draft.raw_request, message) }, reply: 'I’ve separated your structured limits from the requirements that need evidence. Review both before signing. This is a simulated parser.' }
 })
 
 function requirePasskey(state) {
@@ -129,8 +129,12 @@ function requireStage(mandate, stage) {
 function isExpired(mandate) {
   return [A.DRAFT, A.REGISTERED, A.APPROVED].includes(mandate.status) && Date.now() >= Date.parse(mandate.expires_at)
 }
+function itemFor(state, id) { return state.authorizations.find((item) => item.intent_id === id) }
+function isWatching(mandate) {
+  return mandate.status === A.APPROVED && !isExpired(mandate) && ['no_match', 'blocked'].includes(mandate.latest_run?.outcome)
+}
 function publicAuthorization(state, mandate) {
-  return { ...mandate, expired: isExpired(mandate), seller_details: state.sellers, color_options: [...new Set(state.products.flatMap((product) => product.variants.map((variant) => variant.color)))].sort(), can_revoke: !TERMINAL_STATES.includes(mandate.status) && (mandate.status !== A.FULFILLING || !state.orders.find((order) => order.order_id === mandate.order_id)?.shipped_at) }
+  return { ...mandate, expired: isExpired(mandate), watching: isWatching(mandate), seller_details: state.sellers, color_options: [...new Set(state.products.flatMap((product) => product.variants.map((variant) => variant.color)))].sort(), can_revoke: !isExpired(mandate) && !TERMINAL_STATES.includes(mandate.status) && (mandate.status !== A.FULFILLING || !state.orders.find((order) => order.order_id === mandate.order_id)?.shipped_at) }
 }
 function validateColors(state, hard) {
   const colors = new Set(state.products.flatMap((product) => product.variants.map((variant) => variant.color)))
@@ -162,9 +166,9 @@ export const createAuthorization = (draft) => request((state) => {
 })
 export const getAuthorization = (id) => request((state) => publicAuthorization(state, mandateFor(state, id)), { readOnly: true })
 export const getAuthorizations = () => request((state) => state.user ? state.authorizations
-  .filter((item) => item.user_id === state.user.user_id)
+  .filter((item) => item.user_id === state.user.user_id && !item.archived)
   .sort((a, b) => b.created_at.localeCompare(a.created_at))
-  .map(({ log: _log, run_events: _events, latest_cart: _cart, verdict: _verdict, product_snapshot: _snapshot, ...mandate }) => ({ ...mandate, expired: isExpired(mandate) })) : [], { readOnly: true })
+  .map(({ log: _log, run_events: _events, latest_cart: _cart, verdict: _verdict, product_snapshot: _snapshot, latest_run: _run, ...mandate }) => ({ ...mandate, expired: isExpired(mandate), watching: isWatching(itemFor(state, mandate.intent_id)) })) : [], { readOnly: true })
 export const updateAuthorization = (id, changes) => request((state) => {
   const mandate = mandateFor(state, id)
   requireStage(mandate, A.DRAFT)
@@ -220,10 +224,13 @@ async function checkout(state, mandate, cart, approval = null) {
   mandate.order_id = order_id
   transition(mandate, A.FULFILLING, 'platform_ops', 'Checkout completed. Wallet funds moved into escrow.')
 }
-export const runAuthorization = (id) => request(async (state) => {
-  const mandate = mandateFor(state, id)
+export const runAuthorization = (id) => request((state) => executeRun(state, id))
+async function executeRun(state, id, trigger = 'user', ownerCheck = true) {
+  const mandate = ownerCheck ? mandateFor(state, id) : find(state.authorizations, 'intent_id', id, 'Authorization')
   requireStage(mandate, A.APPROVED)
   if (await canonicalHash(signedMandate(mandate)) !== mandate.signed_hash) throw new Error('Signed authorization content changed.')
+  mandate.latest_run = { run_id: newId('run'), trigger, state: 'running', outcome: null, reason: null, started_at: isoTime(), ended_at: null }
+  const finish = (outcome) => { Object.assign(mandate.latest_run, { state: 'completed', outcome, ended_at: isoTime() }) }
   const { hard } = mandate
   const quantity = hard.qty ?? 1
   const filters = { q: '', category: hard.category, color: null, size: hard.size, max_price: hard.max_price === null ? null : Math.floor(hard.max_price / quantity) }
@@ -251,6 +258,7 @@ export const runAuthorization = (id) => request(async (state) => {
   mandate.run_events = searches.map((event) => ({ ...event, results: event.results.map((candidate) => publicProduct(state, candidate)) }))
   addEvent(mandate, 'agent', `Searched the catalogue: ${candidates.length} matching product(s).`)
   if (!product) {
+    finish('no_match')
     mandate.run_note = 'No in-stock product matches the structured filters. No funds were moved. Adjust the brief in a new authorization or revoke this one.'
     return publicAuthorization(state, mandate)
   }
@@ -267,18 +275,32 @@ export const runAuthorization = (id) => request(async (state) => {
   addEvent(mandate, 'rule_engine', `Intent check: ${mandate.verdict.overall}. Review each requirement and its evidence.`)
   if (mandate.mode === M.AUTO && mandate.verdict.overall === 'pass') {
     mandate.checkout_hash = cart_hash
-    await checkout(state, mandate, cart)
+    try {
+      await checkout(state, mandate, cart)
+    } catch (error) {
+      // A failed simulated checkout must not roll back a shared price change.
+      if (trigger !== 'price_drop' || !error.message.startsWith('Insufficient wallet balance.')) throw error
+      finish('checkout_failed')
+      mandate.latest_run.reason = 'insufficient_funds'
+      return publicAuthorization(state, mandate)
+    }
+    finish('checked_out')
     mandate.run_note = 'Every requirement passed. The order is in progress and wallet funds are in escrow.'
-  } else mandate.run_note = mandate.mode === M.CONFIRM ? 'Review the proposed cart and verdicts before approving with your passkey. No funds have moved.' : 'Automatic checkout blocked: at least one requirement failed or could not be verified. No funds have moved.'
+  } else {
+    finish(mandate.mode === M.CONFIRM ? 'awaiting_approval' : 'blocked')
+    mandate.run_note = mandate.mode === M.CONFIRM ? 'Review the proposed cart and verdicts before approving with your passkey. No funds have moved.' : 'Automatic checkout blocked: at least one requirement failed or could not be verified. No funds have moved.'
+  }
   return publicAuthorization(state, mandate)
-})
-export const approveCart = (id, { idempotencyKey } = {}) => request(async (state) => {
+}
+export const approveCart = (id, { idempotencyKey, expectedCartHash } = {}) => request(async (state) => {
   const user = requirePasskey(state)
   const mandate = mandateFor(state, id)
   if (mandate.approval_record?.idempotency_key === idempotencyKey && idempotencyKey && mandate.order_id) return publicAuthorization(state, mandate)
   requireStage(mandate, A.APPROVED)
   if (mandate.mode !== M.CONFIRM || !mandate.latest_cart || !mandate.verdict) throw new Error('Run the confirmation-mode agent before approving a cart.')
+  if (mandate.verdict.overall === 'fail') throw new Error('This cart does not meet your requirements and cannot be approved.')
   const hash = await canonicalHash(mandate.latest_cart)
+  if (expectedCartHash && hash !== expectedCartHash) throw new Error('The cart changed. Review the latest purchase before approving.')
   if (mandate.verdict.intent_id !== mandate.intent_id || mandate.verdict.cart_hash !== hash) throw new Error('The cart changed. Run the agent again before approving.')
   mandate.approval_record = { intent_id: mandate.intent_id, cart_hash: hash, credential_id: `demo_${user.user_id}`, assertion: { authenticator_data: 'simulated', client_data_json: 'simulated', signature: 'simulated' }, approved_at: isoTime(), idempotency_key: idempotencyKey || newId('req') }
   mandate.checkout_hash = hash
@@ -328,11 +350,106 @@ export const markDelivered = (id, { matches }) => request((state) => {
 })
 export const getWallet = () => request((state) => {
   const account = `wallet:${requireUser(state).user_id}`
-  return { balance: balance(state, account), currency: 'SGD', entries: state.ledger.filter((entry) => entry.account === account).toReversed(), escrow: state.orders.filter((order) => state.authorizations.find((mandate) => mandate.intent_id === order.intent_id)?.user_id === state.user.user_id && order.escrow === 'HELD').reduce((sum, order) => sum + order.amount, 0) }
+  const entries = state.ledger.filter((entry) => entry.account === account).toReversed().map((entry) => {
+    const transfer = state.transfers.find((item) => item.transfer_id === entry.ref)
+    return { ...entry, kind: entry.kind || transfer?.kind || null, order_id: entry.order_id ?? transfer?.order_id ?? null }
+  })
+  const held = state.orders.filter((order) => state.authorizations.find((mandate) => mandate.intent_id === order.intent_id)?.user_id === state.user.user_id && order.escrow === 'HELD').reduce((sum, order) => sum + order.amount, 0)
+  return { balance: balance(state, account), currency: 'SGD', entries, escrow: held, escrow_held: held }
 }, { readOnly: true })
 export const addDemoFunds = (amount, idempotencyKey = newId('req')) => request((state) => {
+  if (!Number.isSafeInteger(amount) || amount < 1 || amount > 100000) throw new Error('Add between SGD 0.01 and SGD 1,000 per demo top-up.')
   transfer(state, 'seed', `wallet:${requireUser(state).user_id}`, amount, 'seed', null, idempotencyKey)
   return { balance: balance(state, `wallet:${state.user.user_id}`) }
+})
+
+export const setDemoPrice = (id, price) => request(async (state) => {
+  const user = requireUser(state)
+  if (!Number.isSafeInteger(price) || price < 1 || price > 1000000) throw new Error('Choose a unit price between SGD 0.01 and SGD 10,000.')
+  const product = state.products.find((item) => item.variants.some((variant) => variant.variant_id === id))
+  if (!product) throw new Error('Variant not found.')
+  const variant = product.variants.find((item) => item.variant_id === id)
+  const previous_price = variant.price
+  variant.price = price
+  const runs_started = []
+  if (price < previous_price) {
+    const watching = state.authorizations.filter((mandate) => isWatching(mandate) && mandate.hard.category !== null && mandate.hard.category === product.category)
+    for (const mandate of watching) {
+      await executeRun(state, mandate.intent_id, 'price_drop', false)
+      if (mandate.user_id === user.user_id) runs_started.push({ intent_id: mandate.intent_id, run_id: mandate.latest_run.run_id })
+    }
+  }
+  return { variant_id: id, product_id: product.product_id, previous_price, price, runs_started }
+})
+
+// Prepare ordinary, editable demo-store records, preserving older history.
+export const prepareAuthorizationSamples = () => request(async (state) => {
+  const user = requireUser(state)
+  const previous = state.authorization_samples?.[user.user_id]
+  if (previous) {
+    const watching = state.authorizations.filter((item) => previous.includes(item.intent_id) && !item.order_id && isWatching(item))
+    const keep = watching.find((item) => item.seller_allowlist?.includes('sel_03')) || watching[0]
+    const redundant = watching.filter((item) => item !== keep)
+    for (const mandate of redundant) {
+      transition(mandate, A.REVOKED, 'user', 'Duplicate price-watch sample removed; monitoring stopped.')
+      mandate.archived = true
+    }
+    return state.authorization_samples[user.user_id] = previous.filter((id) => !redundant.some((item) => item.intent_id === id))
+  }
+  const owned = state.authorizations.filter((item) => item.user_id === user.user_id)
+  if (owned.some((item) => !isExpired(item) && !TERMINAL_STATES.includes(item.status))) throw new Error('Finish or revoke your active authorizations before preparing the sample list.')
+  const selected = []
+  const makeSample = async (sellerId, budget, expired = false) => {
+    const product = state.products.find((item) => item.seller_id === sellerId && item.category === 'Trousers' && item.variants.some((variant) => variant.size === 'M' && variant.stock > 0) && /relaxed fit/i.test(item.detail_desc))
+    if (!product) throw new Error('The sample store needs in-stock relaxed-fit trousers in size M.')
+    const variant = product.variants.find((item) => item.size === 'M' && item.stock > 0)
+    const mandate = { intent_id: newId('int'), user_id: user.user_id,
+      raw_request: `${variant.color.toLowerCase()} cotton joggers, size M, under SGD ${budget / 100}, relaxed fit`,
+      hard: { category: product.category, color: [variant.color], size: variant.size, max_price: budget, qty: 1 },
+      soft: [{ id: 's1', text: 'cotton' }, { id: 's2', text: 'relaxed fit' }],
+      mode: M.AUTO, seller_allowlist: [sellerId], expires_at: expiryFromInput(singaporeDate(Date.now() + (expired ? -86400000 : 7 * 86400000))),
+      status: A.APPROVED, created_at: isoTime(), signature: { credential_id: `demo_${user.user_id}`, authenticator_data: 'simulated', client_data_json: 'simulated', signature: 'simulated' },
+      checkout_hash: null, latest_cart: null, verdict: null, order_id: null, approval_record: null, log: [], run_events: [] }
+    mandate.registered_hash = mandate.signed_hash = await canonicalHash(signedMandate(mandate))
+    addEvent(mandate, 'user', 'Local sample brief created and signed with a simulated passkey.', null, A.APPROVED)
+    state.authorizations.push(mandate)
+    state.preferences[mandate.intent_id] = product.product_id
+    state.variantPreferences ??= {}
+    state.variantPreferences[mandate.intent_id] = variant.variant_id
+    return { mandate, variant }
+  }
+  for (const status of [A.REVOKED, A.EXPIRED, A.FAILED, A.COMPLETED]) {
+    let mandate = owned.find((item) => status === A.EXPIRED ? item.status === A.EXPIRED || isExpired(item) : item.status === status)
+    if (!mandate) {
+      const sample = await makeSample('sel_03', 6000, status === A.EXPIRED)
+      mandate = sample.mandate
+      if ([A.REVOKED, A.EXPIRED].includes(status)) transition(mandate, status, status === A.EXPIRED ? 'platform_ops' : 'user', status === A.EXPIRED ? 'Sample permission expired before purchase.' : 'Sample authorization revoked before purchase.')
+      else {
+        const price = sample.variant.price
+        if (balance(state, `wallet:${user.user_id}`) < price) transfer(state, 'seed', `wallet:${user.user_id}`, price, 'seed')
+        await executeRun(state, mandate.intent_id)
+        if (!mandate.order_id) throw new Error('The sample purchase needs a passing catalog listing.')
+        const order = state.orders.find((item) => item.order_id === mandate.order_id)
+        order.shipped_at = order.delivered_at = isoTime()
+        const matches = status === A.COMPLETED
+        transfer(state, 'escrow', matches ? `seller:${order.cart.seller_id}` : `wallet:${user.user_id}`, order.amount, matches ? 'release' : 'refund', order.order_id)
+        order.escrow = matches ? 'RELEASED' : 'REFUNDED'
+        transition(mandate, status, 'platform_ops', matches ? 'Sample delivery matched; escrow released to the seller.' : 'Sample delivery did not match; escrow refunded to the wallet.')
+      }
+    }
+    selected.push(mandate.intent_id)
+  }
+  // One signed watch with no currently affordable matching variant.
+  for (const sellerId of ['sel_03']) {
+    const minimum = Math.min(...state.products.filter((item) => item.category === 'Trousers' && item.seller_id === sellerId).flatMap((item) => item.variants.filter((variant) => variant.stock > 0 && variant.size === 'M').map((variant) => variant.price)))
+    const { mandate } = await makeSample(sellerId, Math.max(1, Math.floor(minimum / 2)))
+    await executeRun(state, mandate.intent_id)
+    selected.push(mandate.intent_id)
+  }
+  for (const mandate of state.authorizations.filter((item) => item.user_id === user.user_id)) mandate.archived = !selected.includes(mandate.intent_id)
+  state.authorization_samples ??= {}
+  state.authorization_samples[user.user_id] = selected
+  return selected
 })
 
 function orderView(state, order, checkOwner = true) {
