@@ -66,6 +66,11 @@ def test_approve_cart_pays_and_returns_the_order(api, test_database_url, fresh_u
     actor, s = _confirm(api, test_database_url, fresh_user, funds=20000)
     _starting_state(test_database_url, s, 20000)
     body = approval_body(actor, s.cart_hash)
+    with connect(test_database_url) as conn:
+        before = conn.execute(
+            "SELECT checkout_hash FROM mandates WHERE intent_id = %s", [s.intent_id]
+        ).fetchone()
+    assert before == (None,), "the mandate's checkout_hash must be null before the call"
 
     r = _approve(api, s.user_id, s.intent_id, body)
 
@@ -88,7 +93,10 @@ def test_approve_cart_pays_and_returns_the_order(api, test_database_url, fresh_u
         stored = conn.execute(
             "SELECT checkout_hash, status FROM mandates WHERE intent_id = %s", [s.intent_id]
         ).fetchone()
-        assert stored == (s.cart_hash, "FULFILLING")
+        assert stored == (s.cart_hash, "FULFILLING"), (
+            "approve_stores_checkout_hash: the mandate's checkout_hash was not written"
+            f" by approve-cart (got {stored})"
+        )
         assert payment.wallet_balance(conn, s.user_id) == 20000 - 5000
         assert count(conn, "orders", "order_id", out["order_id"]) == 1
 

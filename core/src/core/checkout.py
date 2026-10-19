@@ -156,8 +156,8 @@ def _approve(
     conn.execute(
         _INSERT_APPROVAL, [intent_id, latest["cart_hash"], credential_id, Jsonb(raw), now]
     )
-    conn.execute(_STORE_HASH, [latest["cart_hash"], intent_id])
-    row = {**row, "checkout_hash": latest["cart_hash"]}
+    conn.execute(_STORE_HASH, [latest["cart_hash"], intent_id])  # noqa: E501  # rule: approve_stores_checkout_hash
+    row ={**row, "checkout_hash": latest["cart_hash"]}
 
     order_id = _pay(conn, row, now=now)
     body = {"intent_id": intent_id, "status": "FULFILLING", "order_id": order_id}
