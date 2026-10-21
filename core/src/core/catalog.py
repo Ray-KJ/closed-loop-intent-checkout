@@ -224,10 +224,8 @@ def list_sellers(conn: psycopg.Connection) -> list[Seller]:
     return [Seller(seller_id=seller_id, name=name) for seller_id, name in rows]
 
 
-_PRODUCT = sql.SQL(
-    "SELECT product_id, prod_name, category, detail_desc, seller_id FROM products"
-    " WHERE product_id = %(product_id)s"
-)
+_PRODUCT = sql.SQL("SELECT product_id, prod_name, category, detail_desc, seller_id FROM products")
+_PRODUCT += sql.SQL(" WHERE product_id = %(product_id)s")  # rule: product_by_id
 _PRODUCT_VARIANTS = sql.SQL(
     "SELECT variant_id, color, size, price FROM variants WHERE product_id = %(product_id)s"
 )
