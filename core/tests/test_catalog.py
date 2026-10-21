@@ -6,6 +6,8 @@ Products are inserted out of ID order (P3, P1, P4, P2) and P1's variants S befor
 heap order differs from the order the search must return.
 """
 
+import secrets
+
 import psycopg
 import pytest
 from psycopg.errors import CheckViolation, ForeignKeyViolation
@@ -362,3 +364,192 @@ def test_search_route_reports_unknown_color(catalog_conn, client):
     assert response.json() == {
         "detail": {"field": "color", "allowed": ["Black", "Dark Blue", "White"]}
     }
+
+
+# Catalog lists
+
+
+UNKNOWN_USER = (401, {"detail": {"reasons": ["unknown_user"]}})
+
+
+def _as(user_id: str) -> dict:
+    return {"X-Demo-User": user_id}
+
+
+def _answer(r) -> tuple:
+    try:
+        return (r.status_code, r.json())
+    except ValueError:
+        return (r.status_code, r.text)
+
+
+def _unknown_user(conn) -> str:
+    """A user ID of fresh_user's shape that is not in `users`."""
+    user_id = "usr_t" + secrets.token_hex(8)
+    assert conn.execute("SELECT 1 FROM users WHERE user_id = %s", [user_id]).fetchone() is None
+    return user_id
+
+
+def _assert_refuses_unknown_user(api, conn, user_id: str, path: str) -> None:
+    assert api.get(path, headers=_as(user_id)).status_code == 200
+    unknown = _unknown_user(conn)
+
+    missing = _answer(api.get(path))
+    assert missing == UNKNOWN_USER, f"missing X-Demo-User let in: {missing}"
+    stranger = _answer(api.get(path, headers=_as(unknown)))
+    assert stranger == UNKNOWN_USER, f"unknown X-Demo-User let in: {stranger}"
+
+
+def _variant_ids(body: dict) -> list[str]:
+    return [v["variant_id"] for v in body["variants"]]
+
+
+def test_sellers_route_lists_every_seller_by_id(catalog_conn, api, fresh_user):
+    catalog_conn.execute("INSERT INTO sellers (seller_id, name) VALUES ('sel_00', 'Seller Zero')")
+    rows = catalog_conn.execute("SELECT seller_id FROM sellers").fetchall()
+    assert sorted(row[0] for row in rows) == ["sel_00", "sel_01", "sel_02"]
+
+    r = api.get("/catalog/sellers", headers=_as(fresh_user()))
+
+    assert r.status_code == 200, _answer(r)
+    ids = [s["seller_id"] for s in r.json()["sellers"]]
+    assert set(ids) == {"sel_00", "sel_01", "sel_02"}, f"sellers missing: {ids}"
+    assert ids == ["sel_00", "sel_01", "sel_02"], f"sellers not in seller_id order: {ids}"
+    assert r.json() == {
+        "sellers": [
+            {"seller_id": "sel_00", "name": "Seller Zero"},
+            {"seller_id": "sel_01", "name": "Seller One"},
+            {"seller_id": "sel_02", "name": "Seller Two"},
+        ]
+    }
+
+
+def test_options_route_lists_categories_in_d24_order(catalog_conn, api, fresh_user):
+    r = api.get("/catalog/options", headers=_as(fresh_user()))
+
+    assert r.status_code == 200, _answer(r)
+    categories = r.json()["categories"]
+    assert categories == ["Trousers", "T-shirt", "Dress"], (
+        f"categories not in D24 order: {categories}"
+    )
+
+
+def test_options_route_colors_match_the_color_422(catalog_conn, api, fresh_user):
+    catalog_conn.execute(INSERT_VARIANT, ("var_0000004002_M", P4, "Beige", "M", 999, 0))
+    stocks = catalog_conn.execute("SELECT stock FROM variants WHERE color = 'Beige'").fetchall()
+    assert [row[0] for row in stocks] == [0]
+    user_id = fresh_user()
+
+    r = api.get("/catalog/options", headers=_as(user_id))
+
+    assert r.status_code == 200, _answer(r)
+    colors = r.json()["colors"]
+    assert colors == ["Beige", "Black", "Dark Blue", "White"], f"options colors wrong: {colors}"
+    refused = api.get("/catalog/search?color=Navy", headers=_as(user_id))
+    assert refused.status_code == 422, _answer(refused)
+    allowed = refused.json()["detail"]["allowed"]
+    assert colors == allowed, f"options colors differ from the colour 422: {colors} != {allowed}"
+
+
+def test_options_route_lists_sizes_xs_to_xl(catalog_conn, api, fresh_user):
+    r = api.get("/catalog/options", headers=_as(fresh_user()))
+
+    assert r.status_code == 200, _answer(r)
+    sizes = r.json()["sizes"]
+    assert sizes == ["XS", "S", "M", "L", "XL"], f"sizes not XS to XL: {sizes}"
+
+
+def test_product_route_returns_only_in_stock_variants(catalog_conn, api, fresh_user):
+    out = catalog_conn.execute(
+        "SELECT stock FROM variants WHERE variant_id = 'var_0000001001_L' AND product_id = %s",
+        [P1],
+    ).fetchone()
+    assert out == (0,)
+
+    r = api.get(f"/catalog/products/{P1}", headers=_as(fresh_user()))
+
+    assert r.status_code == 200, _answer(r)
+    ids = _variant_ids(r.json())
+    assert set(ids) == {"var_0000001001_M", "var_0000001002_S"}, (
+        f"out-of-stock variant listed: {ids}"
+    )
+    _, prod_name, category, _, detail_desc, seller_id = next(p for p in PRODUCTS if p[0] == P1)
+    body = r.json()
+    assert (body["prod_name"], body["category"], body["detail_desc"], body["seller_id"]) == (
+        prod_name,
+        category,
+        detail_desc,
+        seller_id,
+    )
+
+
+def test_product_route_orders_variants_by_id(catalog_conn, api, fresh_user):
+    inserted = [v[0] for v in VARIANTS]
+    assert inserted.index("var_0000001002_S") < inserted.index("var_0000001001_M")
+
+    r = api.get(f"/catalog/products/{P1}", headers=_as(fresh_user()))
+
+    assert r.status_code == 200, _answer(r)
+    ids = _variant_ids(r.json())
+    assert ids == ["var_0000001001_M", "var_0000001002_S"], (
+        f"variants not in variant_id order: {ids}"
+    )
+
+
+def test_product_route_with_none_in_stock_has_no_variants(catalog_conn, api, fresh_user):
+    _product(catalog_conn, "prd_0000005", seller="sel_01")
+    _variant(catalog_conn, "var_0000005001_M", "prd_0000005", stock=0)
+    _variant(catalog_conn, "var_0000005002_M", "prd_0000005", stock=0)
+    rows = catalog_conn.execute(
+        "SELECT stock FROM variants WHERE product_id = 'prd_0000005'"
+    ).fetchall()
+    assert [row[0] for row in rows] == [0, 0]
+
+    r = api.get("/catalog/products/prd_0000005", headers=_as(fresh_user()))
+
+    assert r.status_code == 200, _answer(r)
+    variants = r.json()["variants"]
+    assert variants == [], f"variants listed for a product with none in stock: {variants}"
+    assert r.json()["product_id"] == "prd_0000005"
+
+
+def test_product_route_hides_stock(catalog_conn, api, fresh_user):
+    r = api.get(f"/catalog/products/{P1}", headers=_as(fresh_user()))
+
+    assert r.status_code == 200, _answer(r)
+    body = r.json()
+    assert body["variants"]
+    for v in body["variants"]:
+        assert set(v) == {"variant_id", "color", "size", "price"}
+    assert set(body) == {
+        "product_id",
+        "prod_name",
+        "category",
+        "detail_desc",
+        "seller_id",
+        "variants",
+    }
+
+
+def test_product_route_unknown_id_is_404(catalog_conn, api, fresh_user):
+    found = catalog_conn.execute("SELECT 1 FROM products WHERE product_id = 'prd_9999999'")
+    assert found.fetchone() is None
+    user_id = fresh_user()
+    assert api.get(f"/catalog/products/{P1}", headers=_as(user_id)).status_code == 200
+
+    r = api.get("/catalog/products/prd_9999999", headers=_as(user_id))
+
+    assert r.status_code == 404, f"unknown product not refused: {_answer(r)}"
+    assert r.json() == {"detail": {"reasons": ["not_found"]}}
+
+
+def test_sellers_route_refuses_unknown_user(catalog_conn, api, fresh_user):
+    _assert_refuses_unknown_user(api, catalog_conn, fresh_user(), "/catalog/sellers")
+
+
+def test_options_route_refuses_unknown_user(catalog_conn, api, fresh_user):
+    _assert_refuses_unknown_user(api, catalog_conn, fresh_user(), "/catalog/options")
+
+
+def test_product_route_refuses_unknown_user(catalog_conn, api, fresh_user):
+    _assert_refuses_unknown_user(api, catalog_conn, fresh_user(), f"/catalog/products/{P1}")

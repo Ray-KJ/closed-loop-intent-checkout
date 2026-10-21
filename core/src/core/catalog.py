@@ -6,11 +6,15 @@ catalog values, the same fields the rule engine checks (D17), and a colour or ca
 outside the catalog vocabulary is an error naming the allowed values, not an empty result
 (Q1a). Every value reaches SQL as a bound parameter; all SQL text below is fixed.
 
+The catalog read routes use the rest: list_sellers, catalog_options (the values the checks
+accept, read from the same objects the checks use, D38) and get_product (one product with
+its in-stock variants; stock is never exposed).
+
 Lines marked `# rule:` are each guarded by a deletion test; each is one list entry or one
 statement, so deleting it alone leaves code that runs.
 """
 
-from typing import Literal
+from typing import Literal, get_args
 
 import psycopg
 from psycopg import sql
@@ -20,6 +24,9 @@ SEARCH_LIMIT = 20
 
 # D24 (applied from C6). Migration 0002 repeats this list as literals.
 Category = Literal["Trousers", "T-shirt", "Dress"]
+
+# One size set for every category (D29), in size order; mandates builds its checks from it.
+SIZES = ("XS", "S", "M", "L", "XL")
 
 
 class UnknownFilterValueError(ValueError):
@@ -70,14 +77,44 @@ class SearchResult(BaseModel):
     products: list[Product]
 
 
+class Seller(BaseModel):
+    seller_id: str
+    name: str
+
+
+class SellerList(BaseModel):
+    sellers: list[Seller]
+
+
+class CatalogOptions(BaseModel):
+    categories: list[str]
+    colors: list[str]
+    sizes: list[str]
+
+
+class ProductNotFound(LookupError):
+    """No product has this product_id."""
+
+    def __init__(self, product_id: str):
+        self.product_id = product_id
+        super().__init__(f"unknown product {product_id}")
+
+
+def catalog_colors(conn: psycopg.Connection) -> list[str]:
+    """Every colour any variant has, in stock or not, each once, in code-point order."""
+    rows = conn.execute("SELECT color FROM variants").fetchall()  # rule: color_any_stock
+    colors = list(dict.fromkeys(row[0] for row in rows))
+    colors.sort()  # rule: colors_sorted
+    return colors
+
+
 def _check_color(conn: psycopg.Connection, color: str | None) -> None:
     """Raise UnknownFilterValueError unless color is a colour some variant has, in stock or not."""
     if color is None:
         return
-    rows = conn.execute("SELECT DISTINCT color FROM variants")  # rule: color_any_stock
-    known = {row[0] for row in rows}
+    known = catalog_colors(conn)
     if color not in known:
-        raise UnknownFilterValueError("color", sorted(known))
+        raise UnknownFilterValueError("color", known)
 
 
 def _search_query(filters: SearchFilters) -> tuple[sql.Composed, dict]:
@@ -166,3 +203,54 @@ def search_catalog(conn: psycopg.Connection, filters: SearchFilters) -> list[Pro
             Variant(variant_id=variant_id, color=color, size=size, price=price)
         )
     return list(products.values())
+
+
+def catalog_options(conn: psycopg.Connection) -> CatalogOptions:
+    """The values the checks accept: D24's categories, the catalog's colours, D29's sizes."""
+    return CatalogOptions(
+        categories=list(get_args(Category)),
+        colors=catalog_colors(conn),
+        sizes=list(SIZES),
+    )
+
+
+_SELLERS = sql.SQL("SELECT seller_id, name FROM sellers")
+_SELLERS += sql.SQL(" ORDER BY seller_id")  # rule: sellers_order
+
+
+def list_sellers(conn: psycopg.Connection) -> list[Seller]:
+    """Every seller, by seller_id. Database errors propagate."""
+    rows = conn.execute(_SELLERS).fetchall()
+    return [Seller(seller_id=seller_id, name=name) for seller_id, name in rows]
+
+
+_PRODUCT = sql.SQL("SELECT product_id, prod_name, category, detail_desc, seller_id FROM products")
+_PRODUCT += sql.SQL(" WHERE product_id = %(product_id)s")  # rule: product_by_id
+_PRODUCT_VARIANTS = sql.SQL(
+    "SELECT variant_id, color, size, price FROM variants WHERE product_id = %(product_id)s"
+)
+_PRODUCT_VARIANTS += sql.SQL(" AND stock > 0")  # rule: product_in_stock
+_PRODUCT_VARIANTS += sql.SQL(" ORDER BY variant_id")  # rule: product_variant_order
+
+
+def get_product(conn: psycopg.Connection, product_id: str) -> Product:
+    """The product with its in-stock variants by variant_id (`[]` if none is in stock).
+    Raises ProductNotFound for an unknown product_id. Database errors propagate."""
+    params = {"product_id": product_id}
+    with conn.transaction():
+        row = conn.execute(_PRODUCT, params).fetchone()
+        if row is None:  # rule: product_missing
+            raise ProductNotFound(product_id)
+        variants = conn.execute(_PRODUCT_VARIANTS, params).fetchall()
+    product_id, prod_name, category, detail_desc, seller_id = row
+    return Product(
+        product_id=product_id,
+        prod_name=prod_name,
+        category=category,
+        detail_desc=detail_desc,
+        seller_id=seller_id,
+        variants=[
+            Variant(variant_id=variant_id, color=color, size=size, price=price)
+            for variant_id, color, size, price in variants
+        ],
+    )
