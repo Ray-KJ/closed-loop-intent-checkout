@@ -18,6 +18,8 @@ make smoke
 
 Open http://localhost:5173. Only the frontend has a host port. Vite forwards `/api`
 to Core inside Docker; Core calls LLM at `http://llm:8001` and Postgres at `db:5432`.
+The Docker frontend runs in Core mode by default; `VITE_API_MODE=demo` in the root
+`.env` switches it to the mock store (frontend README, "Core integration mode").
 `make migrate` applies the Core owner's versioned migrations to the development DB;
 it is explicit, so ordinary starts do not change an existing database schema.
 LLM model routes remain scaffolds; starting the stack does not implement shopping.
@@ -80,7 +82,8 @@ This uses `compose.yaml` plus `compose.native.yaml` to publish DB on
 `127.0.0.1:5434` and LLM on `127.0.0.1:8001`. Native Core reads the generated
 `core/.env`. If Core also runs in Docker, use `make native-core`; it additionally
 publishes `127.0.0.1:8000` for a native frontend or API client. Select Core mode in
-the frontend's local Vite settings when testing real API routes; demo stays default.
+the frontend's local Vite settings when testing real API routes: a native frontend
+still defaults to demo, unlike the Docker one.
 
 The equivalent Compose command is:
 

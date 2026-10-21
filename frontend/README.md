@@ -11,6 +11,7 @@ npm run dev
 ```
 
 Run `make frontend-check` for lint, tests and production build.
+It runs them in demo mode; a hand-run `docker compose run frontend npm run test` gets the service's Core mode instead.
 
 ## Purchase flow
 
@@ -69,8 +70,13 @@ VITE_CORE_API_BASE=/api
 
 Restart Vite. Configure CORE_PROXY_TARGET and VITE_DEMO_USERS_JSON with the team's
 API address and actual seeded users. Keep `http://localhost:5173` for WebAuthn.
-For Docker, mounted frontend/.env.local supplies the VITE settings; the Compose
-CORE_PROXY_TARGET still points to its Core container.
+
+Docker Compose starts the frontend in Core mode: `compose.yaml` sets
+`VITE_API_MODE=core`, `VITE_CORE_API_BASE=/api` and CORE_PROXY_TARGET (its Core
+container). Vite does not let `.env` files override a variable already set in the
+container, so the mounted frontend/.env.local cannot switch Docker back to demo; set
+`VITE_API_MODE=demo` in the root `.env` and run `make up` instead. The other VITE
+settings, such as VITE_DEMO_USERS_JSON, still come from frontend/.env.local.
 
 Core mode calls the real API with X-Demo-User and never falls back to mock data.
 It uses browser WebAuthn registration/signing and fetch-based SSE. Stripe test

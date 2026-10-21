@@ -71,7 +71,9 @@ Moved into contracts §1 and D39 (2026-10-17).
 - Such a time is a 422 as invalid input, before any other check, with the detail "expires_at must lie in the years 1000 to 9999 in UTC". It is not `expires_too_late` or `expires_too_soon`: the value is malformed, and no `now` puts it in range.
 **Affects.** contracts.md §1 ("Input"), `PATCH /intents/{id}`.
 
-## C19. `/parse` takes the draft being edited and may answer with a reply [draft]
+## C19. `/parse` takes the draft being edited and may answer with a reply [accepted]
+
+Moved into contracts §5 ("Core ↔ LLM service") (2026-10-21).
 
 **Gap.** Contracts §5 "Core ↔ LLM service" gives `/parse` as `{raw_request}` → `{slots, max_total}`. But `POST /intents/parse` (§5, D39), the frontend's multi-turn brief, takes `current: {slots, max_total} | null`, the draft being edited, and answers `{slots, max_total, reply}`. Core can only relay those if `/parse` itself takes `current` and can return `reply`; today's row has neither.
 **Proposal.**
@@ -80,7 +82,9 @@ Moved into contracts §1 and D39 (2026-10-17).
 - Core sends `current` exactly as `POST /intents/parse` received it, and `POST /intents` never sends it.
 **Affects.** contracts.md §5 ("Core ↔ LLM service", the `/parse` row). LLM service: `/parse` (LLM owner). Core: `core/llm.py` on `core/passkeys`, built to this already.
 
-## C21. Finish refuses a user who enrolled meanwhile [draft]
+## C21. Finish refuses a user who enrolled meanwhile [accepted]
+
+Moved into contracts §5 (the finish rows of the route table and "Errors") (2026-10-21).
 
 **Gap.** Contracts §5 lists `already_enrolled` for `POST /passkeys/register/begin` only. A user can call begin twice before either finish inserts (the first finish has used up its challenge but not yet stored the credential), so begin's check alone lets both finishes store a passkey, against "one passkey per user" (§8 "Users"). Core now refuses the second at finish, with a reason the contract doesn't list for that route.
 **Proposal.**
