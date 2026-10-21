@@ -45,6 +45,7 @@ from pydantic import (
 
 from core import lifecycle, passkeys
 from core.canonical import canonical_json
+from core.catalog import SIZES
 from core.db import require_transaction
 from core.lifecycle import Move, TransitionRejected, check_transition
 
@@ -52,9 +53,9 @@ from core.lifecycle import Move, TransitionRejected, check_transition
 _MODEL_CONFIG = ConfigDict(extra="forbid", strict=True)
 
 # One size set for every category (D29).
-_SIZES = frozenset({"XS", "S", "M", "L", "XL"})
+_SIZES = frozenset(SIZES)
 # The same set in the order an `unknown_value` refusal lists it.
-_SIZE_ORDER = ("XS", "S", "M", "L", "XL")
+_SIZE_ORDER = SIZES
 
 # The passkey challenge covers these and nothing else (contracts §1 "What gets signed").
 _SIGNED_FIELDS = (
