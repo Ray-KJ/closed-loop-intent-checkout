@@ -137,6 +137,7 @@ The result of checking one cart against one mandate.
 - `overall`: any `fail` → `fail`; otherwise any `exception` → `exception`; otherwise `pass`.
 - **Quote guard (enforced in Core):** a judge verdict whose `quote` is not an exact substring of the named product field is downgraded to `exception`. The judge cannot pass or fail anything on evidence that is not in the listing.
 - **Fail closed:** if the LLM service errors or times out, the affected soft constraints are `exception`, never `pass`.
+- Such a row's `evidence` is still an object, `{"quote": null, "source_field": null}`: no quote was read, so both are `null`. It is never `null` itself, so a reader can always test `evidence.quote`. Its `model` is `null`, not left out: no model answered.
 - `actor` values: `user` | `agent` | `rule_engine` | `llm_judge` | `platform_ops`. The same set is used in the lifecycle log.
 
 ## 4. Lifecycle
@@ -211,7 +212,7 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
 | POST | `/orders/{id}/deliver` | demo simulator: `{matches: bool}`, only after shipping. `true` releases escrow and ends the mandate `COMPLETED`, or `COMPLETED_WITH_EXCEPTIONS` if the paid cart had `exception` rows; `false` refunds and ends it `FAILED` → 200, the order view |
 | POST | `/demo/variants/{variant_id}/price` | demo control for the price trigger: `{price}` (integer cents, `1 <= price <= 1000000`, else 422) sets the variant's price. A drop starts runs for watching mandates (section 4); a rise starts none → 200 `{variant_id: string, product_id: string, previous_price: int, price: int, runs_started: [{intent_id: string, run_id: string}]}`, `runs_started` listing only the caller's mandates. Open to any user |
 | POST | `/passkeys/register/begin` | → WebAuthn creation options: `rp` (`id`, `name`), `user` (`id`, `name`, `displayName`), `challenge` (32 random bytes, base64url), `pubKeyCredParams` (ES256, RS256), `excludeCredentials`, `authenticatorSelection.userVerification: "required"`, `attestation: "none"`, `timeout`. Core stores the challenge for the user: single use, valid 5 minutes. Refused with `already_enrolled` if the user already has a passkey (section 8, "Users") |
-| POST | `/passkeys/register/finish` | the browser's registration response (`id`, `rawId`, `response.clientDataJSON`, `response.attestationObject`, `response.transports`, `type`) → 201 `{credential_id: string, created_at: string}`. Verified with `py_webauthn`: type `webauthn.create`, the stored challenge (unused and unexpired), the origin and RP ID hash as in section 8, and the user-present and user-verified flags. Reasons: `challenge_expired`, `verification_failed`, `uv_required`, `credential_exists` |
+| POST | `/passkeys/register/finish` | the browser's registration response (`id`, `rawId`, `response.clientDataJSON`, `response.attestationObject`, `response.transports`, `type`) → 201 `{credential_id: string, created_at: string}`. Verified with `py_webauthn`: type `webauthn.create`, the stored challenge (unused and unexpired), the origin and RP ID hash as in section 8, and the user-present and user-verified flags. Reasons: `challenge_expired`, `verification_failed`, `uv_required`, `credential_exists`, and `already_enrolled` if the user has a passkey by the time finish stores the credential (C21) |
 | GET | `/passkeys` | the user's passkeys: `[{credential_id: string, transports: [string] \| null, created_at: string}]`, for `allowCredentials` |
 | GET | `/health` | runs `SELECT 1` against Core's database. Reachable: 200 `{"status": "ok", "database": "reachable"}`. Unreachable: 503 `{"status": "error", "database": "unreachable"}`, within about 3 s (connect timeout and pool wait are both 3 s). No auth, no business data |
 
@@ -222,10 +223,10 @@ Every field shown is always present, except one whose name ends in `?`, which ma
 **Error.** Every refusal Core decides:
 
 ```
-{ "detail": { "reasons": [string], "field?": string, "allowed?": [string] } }
+{ "detail": { "reasons": [string], "field?": string, "allowed?": [string], "value?": any JSON value } }
 ```
 
-`reasons` is always a list, with every failing reason where a route says so (`/register`), otherwise one. `field` and `allowed` appear only with `unknown_value`. A body or query that fails FastAPI's validation is a 422 in FastAPI's default shape, `{"detail": [{"loc": [string | int], "msg": string, "type": string}]}`; the page tells the two apart by whether `detail` is a list. Status codes: 401 missing or unknown `X-Demo-User`; 404 not found, or another user's (D37); 409 the mandate, order or key is in a state that refuses the request; 422 the request's content is refused; 503 the LLM service or Stripe is unreachable.
+`reasons` is always a list, with every failing reason where a route says so (`/register`), otherwise one. `field` and `allowed` appear only with `unknown_value`, and `field` and `value` only with `parse_invalid`. A body or query that fails FastAPI's validation is a 422 in FastAPI's default shape, `{"detail": [{"loc": [string | int], "msg": string, "type": string}]}`; the page tells the two apart by whether `detail` is a list. Status codes: 401 missing or unknown `X-Demo-User`; 404 not found, or another user's (D37); 409 the mandate, order or key is in a state that refuses the request; 422 the request's content is refused; 503 the LLM service or Stripe is unreachable.
 
 **Mandate view** (`POST /intents`, `PATCH`, `/sign`, `/revoke`, `GET /intents`, and `mandate` in the detail):
 
@@ -347,6 +348,7 @@ Every route except `/health` and `/webhooks/stripe` can answer 401 `unknown_user
 | Route | Status: reasons |
 |---|---|
 | `POST /intents`, `POST /intents/parse` | 503: `llm_unavailable` |
+| `POST /intents` | 422: `unknown_value`, when the parse gives a `color` or `size` outside the catalog, with `field` and `allowed` as for `PATCH`; `parse_invalid`, when the LLM service's parse breaks a mandate rule (section 1) other than the catalog vocabulary. `field` is the path of the first broken rule, keys joined by dots and list positions in brackets (`slots`, `slots[0].hard.max_price`), and `value` is the parsed value found there (`0`, or the whole `slots` list). Nothing is stored |
 | `PATCH /intents/{id}` | 409: `not_draft`, `expired`. 422: `expires_too_soon`, `expires_too_late`, `unknown_value` (a `color` or `size` outside the catalog) |
 | `POST /intents/{id}/register` | 409: `not_allowed`, `terminal_state`, `expired`. 422: every failing one of `unbounded`, `expires_too_soon`, `expires_too_late`, in that order |
 | `POST /intents/{id}/sign` | 409: `not_allowed`, `terminal_state`, `expired`. 422: `verification_failed`, `uv_required`, `wrong_user`, `sign_count_regressed` |
@@ -360,7 +362,7 @@ Every route except `/health` and `/webhooks/stripe` can answer 401 `unknown_user
 | `POST /orders/{id}/deliver` | 409: `not_shipped`, `not_held` |
 | `POST /demo/variants/{variant_id}/price` | (only the common ones) |
 | `POST /passkeys/register/begin` | 409: `already_enrolled` |
-| `POST /passkeys/register/finish` | 409: `credential_exists`. 422: `challenge_expired`, `verification_failed`, `uv_required` |
+| `POST /passkeys/register/finish` | 409: `already_enrolled`, `credential_exists`. 422: `challenge_expired`, `verification_failed`, `uv_required` |
 
 409 `expired` means the request found `expires_at` passed and Core has moved the mandate to `EXPIRED` (D16); `/revoke` is the exception and returns 200 (above). `not_held` means the order's escrow is already released or refunded.
 
@@ -392,11 +394,13 @@ Calls go one way: Core → LLM service. The LLM service holds no data and no cre
 
 | Method | Path | In | Out |
 |---|---|---|---|
-| POST | `/parse` | `{raw_request}` | `{slots, max_total}` |
+| POST | `/parse` | `{raw_request, current?}` | `{slots, max_total, reply?}` |
 | POST | `/agent/step` | `{slots, max_total, seller_allowlist, history: [{proposal, results}]}` | one proposal (below) |
 | POST | `/judge` | `{soft: [...], product: {product_id, prod_name, detail_desc, ...text fields}}` | `[{constraint_id, result, quote, source_field}]` |
 
 Core calls `/judge` once per cart item, with the `soft` list of that item's slot.
+
+`/parse` (C19): `current` is `{slots, max_total}` in the mandate's shape, the draft being edited. Core sends it exactly as `POST /intents/parse` received it, and leaves the key out otherwise; `POST /intents` never sends it. `reply` is a string for the chat, or `null` or left out when the service has none; Core passes it on as `null`.
 
 An agent-step proposal is one of exactly two kinds:
 
@@ -502,6 +506,9 @@ What Core stores for each registered passkey. Only Core sees this record; the fr
 - [done] Intent detail wrapper, with the latest run and its steps (section 5, D39).
 - [done] The frontend sends the slots format with one slot; there is no separate one-item body (section 5, D39).
 - [done] `POST /intents/parse` for the frontend's multi-turn brief, stateless (section 5, D39).
+- [done] `/passkeys/register/finish` also refuses with 409 `already_enrolled` (C21, section 5).
+- [done] `POST /intents` refuses a parse that breaks a mandate rule with 422 `parse_invalid`, naming its `field` and `value` (section 5, "Response shapes" and "Errors").
+- [done] A soft row that is `exception` because the LLM service failed has `evidence` `{"quote": null, "source_field": null}` and `"model": null` (section 3).
 - [done] Confirm mode cannot approve a cart whose check failed (section 4, D39).
 - [done] Catalog search results, from the catalog search proposal (C15; section 5, D39).
 - [done] A ceiling below 1 and an `expires_at` outside the years 1000–9999 are 422s on write (C17, C18; section 1, D39).

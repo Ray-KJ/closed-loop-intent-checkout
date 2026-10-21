@@ -64,6 +64,8 @@ services:
     command: ["sh", "-c", "npm ci --offline --no-audit --no-fund && npm run dev -- --host 0.0.0.0"]
     environment:
       CORE_PROXY_TARGET: http://core:8000
+      VITE_API_MODE: ${VITE_API_MODE:-core}
+      VITE_CORE_API_BASE: /api
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-5173}:5173"
     volumes:
