@@ -11,6 +11,7 @@ npm run dev
 ```
 
 Run `make frontend-check` for lint, tests and production build.
+It runs them in demo mode; a hand-run `docker compose run frontend npm run test` gets the service's Core mode instead.
 
 ## Purchase flow
 

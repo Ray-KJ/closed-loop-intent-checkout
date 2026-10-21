@@ -72,7 +72,7 @@ setup-check: env
 	$(SETUP_CHECK) sh -c 'uv run --frozen ruff check --config /workspace/core/pyproject.toml /checks && python -m unittest discover -s /checks -p "test_setup_env.py"'
 
 frontend-check: env
-	$(COMPOSE) run --build --rm --no-deps frontend sh -c 'npm ci --offline --no-audit --no-fund && npm run lint && npm run test && npm run build'
+	$(COMPOSE) run --build --rm --no-deps -e VITE_API_MODE=demo frontend sh -c 'npm ci --offline --no-audit --no-fund && npm run lint && npm run test && npm run build'
 
 core-check: env
 	$(COMPOSE) up -d --wait db
