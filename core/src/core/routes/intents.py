@@ -11,6 +11,11 @@ the request's (D15). Its progress is in the stored events and `GET /intents/{id}
 route reads the caller and stores the run on one connection, returned when the route
 returns, so the background run holds only its own.
 
+GET /intents/{id}/events streams the mandate's run events (core.stream). The caller and
+the ownership check run on a connection returned before the stream starts, so an open
+stream holds none of the pool between polls. A `Last-Event-ID` that is not 1 to 18 ASCII
+digits counts as no header.
+
 POST /intents builds the mandate from the LLM's parse, which is untrusted model output: a
 parse that breaks a mandate rule is Core's refusal, never FastAPI's validation list, whose
 `loc` would point at fields the client never sent (C20). A colour or size outside the
@@ -28,7 +33,7 @@ from uuid import uuid4
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from psycopg import Connection
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -49,6 +54,7 @@ from core.mandates import (
     register_mandate,
     sign_mandate,
 )
+from core.stream import event_stream
 from core.users import caller, now, refusal, refusals, validation_422
 
 router = APIRouter()
@@ -61,11 +67,18 @@ _RUN_CONN_KWARGS = {
     "scope": "function",  # rule: run_conn_released
 }
 RunConn = Annotated[Connection, Depends(get_conn, **_RUN_CONN_KWARGS)]
+# The events route's connection is released before the stream starts, for the same reason.
+_EVENTS_CONN_KWARGS = {
+    "scope": "function",  # rule: events_conn_released
+}
+EventsConn = Annotated[Connection, Depends(get_conn, **_EVENTS_CONN_KWARGS)]
 Now = Annotated[datetime, Depends(now)]
 LLMClient = Annotated[httpx.Client, Depends(llm.client)]
 
 # 1 to 255 printable ASCII characters (contracts §5 "Idempotency").
 _KEY = re.compile(r"[\x20-\x7e]{1,255}")
+# A Last-Event-ID the stream resumes from: any 18 digits fit Postgres bigint.
+_DECIMAL_ID = re.compile(r"[0-9]{1,18}")
 # The checkout reasons that mean the cart the user approved is no longer the cart to pay.
 _CART_CHANGED = frozenset(
     {GateReason.CART_HASH_MISMATCH, GateReason.NO_CHECKOUT_HASH, GateReason.OUT_OF_STOCK}
@@ -436,6 +449,49 @@ def run_intent(
         clock=state.clock,
     )
     return {"intent_id": intent_id, "run_id": run_id}
+
+
+def _events_caller(conn: EventsConn, x_demo_user: Annotated[str | None, Header()] = None) -> str:
+    """The events route's caller, read on the route's own connection; the 401 is users.caller's."""
+    return caller(conn, x_demo_user)
+
+
+@router.get(
+    "/intents/{intent_id}/events",
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "description": 'The run events as server-sent events (contracts §5 "Events stream").',
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        }
+    },
+)
+def stream_events(
+    intent_id: str,
+    user_id: Annotated[str, Depends(_events_caller)],
+    conn: EventsConn,
+    request: Request,
+    last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
+) -> StreamingResponse:
+    ok = last_event_id is not None
+    ok = ok and _DECIMAL_ID.fullmatch(last_event_id) is not None  # rule: last_event_id_decimal
+    after = int(last_event_id) if ok else None
+    state = request.app.state
+    try:
+        intents.own_row(conn, intent_id, user_id)  # rule: events_owner_checked
+        stream = event_stream(
+            state.pool,
+            intent_id,
+            last_event_id=after,
+            clock=state.clock,
+            poll_s=state.events_poll_s,
+            keepalive_s=state.events_keepalive_s,
+        )
+    except MandateNotFound as e:
+        raise _not_found(e) from e
+    return StreamingResponse(
+        stream, media_type="text/event-stream", headers={"Cache-Control": "no-cache"}
+    )
 
 
 @router.get("/intents", response_model=list[MandateView])

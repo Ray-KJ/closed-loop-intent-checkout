@@ -67,7 +67,7 @@ make native-up
 cd core
 uv sync --locked
 uv run --frozen alembic upgrade head
-uv run --frozen uvicorn core.app:app --reload --host 127.0.0.1 --port 8000
+uv run --frozen uvicorn core.app:app --reload --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 2
 ```
 
 In another terminal from the repository root:
