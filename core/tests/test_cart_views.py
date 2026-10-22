@@ -56,9 +56,7 @@ def test_cart_approval_options_challenge_is_the_cart_hash_digest(
     assert options["challenge"] != b64url(s.cart_hash.encode()), "the text form is not the value"
     assert [c["id"] for c in options["allowCredentials"]] == [actor.credential_id]
     body = actor.sign(b64url_decode(options["challenge"]))
-    r = api.post(
-        f"/intents/{s.intent_id}/approve-cart", headers=as_user(s.user_id), json=body
-    )
+    r = api.post(f"/intents/{s.intent_id}/approve-cart", headers=as_user(s.user_id), json=body)
     assert r.status_code == 200, r.text
 
 

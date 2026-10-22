@@ -29,9 +29,7 @@ _INSERT_RUN = (
     " VALUES (%s, %s, %s, 'running', %s)"
 )
 _LOCK_RUN = "SELECT run_id, state FROM runs WHERE run_id = %s FOR UPDATE"
-_END_RUN = (
-    "UPDATE runs SET state = %s, outcome = %s, reason = %s, ended_at = %s WHERE run_id = %s"
-)
+_END_RUN = "UPDATE runs SET state = %s, outcome = %s, reason = %s, ended_at = %s WHERE run_id = %s"
 _LATEST_RUN = (
     "SELECT run_id, trigger, state, outcome, reason, started_at, ended_at FROM runs"
     " WHERE intent_id = %s"

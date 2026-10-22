@@ -153,11 +153,9 @@ def _approve(
     credential_id = assertion["credential_id"]
     credential_id = bytes_to_base64url(base64url_to_bytes(credential_id))  # noqa: E501  # rule: credential_id_normalised
     raw = {k: assertion[k] for k in _ASSERTION_FIELDS[1:]}
-    conn.execute(
-        _INSERT_APPROVAL, [intent_id, latest["cart_hash"], credential_id, Jsonb(raw), now]
-    )
+    conn.execute(_INSERT_APPROVAL, [intent_id, latest["cart_hash"], credential_id, Jsonb(raw), now])
     conn.execute(_STORE_HASH, [latest["cart_hash"], intent_id])  # noqa: E501  # rule: approve_stores_checkout_hash
-    row ={**row, "checkout_hash": latest["cart_hash"]}
+    row = {**row, "checkout_hash": latest["cart_hash"]}
 
     order_id = _pay(conn, row, now=now)
     body = {"intent_id": intent_id, "status": "FULFILLING", "order_id": order_id}
@@ -209,7 +207,9 @@ def _pay(conn: Connection, row: dict, *, now: datetime) -> str:
     if stored is None:
         raise CheckoutRejected(Reason.NO_CART)
     cart = stored["cart"]
-    cart = carts.price_cart(conn, intent_id, stored["cart"]["items"], lock=True)  # rule: reprice_in_transaction  # noqa: E501
+    cart = carts.price_cart(
+        conn, intent_id, stored["cart"]["items"], lock=True
+    )  # rule: reprice_in_transaction  # noqa: E501
     cart_hash = canonical_hash(cart)
     cur = conn.cursor(row_factory=dict_row)
     approval = cur.execute(_READ_APPROVAL, [intent_id, cart_hash]).fetchone()
