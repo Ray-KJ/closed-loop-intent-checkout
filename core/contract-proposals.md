@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C29 (C20 is in the contract PR that goes with `core/passkeys`).
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C30 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -165,3 +165,11 @@ Moved into contracts section 4 (2026-10-19).
 - (i) A confirm-mode run whose verdict is `fail`. Section 4 gives `awaiting_approval` for confirm mode, but `/approve-cart` refuses a failed cart, so that outcome would wait on something that can never happen. Core does not build confirm-mode outcomes yet; the contract needs one for this case (perhaps `blocked` for both modes).
 - (j) When `run.started` is written. Core writes it when the run starts executing, not when the run row is stored. A `price_drop` run waiting for the worker therefore has no events yet, and the stream shows nothing for it until the worker picks it up.
 **Affects.** contracts.md section 3 (a to e), section 5 `/judge` (f), section 5 agent steps (g, h), section 4 outcomes (i), section 5 "Events stream" (j). Frontend: nothing changes in shapes it reads.
+
+## C29. The events stream sends `Cache-Control: no-cache` [draft]
+
+**Gap.** Contracts section 5 ("Events stream") fixes the media type, the event lines, keep-alive and closing, but no caching header. Without one, a browser or the Vite dev proxy may cache or hold back a `text/event-stream` response.
+**Proposal.**
+- `GET /intents/{id}/events` answers with `Cache-Control: no-cache` (the events-stream brief, Q3).
+- An addition the frontend sees, which the freeze allows: no page has to change for it. `X-Accel-Buffering` is left out, as there is no nginx in the setup.
+**Affects.** contracts.md section 5 ("Events stream"). Frontend: nothing to change; the header only stops caching of the stream.

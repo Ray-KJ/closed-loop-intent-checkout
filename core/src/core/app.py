@@ -37,6 +37,8 @@ def create_app(
     llm_transport: httpx.BaseTransport | None = None,
     clock: Callable[[], datetime] | None = None,
     agent: Agent | None = None,
+    events_poll_s: float = 0.5,
+    events_keepalive_s: float = 15.0,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -57,6 +59,8 @@ def create_app(
     app = FastAPI(title="Core", lifespan=lifespan)
     app.state.clock = clock or _system_clock
     app.state.agent = agent or ScriptedAgent()
+    app.state.events_poll_s = events_poll_s
+    app.state.events_keepalive_s = events_keepalive_s
     for router in ROUTERS:
         app.include_router(router)
     return app
