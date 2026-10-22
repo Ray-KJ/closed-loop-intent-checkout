@@ -108,11 +108,12 @@ def _hard_rows(slot: Mapping, item: Mapping, listing: Mapping) -> list[dict]:
         "size": listing["size"],
         "max_price": item["unit_price"],
     }
+    hard = slot["hard"]
+    checks = list(_HARD_CHECKS)
+    checks = [check for check in checks if hard[check[0]] is not None]  # rule: hard_null_no_row
     rows = []
-    for name, field, holds in _HARD_CHECKS:
-        limit = slot["hard"][name]
-        if limit is None:
-            continue
+    for name, field, holds in checks:
+        limit = hard[name]
         value = facts[name]
         result = "pass" if holds(value, limit) else "fail"
         evidence = {"field": field, "value": value}
@@ -132,9 +133,9 @@ def _soft_rows(slot: Mapping, listing: Mapping, client: httpx.Client) -> list[di
         answer = judge(client, slot["soft"], product)
     except _JUDGE_ERRORS:
         answer = []
-    judged: dict[str, JudgeRow] = {}
-    for row in answer:
-        judged.setdefault(row.constraint_id, row)
+    rows = list(answer)
+    rows.reverse()  # rule: judge_first_row_wins
+    judged: dict[str, JudgeRow] = {row.constraint_id: row for row in rows}
     return [
         _soft_row(f"{slot['id']}.soft.{soft['id']}", judged.get(soft["id"]), product)
         for soft in slot["soft"]

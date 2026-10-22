@@ -49,9 +49,11 @@ class ScriptedAgent:
 def _search(slot: Mapping, max_total: int | None) -> dict:
     hard = slot["hard"]
     max_price = hard["max_price"] if hard["max_price"] is not None else max_total
+    colors = list(hard["color"] or [])
+    colors.sort()  # rule: search_color_sorted
     filters = {
         "category": hard["category"],
-        "color": sorted(hard["color"])[0] if hard["color"] else None,
+        "color": colors[0] if colors else None,
         "size": hard["size"],
         "max_price": max_price,
     }
@@ -59,6 +61,7 @@ def _search(slot: Mapping, max_total: int | None) -> dict:
 
 
 def _cheapest(variants: list[dict]) -> dict:
-    ordered = sorted(variants, key=lambda variant: variant["variant_id"])
+    ordered = list(variants)
+    ordered.sort(key=lambda variant: variant["variant_id"])  # rule: cheapest_tie_by_id
     ordered.sort(key=lambda variant: variant["price"])  # rule: cheapest_first
     return ordered[0]

@@ -12,8 +12,11 @@ execute_run executes one running run, in plain code in a fixed order (D7): the a
 pricing from the database, the rules plus the judge, then the outcome. The agent only
 proposes; Core checks each proposal and runs it (D6). Every event is written as it happens,
 each its own commit, so a reader sees progress. A crash anywhere fails the run as
-`internal_error`; only an error while recording that failure escapes. No claim is taken on
-the run yet: the worker task adds one (Q3).
+`internal_error`. Three kinds of error escape the background task instead, where the
+server logs them: getting the connection, reading the run, and recording the failure
+(`fail_run` refusing a run that has already completed included). Such a run stays
+`running` until a worker exists (Q3's cost). No claim is taken on the run yet: the worker
+task adds one (Q3).
 
 Not built yet: checkout, and so any outcome but `blocked` after a check; those runs fail
 as `internal_error` until the checkout step lands.
@@ -107,8 +110,9 @@ def execute_run(
     """Execute a running run to its end, on a connection of its own from `pool`.
 
     A run that is missing or no longer running is left alone. Any error while executing
-    fails the run as `internal_error` with a `run.failed` event; an error while recording
-    that failure propagates.
+    fails the run as `internal_error` with a `run.failed` event. An error getting the
+    connection, reading the run, or recording the failure propagates, and the run stays
+    `running`.
     """
     with pool.connection() as conn:
         run = conn.cursor(row_factory=dict_row).execute(_READ_RUN, [run_id]).fetchone()
@@ -169,7 +173,7 @@ def _drive(
         history.append({"proposal": proposal, "results": results})
         if accepted and proposal["kind"] == "pick":
             pick = proposal
-            break
+            break  # rule: pick_ends_loop
 
     if pick is None:
         _complete(conn, run, "no_match", clock)

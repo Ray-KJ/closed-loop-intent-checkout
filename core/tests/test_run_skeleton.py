@@ -117,6 +117,25 @@ class SearchOnlyAgent:
         return SCENE_SEARCH
 
 
+class CountingAgent:
+    """Records how many pool connections are out on its first step, then answers as
+    ScriptedAgent. The test sets `pool` once the app has started."""
+
+    def __init__(self) -> None:
+        self.pool = None
+        self.records: list[int] = []
+
+    def step(self, request: dict) -> dict:
+        if not self.records:
+            self.records.append(_connections_out(self.pool))
+        return ScriptedAgent().step(request)
+
+
+def _connections_out(pool) -> int:
+    stats = pool.get_stats()
+    return stats["pool_size"] - stats["pool_available"]
+
+
 class CrashingAgent:
     def step(self, request: dict) -> dict:
         raise RuntimeError("agent crashed")
@@ -642,3 +661,106 @@ def test_scripted_agent_picks_the_cheapest_variant():
         "pick",
         [{"slot": "slot1", "variant_id": TRAP_VARIANT, "qty": 1}],
     ), "scripted agent did not pick the cheapest variant"
+
+
+# Revision 2
+
+
+def test_run_holds_no_request_connection_during_the_run(scene, make_api, conn, fresh_user):
+    agent = CountingAgent()
+    api = make_api(agent)
+    pool = api.app.state.pool
+    agent.pool = pool
+    pool.wait()
+    user_id = fresh_user()
+    intent_id = _mandate(conn, user_id)
+    _fresh(api, conn, user_id, intent_id)
+    assert _connections_out(pool) == 0, "the pool has connections out before the run"
+
+    r = _run(api, user_id, intent_id)
+
+    assert r.status_code == 202, r.text
+    assert agent.records == [1], "the request's connection was still out during the run"
+
+
+def test_null_hard_fields_have_no_rows(scene, make_api, conn, fresh_user):
+    api = make_api()
+    hard = {**SCENE_SLOT["hard"], "color": None, "size": None}
+    slot = {**SCENE_SLOT, "hard": hard}
+
+    _, _, detail = _scene_run(api, conn, fresh_user, slots=[slot])
+
+    ids = [row["constraint"] for row in (detail["verdict"] or {}).get("constraints", [])]
+    assert ids == [
+        "slot1.hard.category",
+        "slot1.hard.max_price",
+        "slot1.soft.s1",
+        "slot1.soft.s2",
+        "seller_allowlist",
+    ], "a null hard field has a row"
+
+
+def test_judge_first_row_wins_on_a_duplicate_id(scene, make_api, conn, fresh_user, judge):
+    judge.body = [
+        JUDGE_SCENE[0],
+        {**JUDGE_SCENE[1], "constraint_id": "s1"},
+        JUDGE_SCENE[1],
+    ]
+    api = make_api()
+
+    _, _, detail = _scene_run(api, conn, fresh_user)
+
+    s1 = _rows(detail).get("slot1.soft.s1", {})
+    assert (s1.get("result"), s1.get("evidence")) == (
+        "fail",
+        {"quote": "stretch polyester twill", "source_field": "detail_desc"},
+    ), "on a duplicate id the judge's first row was not kept"
+
+
+def test_scripted_agent_searches_the_first_sorted_colour():
+    hard = {**SCENE_SLOT["hard"], "color": ["Navy", "Dark Blue"]}
+    request = {
+        "slots": [{**SCENE_SLOT, "hard": hard}],
+        "max_total": None,
+        "seller_allowlist": None,
+        "history": [],
+    }
+
+    proposal = ScriptedAgent().step(request)
+
+    assert (proposal["kind"], proposal.get("filters", {}).get("color")) == (
+        "search",
+        "Dark Blue",
+    ), "scripted agent did not search the first sorted colour"
+
+
+def test_scripted_agent_breaks_a_price_tie_by_variant_id():
+    def product(product_id: str, variant_id: str) -> dict:
+        return {
+            "product_id": product_id,
+            "prod_name": "Mike jogger",
+            "category": "Trousers",
+            "detail_desc": "Test",
+            "seller_id": "sel_03",
+            "variants": [
+                {"variant_id": variant_id, "color": "Dark Blue", "size": "M", "price": 4499}
+            ],
+        }
+
+    results = [  # the higher id first, so a pick by result order would be wrong
+        product("prd_9000012", "var_9000012002_M"),
+        product("prd_9000013", "var_9000012001_M"),
+    ]
+    request = {
+        "slots": [SCENE_SLOT],
+        "max_total": None,
+        "seller_allowlist": ["sel_03"],
+        "history": [{"proposal": SCENE_SEARCH, "results": results}],
+    }
+
+    proposal = ScriptedAgent().step(request)
+
+    assert (proposal["kind"], proposal.get("items")) == (
+        "pick",
+        [{"slot": "slot1", "variant_id": "var_9000012001_M", "qty": 1}],
+    ), "scripted agent did not break a price tie by variant_id"
