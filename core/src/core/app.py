@@ -7,6 +7,8 @@ needs no database. Tests call create_app with the test database's URL.
 The lifespan also opens one httpx client for the LLM service (D5), with a fixed timeout so
 a hung service costs a request at most LLM_TIMEOUT_S; tests pass a fake transport. `clock`
 is the only source of the time for routes (core.users.now); tests pass a settable one.
+`agent` proposes each step of a run; ScriptedAgent stands in until the LLM service's
+`/agent/step` is built, and tests pass their own.
 """
 
 from collections.abc import AsyncIterator, Callable
@@ -17,6 +19,7 @@ import httpx
 from fastapi import FastAPI
 
 from core import settings
+from core.agent import Agent, ScriptedAgent
 from core.db import make_pool
 from core.routes import ROUTERS
 
@@ -33,6 +36,7 @@ def create_app(
     pool_min_size: int = 4,
     llm_transport: httpx.BaseTransport | None = None,
     clock: Callable[[], datetime] | None = None,
+    agent: Agent | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -52,6 +56,7 @@ def create_app(
 
     app = FastAPI(title="Core", lifespan=lifespan)
     app.state.clock = clock or _system_clock
+    app.state.agent = agent or ScriptedAgent()
     for router in ROUTERS:
         app.include_router(router)
     return app

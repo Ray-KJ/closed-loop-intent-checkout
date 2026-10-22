@@ -8,7 +8,8 @@ mandate and is null once expired; Core stores no challenge for mandates. Every r
 only for the caller's own mandate; another user's is not found, like a missing one (D37).
 
 `latest_cart` and `verdict` come from the mandate's newest stored cart, `order_id` from its
-order. `cart_approval_options` is the request options over that cart's hash (the raw 32-byte
+order. `run_events` is the latest run's agent steps, from its stored events.
+`cart_approval_options` is the request options over that cart's hash (the raw 32-byte
 digest) while a confirm-mode mandate can still approve it, and null otherwise.
 
 Lines marked `# rule:` are each guarded by a deletion test.
@@ -20,7 +21,7 @@ from datetime import UTC, datetime
 from psycopg import Connection
 from psycopg.rows import dict_row
 
-from core import carts, lifecycle, passkeys, runs
+from core import carts, events, lifecycle, passkeys, runs
 from core.checkout_gate import _parse_expires_at
 from core.mandates import MandateNotFound, _format_time, mandate_challenge
 
@@ -103,11 +104,18 @@ def intent_detail(conn: Connection, intent_id: str, user_id: str, *, now: dateti
             for entry in log
         ],
         "latest_run": runs.latest_run(conn, intent_id),
-        "run_events": [],
+        "run_events": _run_steps(conn, intent_id),
         "order_id": order[0] if order is not None else None,
         "signing_options": _signing_options(conn, row, expired=expired),
         "cart_approval_options": _cart_approval_options(conn, row, latest, expired=expired),
     }
+
+
+def _run_steps(conn: Connection, intent_id: str) -> list[dict]:
+    """The latest run's steps, in order: the data of its `agent.step` events."""
+    entries = events.read_events(conn, intent_id)
+    entries = [e for e in entries if e["event"] == events.AGENT_STEP]  # rule: steps_only
+    return [e["data"] for e in entries]
 
 
 def _expired(row: Mapping, now: datetime) -> bool:

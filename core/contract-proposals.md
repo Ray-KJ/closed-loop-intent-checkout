@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C28 (C20 is in the contract PR that goes with `core/passkeys`).
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C29 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -149,3 +149,19 @@ Moved into contracts section 4 (2026-10-19).
 - No contract change and no new frontend reason. Not a freeze item.
 - Later, in Core: the price change locks the mandates it starts runs for before it locks the variant (or checkout takes the variant locks first). It edits `price_trigger.py`.
 **Affects.** `price_trigger.py` only. Frontend: nothing.
+
+## C28. What the walking skeleton had to choose [draft]
+
+**Gap.** Building `POST /intents/{id}/run` (the agent loop, the cart check and the run events) met points the contract leaves open. Core now does what each bullet says; each is for the team to accept, change or reject.
+**Proposal.**
+- (a) Evidence field names. Section 3 shows `variant.size` and `item.unit_price` but no names for category and colour. Core writes `product.category` and `variant.color`.
+- (b) A null hard field. Section 3 says only that `max_total` has no row when null. Core gives a null `category`, `color`, `size` or `max_price` no row either.
+- (c) Row order. Section 3 gives none. Core writes, for each slot in mandate order, its hard rows (category, colour, size, max_price), then its soft rows in the slot's order; then `max_total`, then `seller_allowlist`.
+- (d) A quote-guard downgrade. Section 3 says the row becomes `exception`, not what its evidence and model are. Core writes evidence `{"quote": null, "source_field": null}` (no quote is backed by the listing) and keeps the judge's `model`, since a model did answer.
+- (e) A constraint the judge left out of its answer. Section 3 does not cover it. Core makes it `exception` with null evidence and `model` null, as for an LLM failure. On a duplicate `constraint_id` the first row wins; rows for ids not asked about are ignored.
+- (f) `model` in `/judge` rows (for the LLM owner). Section 5's `/judge` row is `{constraint_id, result, quote, source_field}`. Core requires a `model: str` in each row, so the verdict records which model answered (a dispute replay needs it). A row without one fails the shape check, the call counts as an LLM failure, and its soft rows are `exception`. Cost: until the LLM service sends `model`, every live soft row is `exception` ("cannot tell"); an autonomous run still ends `blocked`.
+- (g) A search whose filters fail validation (an unknown key, a category outside the vocabulary, a colour no variant has). Section 5 has rejection codes for picks and `unknown_kind` only. Today the run fails `internal_error`; a code such as `invalid_filters`, logged as a rejected step, would let the agent try again.
+- (h) Rejection reasons in `history`. Section 5's `history` entries are `{proposal, results}`, so the agent cannot see why a pick or kind was refused. Core sends them as written; adding `rejections` to each entry would let it correct itself.
+- (i) A confirm-mode run whose verdict is `fail`. Section 4 gives `awaiting_approval` for confirm mode, but `/approve-cart` refuses a failed cart, so that outcome would wait on something that can never happen. Core does not build confirm-mode outcomes yet; the contract needs one for this case (perhaps `blocked` for both modes).
+- (j) When `run.started` is written. Core writes it when the run starts executing, not when the run row is stored. A `price_drop` run waiting for the worker therefore has no events yet, and the stream shows nothing for it until the worker picks it up.
+**Affects.** contracts.md section 3 (a to e), section 5 `/judge` (f), section 5 agent steps (g, h), section 4 outcomes (i), section 5 "Events stream" (j). Frontend: nothing changes in shapes it reads.
