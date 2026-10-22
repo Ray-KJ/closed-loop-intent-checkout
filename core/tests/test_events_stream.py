@@ -437,7 +437,7 @@ def test_events_bad_last_event_id_replays_latest_run(live_api, conn, fresh_user)
     user_id = fresh_user()
     intent_id, (f1, f2, f3, f4) = _two_run_mandate(conn, user_id)
 
-    for bad in ["abc", "-1", "1.5", " 3", "1" * 25]:
+    for bad in ["abc", "-1", "1.5", "+3", "3_0", "1" * 25]:
         with _stream(live, intent_id, user_id, last_event_id=bad) as s:
             s.read(1)
 
