@@ -43,7 +43,7 @@ from pydantic import (
     with_config,
 )
 
-from core import lifecycle, passkeys
+from core import catalog, lifecycle, passkeys
 from core.canonical import canonical_json
 from core.catalog import SIZES
 from core.db import require_transaction
@@ -54,8 +54,6 @@ _MODEL_CONFIG = ConfigDict(extra="forbid", strict=True)
 
 # One size set for every category (D29).
 _SIZES = frozenset(SIZES)
-# The same set in the order an `unknown_value` refusal lists it.
-_SIZE_ORDER = SIZES
 
 # The passkey challenge covers these and nothing else (contracts §1 "What gets signed").
 _SIGNED_FIELDS = (
@@ -458,7 +456,7 @@ def check_vocabulary(conn: Connection, slots: list[dict]) -> None:
     Reads `slots` as plain dicts, client- or parse-shaped, and skips anything of the wrong
     type: model validation reports those. Writes nothing.
     """
-    known: set[str] | None = None
+    known: list[str] | None = None
     for slot in slots:
         hard = slot.get("hard") if isinstance(slot, dict) else None
         if not isinstance(hard, dict):
@@ -468,14 +466,14 @@ def check_vocabulary(conn: Connection, slots: list[dict]) -> None:
             if not isinstance(color, str):
                 continue
             if known is None:
-                known = {row[0] for row in conn.execute("SELECT DISTINCT color FROM variants")}
+                known = catalog.catalog_colors(conn)
             if color not in known:  # rule: color_in_catalog
-                raise UnknownValue("color", sorted(known))
+                raise UnknownValue("color", known)
         size = hard.get("size")
         if not isinstance(size, str):
             continue
-        if size not in _SIZE_ORDER:  # rule: size_unknown_value
-            raise UnknownValue("size", list(_SIZE_ORDER))
+        if size not in SIZES:  # rule: size_unknown_value
+            raise UnknownValue("size", list(SIZES))
 
 
 def check_pick(
