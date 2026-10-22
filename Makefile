@@ -76,7 +76,7 @@ frontend-check: env
 
 core-check: env
 	$(COMPOSE) up -d --wait db
-	$(COMPOSE) run --build --rm --no-deps -e TEST_BRANCH=ci core sh -c 'uv sync --locked && uv run --frozen ruff check . && uv run --frozen pytest'
+	$(COMPOSE) run --build --rm --no-deps -e TEST_BRANCH=ci core sh -c 'uv sync --locked && uv run --frozen ruff check . && uv run --frozen ruff format --check . && uv run --frozen pytest'
 
 llm-check: env
 	$(COMPOSE) run --build --rm --no-deps llm sh -c 'uv sync --locked && uv run --frozen ruff check . && uv run --frozen pytest'

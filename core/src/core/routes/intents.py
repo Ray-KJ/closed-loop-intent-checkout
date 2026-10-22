@@ -307,9 +307,7 @@ def parse_intent(body: ParseRequest, user_id: Caller, client: LLMClient) -> dict
 
 
 @router.patch("/intents/{intent_id}", response_model=MandateView)
-def edit_intent(
-    intent_id: str, body: IntentEdit, user_id: Caller, conn: Conn, moment: Now
-) -> dict:
+def edit_intent(intent_id: str, body: IntentEdit, user_id: Caller, conn: Conn, moment: Now) -> dict:
     changes = body.model_dump(exclude_unset=True)
     if changes.get("slots") is not None:
         try:
@@ -345,9 +343,7 @@ def register_intent(intent_id: str, user_id: Caller, conn: Conn, moment: Now) ->
 
 
 @router.post("/intents/{intent_id}/sign", response_model=MandateView)
-def sign_intent(
-    intent_id: str, body: Assertion, user_id: Caller, conn: Conn, moment: Now
-) -> dict:
+def sign_intent(intent_id: str, body: Assertion, user_id: Caller, conn: Conn, moment: Now) -> dict:
     try:
         sign_mandate(conn, intent_id, user_id=user_id, assertion=body.model_dump(), now=moment)
     except MandateNotFound as e:

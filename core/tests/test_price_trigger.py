@@ -56,7 +56,10 @@ def _mandate_for(
     """A registered mandate with one slot, signed to APPROVED unless `sign` is False."""
     user_id, auth = user
     r = _create(
-        api, fake_llm, user_id, slots=[_slot(category=category, max_price=max_price)],
+        api,
+        fake_llm,
+        user_id,
+        slots=[_slot(category=category, max_price=max_price)],
         max_total=max_total,
     )
     assert r.status_code == 201, r.text

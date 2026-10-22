@@ -101,7 +101,9 @@ def record_check(
         conn.execute(_INSERT_CART, [intent_id, Jsonb(cart), cart_hash, Jsonb(verdict), now])
         mode = conn.execute(_READ_MODE, [intent_id]).fetchone()[0]
         writes_hash = True
-        writes_hash = mode == "autonomous" and verdict["overall"] == "pass"  # rule: hash_on_autonomous_pass  # noqa: E501
+        writes_hash = (
+            mode == "autonomous" and verdict["overall"] == "pass"
+        )  # rule: hash_on_autonomous_pass  # noqa: E501
         if writes_hash:
             conn.execute(_STORE_HASH, [cart_hash, intent_id])
     return cart_hash

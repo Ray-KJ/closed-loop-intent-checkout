@@ -311,14 +311,10 @@ def test_a_mandate_can_have_only_one_order(test_database_url, fresh_user):
         assert count(conn, "orders", "intent_id", s.intent_id) == 0
 
         def add(order_id: str) -> None:
-            conn.execute(
-                insert, [order_id, s.intent_id, s.cart_hash, s.seller_id, Jsonb([]), T0]
-            )
+            conn.execute(insert, [order_id, s.intent_id, s.cart_hash, s.seller_id, Jsonb([]), T0])
 
         add("ord_first_" + s.intent_id)
 
         error = raised(lambda: add("ord_second_" + s.intent_id), psycopg.errors.UniqueViolation)
 
-        assert error is not None, (
-            "one_order_per_mandate: a second order was stored for one mandate"
-        )
+        assert error is not None, "one_order_per_mandate: a second order was stored for one mandate"

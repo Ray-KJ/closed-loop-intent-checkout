@@ -112,9 +112,7 @@ def _mandate(api, user_id: str, intent_id: str) -> dict:
 def _create(api, fake_llm, user_id: str, slots=None, max_total=None, mode="autonomous"):
     fake_llm.status = 200
     fake_llm.body = {"slots": slots or [_slot()], "max_total": max_total}
-    return api.post(
-        "/intents", headers=_as(user_id), json={"raw_request": "joggers", "mode": mode}
-    )
+    return api.post("/intents", headers=_as(user_id), json={"raw_request": "joggers", "mode": mode})
 
 
 def _draft(api, fake_llm, user_id: str, **kwargs) -> str:
