@@ -13,6 +13,7 @@ import pytest
 from psycopg.errors import CheckViolation, ForeignKeyViolation
 from pydantic import ValidationError
 
+from core import catalog, mandates
 from core.catalog import SearchFilters, UnknownFilterValueError, search_catalog
 from core.db import CONNECT_KWARGS
 
@@ -227,8 +228,10 @@ def test_search_caps_products_not_rows(catalog_conn):
 # Route
 
 
-def test_search_route_returns_products_with_variants(catalog_conn, client):
-    response = client.get("/catalog/search?q=relaxed&color=Dark%20Blue&size=M")
+def test_search_route_returns_products_with_variants(catalog_conn, client, fresh_user):
+    response = client.get(
+        "/catalog/search?q=relaxed&color=Dark%20Blue&size=M", headers=_as(fresh_user())
+    )
 
     assert response.status_code == 200
     assert response.json() == {
@@ -252,12 +255,13 @@ def test_search_route_returns_products_with_variants(catalog_conn, client):
     }
 
 
-def test_search_route_rejects_unknown_param(catalog_conn, client):
-    ok = client.get("/catalog/search?color=Black")
+def test_search_route_rejects_unknown_param(catalog_conn, client, fresh_user):
+    user_id = fresh_user()
+    ok = client.get("/catalog/search?color=Black", headers=_as(user_id))
     assert ok.status_code == 200
     assert len(ok.json()["products"]) == 1
 
-    assert client.get("/catalog/search?colour=Black").status_code == 422
+    assert client.get("/catalog/search?colour=Black", headers=_as(user_id)).status_code == 422
 
 
 # Schema
@@ -353,16 +357,21 @@ def test_search_empty_catalog_rejects_color(catalog_conn):
     assert e.value.allowed == []
 
 
-def test_search_route_reports_unknown_color(catalog_conn, client):
-    ok = client.get("/catalog/search?color=White")
+def test_search_route_reports_unknown_color(catalog_conn, client, fresh_user):
+    user_id = fresh_user()
+    ok = client.get("/catalog/search?color=White", headers=_as(user_id))
     assert ok.status_code == 200
     assert len(ok.json()["products"]) == 1
 
-    response = client.get("/catalog/search?color=Navy")
+    response = client.get("/catalog/search?color=Navy", headers=_as(user_id))
 
     assert response.status_code == 422
     assert response.json() == {
-        "detail": {"field": "color", "allowed": ["Black", "Dark Blue", "White"]}
+        "detail": {
+            "reasons": ["unknown_value"],
+            "field": "color",
+            "allowed": ["Black", "Dark Blue", "White"],
+        }
     }
 
 
@@ -553,3 +562,100 @@ def test_options_route_refuses_unknown_user(catalog_conn, api, fresh_user):
 
 def test_product_route_refuses_unknown_user(catalog_conn, api, fresh_user):
     _assert_refuses_unknown_user(api, catalog_conn, fresh_user(), f"/catalog/products/{P1}")
+
+
+# Search caller and the shared colour list
+
+
+def _slot(*colors: str) -> dict:
+    return {"id": "slot1", "hard": {"color": list(colors), "size": None}, "soft": []}
+
+
+class _NoQueryConn:
+    """A connection that fails the test if anything queries it."""
+
+    def execute(self, *args, **kwargs):
+        raise AssertionError("mandate check ran its own colour query")
+
+
+def test_search_route_refuses_missing_user(catalog_conn, api, fresh_user):
+    r = api.get("/catalog/search?color=Black", headers=_as(fresh_user()))
+    assert r.status_code == 200, _answer(r)
+
+    missing = _answer(api.get("/catalog/search?color=Black"))
+
+    assert missing == UNKNOWN_USER, f"missing X-Demo-User let in: {missing}"
+
+
+def test_search_route_refuses_unknown_user(catalog_conn, api, fresh_user):
+    r = api.get("/catalog/search?color=Black", headers=_as(fresh_user()))
+    assert r.status_code == 200, _answer(r)
+    unknown = _unknown_user(catalog_conn)
+
+    stranger = _answer(api.get("/catalog/search?color=Black", headers=_as(unknown)))
+
+    assert stranger == UNKNOWN_USER, f"unknown X-Demo-User let in: {stranger}"
+
+
+def test_search_route_unknown_color_matches_options(catalog_conn, api, fresh_user):
+    catalog_conn.execute(INSERT_VARIANT, ("var_0000004002_M", P4, "Beige", "M", 999, 0))
+    stocks = catalog_conn.execute("SELECT stock FROM variants WHERE color = 'Beige'").fetchall()
+    assert [row[0] for row in stocks] == [0]
+    user_id = fresh_user()
+    r = api.get("/catalog/options", headers=_as(user_id))
+    assert r.status_code == 200, _answer(r)
+    colors = r.json()["colors"]
+    assert colors == ["Beige", "Black", "Dark Blue", "White"], f"options colors wrong: {colors}"
+
+    refused = _answer(api.get("/catalog/search?color=Navy", headers=_as(user_id)))
+
+    expected = (
+        422,
+        {"detail": {"reasons": ["unknown_value"], "field": "color", "allowed": colors}},
+    )
+    assert refused == expected, f"colour 422 is not the unknown_value refusal: {refused}"
+
+
+def test_out_of_stock_colour_accepted_by_search_and_mandate_check(catalog_conn, api, fresh_user):
+    catalog_conn.execute(INSERT_VARIANT, ("var_0000001003_M", P1, "Red", "M", 4999, 0))
+    stocks = catalog_conn.execute("SELECT stock FROM variants WHERE color = 'Red'").fetchall()
+    assert [row[0] for row in stocks] == [0]
+    with pytest.raises(mandates.UnknownValue) as e:
+        mandates.check_vocabulary(catalog_conn, [_slot("Navy")])
+    assert "Red" in e.value.allowed, f"check not reading this catalog: {e.value.allowed}"
+
+    r = api.get("/catalog/search?color=Red", headers=_as(fresh_user()))
+
+    assert _answer(r) == (200, {"products": []})
+    assert mandates.check_vocabulary(catalog_conn, [_slot("Red")]) is None
+
+
+def test_mandate_check_accepts_colour_added_after_start(catalog_conn):
+    colour = f"Test Colour {secrets.token_hex(4)}"
+    with pytest.raises(mandates.UnknownValue) as e:
+        mandates.check_vocabulary(catalog_conn, [_slot(colour)])
+    assert colour not in e.value.allowed
+
+    catalog_conn.execute(INSERT_VARIANT, ("var_0000002002_M", P2, colour, "M", 6000, 1))
+
+    assert mandates.check_vocabulary(catalog_conn, [_slot(colour)]) is None
+    with pytest.raises(mandates.UnknownValue) as e:
+        mandates.check_vocabulary(catalog_conn, [_slot("Navy")])
+    assert e.value.allowed == catalog.catalog_colors(catalog_conn)
+
+
+def test_mandate_check_reads_catalog_colors(monkeypatch):
+    seen = []
+
+    def fake(conn):
+        seen.append(conn)
+        return ["Sentinel Colour"]
+
+    monkeypatch.setattr(catalog, "catalog_colors", fake)
+    stub = _NoQueryConn()
+
+    assert mandates.check_vocabulary(stub, [_slot("Sentinel Colour")]) is None
+    with pytest.raises(mandates.UnknownValue) as e:
+        mandates.check_vocabulary(stub, [_slot("Black")])
+    assert e.value.allowed == ["Sentinel Colour"]
+    assert seen == [stub, stub]

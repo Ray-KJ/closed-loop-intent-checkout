@@ -1,12 +1,13 @@
 """The catalog routes: thin wrappers over core.catalog.
 
 GET /catalog/search: unknown or invalid query parameters get FastAPI's default 422. A colour
-outside the catalog gets 422 with {"detail": {"field", "allowed"}}, so a caller can correct
-it. Database errors are not caught (a 500).
+outside the catalog gets the 422 `unknown_value` refusal, {"detail": {"reasons":
+["unknown_value"], "field", "allowed"}}, so a caller can correct it. Database errors are not
+caught (a 500).
 GET /catalog/sellers: every seller, by seller_id.
 GET /catalog/options: the categories, colours and sizes the checks accept.
 GET /catalog/products/{product_id}: one product with its in-stock variants; 404 `not_found`.
-The last three refuse a missing or unknown X-Demo-User with 401 `unknown_user`.
+All four refuse a missing or unknown X-Demo-User with 401 `unknown_user`.
 
 Lines marked `# rule:` are each guarded by a deletion test.
 """
@@ -14,7 +15,6 @@ Lines marked `# rule:` are each guarded by a deletion test.
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
-from fastapi.responses import JSONResponse
 from psycopg import Connection
 
 from core.catalog import (
@@ -38,17 +38,16 @@ router = APIRouter()
 Conn = Annotated[Connection, Depends(get_conn)]
 
 
-@router.get("/catalog/search", response_model=SearchResult)
-def search(
-    filters: Annotated[SearchFilters, Query()],
-    conn: Annotated[Connection, Depends(get_conn)],
-) -> SearchResult | JSONResponse:
+@router.get(
+    "/catalog/search",
+    response_model=SearchResult,
+    dependencies=[Depends(caller)],  # rule: search_caller
+)
+def search(filters: Annotated[SearchFilters, Query()], conn: Conn) -> SearchResult:
     try:
         return SearchResult(products=search_catalog(conn, filters))
     except UnknownFilterValueError as e:
-        return JSONResponse(
-            status_code=422, content={"detail": {"field": e.field, "allowed": e.allowed}}
-        )
+        raise refusal(422, "unknown_value", field=e.field, allowed=e.allowed) from e
 
 
 @router.get(
