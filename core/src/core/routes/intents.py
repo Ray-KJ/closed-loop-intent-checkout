@@ -5,6 +5,10 @@ Every `/intents/{id}` route answers only for the caller's mandate, and another u
 404 like a missing one (D37). Refusals use Core's error body (core.users); a body the
 client sent that fails validation is FastAPI's validation 422.
 
+POST /intents/{id}/run stores a running run and answers 202 at once; the run itself
+executes after the response, as a background task on a pool connection of its own, never
+the request's (D15). Its progress is in the stored events and `GET /intents/{id}`.
+
 POST /intents builds the mandate from the LLM's parse, which is untrusted model output: a
 parse that breaks a mandate rule is Core's refusal, never FastAPI's validation list, whose
 `loc` would point at fields the client never sent (C20). A colour or size outside the
@@ -20,13 +24,13 @@ from typing import Annotated, Literal, NotRequired, TypedDict
 from uuid import uuid4
 
 import httpx
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from psycopg import Connection
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from core import checkout, intents, llm, passkeys, payment
+from core import checkout, intents, llm, orchestrator, passkeys, payment
 from core.checkout_gate import CheckoutRejected
 from core.checkout_gate import Reason as GateReason
 from core.db import get_conn
@@ -139,6 +143,11 @@ class Approved(TypedDict):
     intent_id: str
     status: Literal["FULFILLING"]
     order_id: str
+
+
+class RunStarted(TypedDict):
+    intent_id: str
+    run_id: str
 
 
 class SoftOut(TypedDict):
@@ -387,6 +396,33 @@ def approve_cart(
         raise
     except passkeys.PasskeyRejected as e:
         raise refusal(e.status, e.reason) from e
+
+
+@router.post("/intents/{intent_id}/run", status_code=202, response_model=RunStarted)
+def run_intent(
+    intent_id: str,
+    user_id: Caller,
+    conn: Conn,
+    moment: Now,
+    request: Request,
+    tasks: BackgroundTasks,
+) -> dict:
+    try:
+        run_id = orchestrator.start_user_run(conn, intent_id, user_id=user_id, now=moment)
+    except MandateNotFound as e:
+        raise _not_found(e) from e
+    except orchestrator.RunRefused as e:
+        raise refusal(409, e.reason) from e
+    state = request.app.state
+    tasks.add_task(
+        orchestrator.execute_run,
+        state.pool,
+        run_id,
+        agent=state.agent,
+        llm=state.llm,
+        clock=state.clock,
+    )
+    return {"intent_id": intent_id, "run_id": run_id}
 
 
 @router.get("/intents", response_model=list[MandateView])
