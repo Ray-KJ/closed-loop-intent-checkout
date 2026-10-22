@@ -475,7 +475,7 @@ def test_events_stay_open_while_watching(live_api, conn, fresh_user):
         s.read(2)
 
     assert not s.ended, "the stream closed while the mandate was watching"
-    assert _has("run.completed")(s), "run.completed never arrived"
+    assert _keepalive_after("run.completed")(s), "no keep-alive after run.completed while watching"
 
 
 @pytest.mark.usefixtures("scene")
@@ -624,3 +624,25 @@ def test_events_sent_in_id_order(live_api, conn, fresh_user):
 
     assert _increasing(s.ids()), "events arrived out of id order"
     assert s.ids() == seeded, "the stream did not send exactly the seeded events"
+
+
+# Isolation
+
+
+def test_events_only_the_callers_mandate(live_api, conn, fresh_user):
+    live = live_api()
+    user_a = fresh_user()
+    intent_a, (a1, a2) = _watching_mandate(conn, user_a)
+    intent_b = _mandate(conn, fresh_user())
+    _fresh(conn, intent_b)
+    run_b = _seed_run(conn, intent_b, state="running")
+    _seed_event(conn, intent_b, run_b, "run.started")
+    assert _event_ids(conn, intent_a) == [a1, a2], "A's mandate does not hold exactly a1 and a2"
+
+    with _stream(live, intent_a, user_a) as s:
+        s.read(10, until=_keepalive_after("run.completed"))
+        _seed_event(conn, intent_b, run_b, "run.completed")
+        s.read(1)
+
+    assert set(s.ids()) <= {a1, a2}, "the stream sent another mandate's events"
+    assert s.ids() == [a1, a2], "the stream did not send exactly A's events"

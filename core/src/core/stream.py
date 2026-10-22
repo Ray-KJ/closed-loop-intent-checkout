@@ -38,7 +38,7 @@ _TERMINAL_ID = "SELECT max(event_id) FROM run_events WHERE run_id = %s AND event
 _TERMINAL = [events.RUN_COMPLETED, events.RUN_FAILED]
 _NEW_EVENTS = (
     "SELECT e.event_id, e.event, e.data FROM run_events e JOIN runs r ON r.run_id = e.run_id"
-    " WHERE e.intent_id = %(intent_id)s"
+    " WHERE e.intent_id = %(intent_id)s"  # rule: events_own_mandate_only
     " AND e.event_id > %(cursor)s"  # rule: resume_after_last_id
     " AND r.run_seq >= %(floor)s"  # rule: replay_latest_run_only
     " ORDER BY e.event_id"  # rule: events_in_id_order

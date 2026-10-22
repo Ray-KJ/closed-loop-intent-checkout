@@ -20,7 +20,7 @@ services:
   core:
     build: ./core
     working_dir: /workspace/core
-    command: ["uv", "run", "--frozen", "uvicorn", "core.app:app", "--reload", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["uv", "run", "--frozen", "uvicorn", "core.app:app", "--reload", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "2"]
     environment:
       DATABASE_URL: postgresql://${CORE_DB_USER:-postgres}:${CORE_DB_PASSWORD:?Run make env to generate a database password}@db:5432/${CORE_DB_NAME:-checkout}
       LLM_SERVICE_URL: http://llm:8001
