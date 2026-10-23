@@ -141,13 +141,14 @@ Moved into contracts section 4 (2026-10-19).
 - Settled as written by the Core owner on 2026-10-20, before the freeze on Wed 2026-10-21.
 **Affects.** contracts.md section 5 ("Idempotency"). Frontend: a retry with the same key after a refusal runs again instead of replaying the refusal.
 
-## C27. Checkout and a demo price change lock rows in opposite order [draft]
+## C27. Checkout and a demo price change lock rows in opposite order [accepted]
 
 **Gap.** Checkout locks a mandate row and then its variants; the demo price change (`POST /demo/variants/{id}/price`) locks a variant and then, for each watching mandate it starts a run for, the mandate row (the run's foreign key). In opposite orders two transactions can deadlock, and Postgres aborts one with a bare 500.
-**Reachability.** Low, and not reached today. The price change only touches a mandate that is `watching`: `APPROVED`, not expired, latest run ended `no_match` or `blocked`. A confirm mandate being approved has a latest run `awaiting_approval`, and `blocked` is autonomous only; an autonomous checkout runs inside a running run, which is never watching. So the same mandate would have to be watching and paying at once. Not tested.
-**Proposal.**
-- No contract change and no new frontend reason. Not a freeze item.
-- Later, in Core: the price change locks the mandates it starts runs for before it locks the variant (or checkout takes the variant locks first). It edits `price_trigger.py`.
+**Reachability.** Reachable through routes. A confirm mandate whose run 1 ended `awaiting_approval` starts run 2; when run 2 ends `no_match` the mandate is watching, and `/approve-cart` still pays run 1's cart (it reads the latest cart, not the runs). A price drop on a variant of that cart, racing that `/approve-cart`, closes the cycle. The autonomous path cannot: its checkout runs inside a committed `running` run, so the drop's run insert fails on `runs_one_running` before the foreign-key check takes its lock on the mandate.
+**Resolution.**
+- The price drop now locks its candidate mandates (`FOR KEY SHARE`, in `created_at, intent_id` order) before the variant, the same order as checkout (core/lock-order). No contract change; no new frontend reason.
+- The path itself (`/approve-cart` paying run 1's cart after run 2 ended `no_match`, while the mandate shows as watching) is a separate product question, not a locking one, and stays open.
+- Slot fit is checked on the unlocked read only, not again on the locked rows. Accepted (Core owner, 2026-10-24): a DRAFT candidate would have to be edited, registered, signed and run to `no_match` between two adjacent statements of the drop, and a drop waiting on an edit's lock sees a DRAFT row and skips it.
 **Affects.** `price_trigger.py` only. Frontend: nothing.
 
 ## C28. What the walking skeleton had to choose [draft]
@@ -185,7 +186,9 @@ Moved into contracts section 4 (2026-10-19).
 - No shape or reason the frontend sees changes.
 **Affects.** contracts.md section 5 ("Idempotency") and section 6 (wording only), `core/wallet.py`. Frontend: nothing.
 
-## C31. The lock order assumes READ COMMITTED [draft]
+## C31. The lock order assumes READ COMMITTED [accepted]
+
+`CONNECT_KWARGS` pins READ COMMITTED at connect time (core/lock-order); `test_pool_pins_read_committed` guards it.
 
 **Gap.** Fulfilment's lock order (ship, deliver and revoke), and checkout's (D13), is correct only at READ COMMITTED, where each statement after a lock wait sees what the lock holder committed. Nothing in Core pins the level: `db.py`'s `CONNECT_KWARGS` sets only `connect_timeout` and `autocommit`. At REPEATABLE READ, ship would ship a refunded order with no error: revoke locks the order row but never updates it, so ship's lock succeeds and its older snapshot still shows escrow HELD.
 **Proposal.**

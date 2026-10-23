@@ -33,6 +33,7 @@ from psycopg.types.json import Jsonb
 from core import fulfilment
 from core.agent import ScriptedAgent
 from core.app import create_app
+from core.db import CONNECT_KWARGS
 from core.events import read_events
 
 TEE_PRODUCT = "prd_0386859"
@@ -252,13 +253,13 @@ def _stored(conn, intent_id: str) -> tuple:
 
 def _revoke(url: str, user_id: str, intent_id: str) -> None:
     """The call `/revoke` makes, on a connection of its own."""
-    with psycopg.connect(url, connect_timeout=3, autocommit=True) as c:
+    with psycopg.connect(url, **CONNECT_KWARGS) as c:
         fulfilment.revoke(c, intent_id, user_id=user_id, now=T0)
 
 
 def _set_tee(url: str, column: str, value: int) -> None:
     query = f"UPDATE variants SET {column} = %s WHERE variant_id = %s"  # noqa: S608
-    with psycopg.connect(url, connect_timeout=3, autocommit=True) as c:
+    with psycopg.connect(url, **CONNECT_KWARGS) as c:
         c.execute(query, [value, TEE_VARIANT])
 
 

@@ -9,8 +9,10 @@ import time
 
 import psycopg
 import pytest
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict
 
-from core.db import CONNECT_KWARGS, NotInTransactionError, require_transaction
+from core.db import CONNECT_KWARGS, NotInTransactionError, make_pool, require_transaction
 
 
 def test_write_after_read_is_committed(client, test_database_url):
@@ -59,3 +61,37 @@ def test_connect_to_silent_socket_times_out(silent_url):
     # A refusal would be instant; this shows the socket really was silent and the timeout
     # is what ended the wait.
     assert elapsed >= 2, f"connect failed after {elapsed:.1f} s, before any timeout"
+
+
+def _isolation(conn: psycopg.Connection) -> str:
+    return conn.execute("SHOW transaction_isolation").fetchone()[0]
+
+
+def test_pool_pins_read_committed(test_database_url):
+    # The database's own default says repeatable read; the pool's connections must not.
+    # Tests run serially and the test database is recreated each session, so the
+    # temporary default cannot outlive the finally.
+    database = sql.Identifier(conninfo_to_dict(test_database_url)["dbname"])
+    with psycopg.connect(test_database_url, **CONNECT_KWARGS) as admin:
+        admin.execute(
+            sql.SQL(
+                "ALTER DATABASE {} SET default_transaction_isolation = 'repeatable read'"
+            ).format(database)
+        )
+        try:
+            with psycopg.connect(test_database_url, connect_timeout=3, autocommit=True) as control:
+                assert _isolation(control) == "repeatable read", (
+                    "the ALTER DATABASE did not take effect, so this test proves nothing"
+                )
+            pool = make_pool(test_database_url, min_size=1)
+            pool.open(wait=True)
+            try:
+                with pool.connection() as conn:
+                    level = _isolation(conn)
+            finally:
+                pool.close()
+            assert level == "read committed", f"pin_read_committed: pool connection reads {level}"
+        finally:
+            admin.execute(
+                sql.SQL("ALTER DATABASE {} RESET default_transaction_isolation").format(database)
+            )
