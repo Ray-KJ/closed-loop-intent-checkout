@@ -148,6 +148,7 @@ Moved into contracts section 4 (2026-10-19).
 **Resolution.**
 - The price drop now locks its candidate mandates (`FOR KEY SHARE`, in `created_at, intent_id` order) before the variant, the same order as checkout (core/lock-order). No contract change; no new frontend reason.
 - The path itself (`/approve-cart` paying run 1's cart after run 2 ended `no_match`, while the mandate shows as watching) is a separate product question, not a locking one, and stays open.
+- Slot fit is checked on the unlocked read only, not again on the locked rows. Accepted (Core owner, 2026-10-24): a DRAFT candidate would have to be edited, registered, signed and run to `no_match` between two adjacent statements of the drop, and a drop waiting on an edit's lock sees a DRAFT row and skips it.
 **Affects.** `price_trigger.py` only. Frontend: nothing.
 
 ## C28. What the walking skeleton had to choose [draft]
