@@ -4,7 +4,8 @@
 Reads only; nothing here writes. The view shows the items exactly as checkout stored them,
 never re-read from the catalog, so it never changes when the catalog does (D38). `escrow` is
 derived from the ledger on read (payment.escrow_status); `status` and `mode` are the
-mandate's, `status` as stored; `seller_name` is read from `sellers` at view time (Q4 a).
+mandate's, `status` as stored; `seller_name` is read from `sellers` at view time (Q4 a), and
+is the order's `seller_id` when that seller row no longer exists (Q5).
 list_orders and order_detail answer only for the caller's orders; another user's order is
 not found, like a missing one (D37). order_view has no owner check: the ship and deliver
 simulators are open to any user.
@@ -21,8 +22,8 @@ from psycopg.rows import dict_row
 from core import intents, payment
 from core.mandates import _format_time
 
-# A seller row that no longer exists gives a null `seller_name`, which the route's response
-# model refuses (a 500), rather than an inner join silently dropping the order (P3).
+# A seller row that no longer exists gives a null `seller_name` (a LEFT JOIN, so the order
+# still lists); _view then shows the order's `seller_id` as the name (Q5).
 _VIEW = sql.SQL(
     "SELECT o.order_id, o.intent_id, o.cart_hash, o.amount, o.seller_id, o.items, o.shipped_at,"
     " o.delivered_at, o.created_at, m.status, m.mode, m.user_id, s.name AS seller_name"
@@ -85,6 +86,8 @@ def _time(moment: datetime | None) -> str | None:
 
 
 def _view(conn: Connection, row: Mapping) -> dict:
+    seller_name = row["seller_name"]
+    seller_name = row["seller_id"] if seller_name is None else seller_name  # noqa: E501  # rule: seller_name_fallback
     return {
         "order_id": row["order_id"],
         "intent_id": row["intent_id"],
@@ -97,7 +100,7 @@ def _view(conn: Connection, row: Mapping) -> dict:
         "status": row["status"],
         "mode": row["mode"],
         "seller_id": row["seller_id"],
-        "seller_name": row["seller_name"],
+        "seller_name": seller_name,
         "items": row["items"],
     }
 

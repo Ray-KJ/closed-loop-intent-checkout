@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C31 (C20 is in the contract PR that goes with `core/passkeys`).
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C32 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -182,3 +182,11 @@ Moved into contracts section 4 (2026-10-19).
 - The caller's own key space is unchanged: a reused key with a different request is still 409 `idempotency_key_reused`, and a key used on `/approve-cart` is shared with demo funds (one key space per caller).
 - No shape or reason the frontend sees changes.
 **Affects.** contracts.md section 5 ("Idempotency") and section 6 (wording only), `core/wallet.py`. Frontend: nothing.
+
+## C31. The lock order assumes READ COMMITTED [draft]
+
+**Gap.** Fulfilment's lock order (ship, deliver and revoke), and checkout's (D13), is correct only at READ COMMITTED, where each statement after a lock wait sees what the lock holder committed. Nothing in Core pins the level: `db.py`'s `CONNECT_KWARGS` sets only `connect_timeout` and `autocommit`. At REPEATABLE READ, ship would ship a refunded order with no error: revoke locks the order row but never updates it, so ship's lock succeeds and its older snapshot still shows escrow HELD.
+**Proposal.**
+- Core pins READ COMMITTED where it makes connections, with a test that reads `SHOW transaction_isolation` on a pool connection.
+- Until then, nothing may change the isolation level.
+**Affects.** `core/db.py` (a later task), `docs/setup.md` if the server default is documented there. Frontend: nothing.

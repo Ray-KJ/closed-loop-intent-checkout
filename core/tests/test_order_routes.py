@@ -18,7 +18,7 @@ from checkout_helpers import (
     enrolled_actor,
     fund,
     insert_mandate,
-    make_verdict,
+    record,
     slot,
     status_of,
 )
@@ -38,7 +38,6 @@ from order_helpers import (
 from psycopg.rows import dict_row
 
 from core import carts, check, payment
-from core.canonical import canonical_hash
 
 
 def _ship(api, user_id: str, order_id: str):
@@ -192,9 +191,7 @@ def test_order_detail_has_the_paid_carts_verdict_and_the_log(api, test_database_
     with connect(test_database_url) as conn:
         newer = add_variant(conn, seller_id=p.s.seller_id, price=4000)
         items = [{"slot": "slot1", "variant_id": newer["variant_id"], "qty": 1}]
-        cart = carts.price_cart(conn, p.s.intent_id, items)
-        verdict = make_verdict(p.s.intent_id, canonical_hash(cart), "fail")
-        carts.record_check(conn, p.s.intent_id, cart, verdict, now=T0)
+        record(conn, p.s.intent_id, items, "fail")
         latest = carts.latest_cart(conn, p.s.intent_id)
         log = conn.cursor(row_factory=dict_row).execute(
             "SELECT intent_id, from_status, to_status, actor, reason, at FROM mandate_log"
@@ -484,3 +481,27 @@ def test_payment_routes_refuse_an_unknown_user(api, test_database_url, fresh_use
     _fulfilling(test_database_url, p)
     assert balance_of(test_database_url, p.s.user_id) == balance
     assert balance_of(test_database_url, unknown) == 0
+
+
+def test_order_of_a_removed_seller_shows_the_seller_id(api, test_database_url, fresh_user):
+    p = paid(test_database_url, fresh_user)
+    status, before = _detail(api, p.s.user_id, p.order_id)
+    assert status == 200 and before["seller_name"] == "Test Shop", before
+    with connect(test_database_url) as conn, conn.transaction():
+        variant_ids = [v["variant_id"] for v in p.s.variants]
+        product_ids = [v["product_id"] for v in p.s.variants]
+        conn.execute("DELETE FROM variants WHERE variant_id = ANY(%s)", [variant_ids])
+        conn.execute("DELETE FROM products WHERE product_id = ANY(%s)", [product_ids])
+        conn.execute("DELETE FROM sellers WHERE seller_id = %s", [p.s.seller_id])
+    with connect(test_database_url) as conn:
+        gone = conn.execute("SELECT 1 FROM sellers WHERE seller_id = %s", [p.s.seller_id])
+        assert gone.fetchone() is None, "the seller row must be gone"
+
+    listed = _list(api, p.s.user_id)
+    status, after = _detail(api, p.s.user_id, p.order_id)
+
+    names = [o["seller_name"] for o in listed[1]["orders"]] if listed[0] == 200 else None
+    assert names == [p.s.seller_id], (
+        f"seller_name_fallback: a removed seller did not show its id in the list ({listed})"
+    )
+    assert status == 200 and after == {**before, "seller_name": p.s.seller_id}, after
