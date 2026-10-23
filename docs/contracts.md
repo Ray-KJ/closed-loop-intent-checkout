@@ -283,7 +283,7 @@ Every field shown is always present, except one whose name ends in `?`, which ma
   "rejections": [object], "results": [product], "at": string }
 ```
 
-`step` counts from 1. `proposal` is the agent's proposal as received (section 5, "Core ↔ LLM service"). It is untrusted model output: show its `kind` and `rationale` as text only. `rejections` is `[]` for an accepted step, otherwise the pick-rejection entries or `{"code": "unknown_kind"}`. `results` is the products an accepted search returned, `[]` otherwise.
+`step` counts from 1. `proposal` is the agent's proposal as received (section 5, "Core ↔ LLM service"). It is untrusted model output: show its `kind` and `rationale` as text only. `rejections` is `[]` for an accepted step, otherwise the pick-rejection entries (`invalid_pick` included), `{"code": "unknown_kind"}`, or the `invalid_filters` entries of a rejected search (section 5, "Core ↔ LLM service"). `results` is the products an accepted search returned, `[]` otherwise.
 
 **Request options** (`/register`, `signing_options`, `cart_approval_options`):
 
@@ -395,10 +395,12 @@ Calls go one way: Core → LLM service. The LLM service holds no data and no cre
 | Method | Path | In | Out |
 |---|---|---|---|
 | POST | `/parse` | `{raw_request, current?}` | `{slots, max_total, reply?}` |
-| POST | `/agent/step` | `{slots, max_total, seller_allowlist, history: [{proposal, results}]}` | one proposal (below) |
-| POST | `/judge` | `{soft: [...], product: {product_id, prod_name, detail_desc, ...text fields}}` | `[{constraint_id, result, quote, source_field}]` |
+| POST | `/agent/step` | `{slots, max_total, seller_allowlist, history: [{proposal, results, rejections}]}` | one proposal (below) |
+| POST | `/judge` | `{soft: [...], product: {product_id, prod_name, detail_desc, ...text fields}}` | `[{constraint_id, result, quote, source_field, model}]` |
 
 Core calls `/judge` once per cart item, with the `soft` list of that item's slot.
+
+- Each `/judge` row carries `model`, a string: the model that answered that row (C28 f). It is per row, not per response, so a fallback model on one constraint is recorded right. A row without a string `model` fails Core's shape check; the call then counts as an LLM failure, and every soft row of that item is `exception` (section 3, "Fail closed").
 
 `/parse` (C19): `current` is `{slots, max_total}` in the mandate's shape, the draft being edited. Core sends it exactly as `POST /intents/parse` received it, and leaves the key out otherwise; `POST /intents` never sends it. `reply` is a string for the chat, or `null` or left out when the service has none; Core passes it on as `null`.
 
@@ -409,7 +411,7 @@ An agent-step proposal is one of exactly two kinds:
 { "kind": "pick", "items": [ { "slot": "slot1", "variant_id": "var_0525500003_M", "qty": 1 } ], "rationale": "..." }
 ```
 
-- Core runs a `search` itself against `GET /catalog/search`, logs the proposal with `actor: agent`, and sends the results back in `history` on the next step. A search takes one `color`; the agent searches one colour at a time (or none), and the rule engine checks the slot's colour list.
+- Core runs a `search` itself against `GET /catalog/search` and logs the proposal with `actor: agent`. Every step, accepted or rejected, goes back to the agent in `history` on the next call, as `{proposal, results, rejections}` (C28 h): `proposal` as received, `results` the products an accepted search returned (`[]` otherwise), and `rejections` the same list the step's `agent.step` event carries (`[]` for an accepted step). A search takes one `color`; the agent searches one colour at a time (or none), and the rule engine checks the slot's colour list.
 - A `pick` covers the whole cart: one item per slot. Core checks it before pricing or hashing anything. A pick that fails is not executed: Core logs it as rejected and sends back every failing reason, not only the first, in this fixed order:
   1. `unknown_variant`: an item's `variant_id` is not in the catalog. One entry per item.
   2. `unknown_slot`: an item names a slot the mandate does not have. One entry per item.
@@ -419,8 +421,10 @@ An agent-step proposal is one of exactly two kinds:
   6. `mixed_sellers`: the items' variants come from more than one seller. One entry, naming the sellers as a set.
 
   Entries are `{"code": ..., "item": <position in the pick, from 0>}`, `{"code": ..., "slot": "slot2"}` or `{"code": "mixed_sellers", "sellers": [...]}`. Within one code, item entries follow the item's position in the pick and slot entries follow the slot's position in the mandate.
+- A `search` whose `filters` fail Core's checks is not executed (C28 g): an unknown filter key, a `category` outside the vocabulary, a `color` no variant has, a `max_price` that is not an integer of 0 or more. Core logs it as rejected with one `{"code": "invalid_filters", "field": <filter key>}` entry per failing key, with `"field": "filters"` when no key applies (`filters` missing or not an object), and asks again, as for `unknown_kind`. Core checks `color` only once the other keys pass, so a corrected search can still be rejected for its colour.
+- A `pick` whose shape is malformed is not executed (C28 g): `items` missing or not a list, or an item that is not `{slot, variant_id, qty}` with strings and an integer and no other keys. Core logs it as rejected and asks again, as for `unknown_kind`, without running the checks above. The entries are `{"code": "invalid_pick", "item": <position in the pick, from 0>}`, one per malformed item in item order, or one `{"code": "invalid_pick"}` when `items` itself is missing or not a list. An empty `items` list is not malformed: it gets one `unfilled_slot` entry per slot.
 - Any other `kind` is not executed; Core logs it as rejected with `{"code": "unknown_kind"}` and asks again.
-- At most 12 steps. Rejected picks and rejected kinds count as steps. If no accepted `pick` arrives, the run ends with outcome `no_match` and the mandate stays `APPROVED` and watches for a price drop (section 4). Core logs the last rejection reasons so the user sees why.
+- At most 12 steps. Rejected picks, rejected searches and rejected kinds count as steps. If no accepted `pick` arrives, the run ends with outcome `no_match` and the mandate stays `APPROVED` and watches for a price drop (section 4). Core logs the last rejection reasons so the user sees why.
 
 ## 6. Order and ledger
 
