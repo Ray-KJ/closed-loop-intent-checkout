@@ -37,7 +37,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from psycopg import Connection
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from core import checkout, intents, llm, orchestrator, passkeys, payment
+from core import checkout, fulfilment, intents, llm, orchestrator, passkeys, payment
 from core.checkout_gate import CheckoutRejected
 from core.checkout_gate import Reason as GateReason
 from core.db import get_conn
@@ -417,6 +417,17 @@ def approve_cart(
         raise
     except passkeys.PasskeyRejected as e:
         raise refusal(e.status, e.reason) from e
+
+
+@router.post("/intents/{intent_id}/revoke", response_model=MandateView)
+def revoke_intent(intent_id: str, user_id: Caller, conn: Conn, moment: Now) -> dict:
+    try:
+        fulfilment.revoke(conn, intent_id, user_id=user_id, now=moment)
+    except MandateNotFound as e:
+        raise _not_found(e) from e
+    except TransitionRejected as e:
+        raise refusal(409, e.reason.value) from e
+    return intents.mandate_view(conn, intents.own_row(conn, intent_id, user_id), now=moment)
 
 
 def _run_caller(conn: RunConn, x_demo_user: Annotated[str | None, Header()] = None) -> str:
