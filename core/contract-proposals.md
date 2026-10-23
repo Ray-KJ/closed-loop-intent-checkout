@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C32 (C20 is in the contract PR that goes with `core/passkeys`).
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C33 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -190,3 +190,15 @@ Moved into contracts section 4 (2026-10-19).
 - Core pins READ COMMITTED where it makes connections, with a test that reads `SHOW transaction_isolation` on a pool connection.
 - Until then, nothing may change the isolation level.
 **Affects.** `core/db.py` (a later task), `docs/setup.md` if the server default is documented there. Frontend: nothing.
+
+## C32. What agent wiring had to choose [draft]
+
+**Gap.** Contracts section 4 ("Runs and watching") lists a run's outcomes and reasons but not which checkout refusal maps to which, when a run checks its mandate, or what a confirm run whose check fails ends as. The agent-wiring task had to choose each.
+**Proposal.**
+- (a) Checkout's `out_of_stock` and `cart_hash_mismatch` (the price changed since the check) both end the run `checkout_failed`/`cart_changed`, as `/approve-cart`'s 409 already does. The contract names `cart_changed` but not the refusals it covers.
+- (b) The stop check reads the mandate unlocked before each agent step, after the loop and before ending `blocked` or `awaiting_approval`; on the autonomous-pass path checkout's own lock decides instead. So a revoke that lands after the last check of a confirm or blocked run still records that outcome on a REVOKED mandate. That is harmless, since `/approve-cart` refuses a terminal mandate, but the contract does not say whether a run's outcome may be recorded after its mandate ended.
+- (c) A run stopped for expiry between steps does not write EXPIRED (a run never moves the mandate except through checkout), while one stopped by checkout does, because checkout commits the move (D16). The stored status therefore depends on where the run noticed; the read side reports `expired` either way.
+- (d) A run that finds its mandate in any other non-APPROVED status (for example FULFILLING, moved by `/approve-cart` of an earlier run's cart) fails `internal_error`. The contract has no outcome for it.
+- (e) The scripted agent picks only from products whose `seller_id` is in `seller_allowlist`. The real `/agent/step` must do the same, since `/catalog/search` has no seller filter; otherwise the agent can pick another store's cheaper item and the run ends `blocked` on the seller row.
+- (f) A confirm run whose check fails ends `awaiting_approval`, with `cart_approval_options` null and no watch, the contract's words for confirm mode (agent-wiring brief, Q1). This answers C28 (i) for now; the contract may still prefer an outcome that does not wait on an approval `/approve-cart` will refuse.
+**Affects.** contracts.md section 4 ("Runs and watching": a to d, f), section 5 "Core <-> LLM service" agent steps (e). Frontend: nothing changes in shapes it reads; a confirm run with a failed verdict shows `awaiting_approval` with no approve button.
