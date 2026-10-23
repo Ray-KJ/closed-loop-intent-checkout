@@ -18,6 +18,7 @@ from softauthn import SoftAuthenticator, b64url
 
 from core import carts, payment
 from core.canonical import canonical_hash
+from core.db import CONNECT_KWARGS
 
 EXPIRES_AT = "2030-06-01T00:00:00Z"
 AFTER_EXPIRY = datetime(2030, 7, 1, tzinfo=UTC)
@@ -34,7 +35,7 @@ def rid(prefix: str) -> str:
 
 
 def connect(url: str) -> psycopg.Connection:
-    return psycopg.connect(url, connect_timeout=3, autocommit=True)
+    return psycopg.connect(url, **CONNECT_KWARGS)
 
 
 def raised(fn, *types):
