@@ -18,8 +18,22 @@ server logs them: getting the connection, reading the run, and recording the fai
 `running` until a worker exists (Q3's cost). No claim is taken on the run yet: the worker
 task adds one (Q3).
 
-Not built yet: checkout, and so any outcome but `blocked` after a check; those runs fail
-as `internal_error` until the checkout step lands.
+After the check, the outcome: an autonomous run whose verdict is not `pass` ends `blocked`;
+every confirm run ends `awaiting_approval`, paid later only through `/approve-cart` and its
+stored approval record (D23), with no approval options when the verdict is `fail`; an
+autonomous pass checks out. Checkout is checkout.checkout's one transaction, on the run's
+connection. Its refusals map to the contract's outcomes: `insufficient_funds` to
+`checkout_failed`/`insufficient_funds`; a price change (`cart_hash_mismatch`) or stock gone
+(`out_of_stock`) to `checkout_failed`/`cart_changed` (D14); a lifecycle refusal is read again
+as a stop. Any other refusal fails the run as `internal_error`.
+
+A run stops between steps: before each agent step, after the loop (before pricing), and
+before ending `blocked` or `awaiting_approval`, it reads the mandate unlocked and ends
+`completed`/`stopped` with reason `revoked` (REVOKED) or `expired` (EXPIRED, or past
+`expires_at`, an unreadable one included). A stop never moves the mandate, so a run stopped
+for expiry between steps leaves it APPROVED; a run that finds any other status (another
+request moved it) fails as `internal_error`. On the autonomous-pass path checkout's lock
+decides instead: its refusal of a revoked or expired mandate ends the run `stopped`.
 
 Lines marked `# rule:` are each guarded by a deletion test.
 """
@@ -34,10 +48,11 @@ from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from core import carts, catalog, check, events, intents, runs
+from core import carts, catalog, check, checkout, events, intents, payment, runs
 from core.agent import Agent
-from core.checkout_gate import TERMINAL_STATES
-from core.lifecycle import Move
+from core.checkout_gate import TERMINAL_STATES, CheckoutRejected
+from core.checkout_gate import Reason as CheckoutReason
+from core.lifecycle import Move, TransitionRejected
 from core.mandates import PickItem, Slot, _format_time, _lock_own, _record_move, check_pick
 
 MAX_STEPS = 12
@@ -51,10 +66,35 @@ _READ_SELLERS = (
     " JOIN products p ON p.product_id = v.product_id WHERE v.variant_id = ANY(%s)"
 )
 
+# Checkout refusals that end a run checkout_failed: insufficient_funds, and cart_changed.
+_UNFUNDED = frozenset(
+    {
+        payment.Reason.INSUFFICIENT_FUNDS,  # rule: checkout_failed_insufficient_funds
+    }
+)
+_CART_CHANGED = frozenset(
+    {
+        CheckoutReason.CART_HASH_MISMATCH,  # rule: price_change_is_cart_changed
+        CheckoutReason.OUT_OF_STOCK,  # rule: stock_gone_is_cart_changed
+    }
+)
+
 # What fails a run as internal_error instead of escaping the background task.
 _RUN_CRASHES = (
     Exception,  # rule: crash_fails_run
 )
+
+
+class _Stopped(Exception):
+    """The run stops: its mandate is revoked or expired. `reason` is the run's reason."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class _MandateMoved(RuntimeError):
+    """The stop check found a status a running run cannot be in; the run fails."""
 
 
 class RunRefused(Exception):
@@ -142,12 +182,31 @@ def _drive(
     at = clock()
     started = {"run_id": run_id, "intent_id": intent_id, "trigger": run["trigger"]}
     _append(conn, run, events.RUN_STARTED, {**started, "at": _stamp(at)}, at)
+    try:
+        outcome, reason, order_id = _decide(conn, run, mandate, agent=agent, llm=llm, clock=clock)
+    except _Stopped as e:
+        outcome, reason, order_id = "stopped", e.reason, None
+    _complete(conn, run, outcome, clock, reason=reason, order_id=order_id)
 
+
+def _decide(
+    conn: Connection,
+    run: Mapping,
+    mandate: Mapping,
+    *,
+    agent: Agent,
+    llm: httpx.Client,
+    clock: Callable[[], datetime],
+) -> tuple[str, str | None, str | None]:
+    """The agent loop, the check and the outcome: (outcome, reason, order_id). Raises
+    _Stopped when a stop check finds the mandate revoked or expired."""
+    run_id, intent_id = run["run_id"], run["intent_id"]
     history: list[dict] = []
     pick = None
     steps = itertools.count(1)
     steps = itertools.islice(steps, MAX_STEPS)  # rule: step_cap
     for step in steps:
+        _halt(conn, intent_id, clock)  # rule: stop_before_step
         proposal = agent.step(
             {
                 "slots": mandate["slots"],
@@ -175,9 +234,9 @@ def _drive(
             pick = proposal
             break  # rule: pick_ends_loop
 
+    _halt(conn, intent_id, clock)  # rule: stop_after_loop
     if pick is None:
-        _complete(conn, run, "no_match", clock)
-        return
+        return "no_match", None, None
 
     cart = carts.price_cart(conn, intent_id, pick["items"])
     verdict = check.check_cart(conn, mandate, cart, llm=llm, now=clock())
@@ -186,12 +245,63 @@ def _drive(
     data = {"run_id": run_id, "cart_hash": cart_hash, "overall": verdict["overall"]}
     _append(conn, run, events.CHECK_DONE, {**data, "at": _stamp(at)}, at)
 
+    confirm = mandate["mode"] == "confirm"
     blocks = mandate["mode"] == "autonomous" and verdict["overall"] != "pass"
     outcome = None
     outcome = "blocked" if blocks else outcome  # rule: blocked_when_not_pass
+    outcome = "awaiting_approval" if confirm else outcome  # rule: confirm_awaits_approval
     if outcome is None:
-        raise NotImplementedError("checkout and confirm-mode outcomes are not built yet")
-    _complete(conn, run, outcome, clock)
+        return _checkout(conn, intent_id, clock)
+    _halt(conn, intent_id, clock)  # rule: stop_before_outcome
+    return outcome, None, None
+
+
+def _checkout(
+    conn: Connection, intent_id: str, clock: Callable[[], datetime]
+) -> tuple[str, str | None, str | None]:
+    """Pay the checked cart: (outcome, reason, order_id). A refusal the contract has no
+    outcome for re-raises, and the run fails as internal_error."""
+    try:
+        order_id = checkout.checkout(conn, intent_id, now=clock())
+    except payment.PaymentRejected as e:
+        if e.reason not in _UNFUNDED:
+            raise
+        return "checkout_failed", "insufficient_funds", None
+    except CheckoutRejected as e:
+        if e.reason not in _CART_CHANGED:
+            raise
+        return "checkout_failed", "cart_changed", None
+    except TransitionRejected:
+        reason = None
+        reason = _stop_reason(conn, intent_id, clock())  # rule: checkout_refusal_stops
+        if reason is None:
+            raise
+        return "stopped", reason, None
+    return "checked_out", None, order_id
+
+
+def _halt(conn: Connection, intent_id: str, clock: Callable[[], datetime]) -> None:
+    """Raise _Stopped when the mandate is revoked or expired; return when it is APPROVED."""
+    reason = _stop_reason(conn, intent_id, clock())
+    if reason is not None:
+        raise _Stopped(reason)
+
+
+def _stop_reason(conn: Connection, intent_id: str, now: datetime) -> str | None:
+    """Why the run must stop, read from the mandate unlocked: `revoked`, `expired`, or None
+    while it is APPROVED and not expired. Writes nothing. Any other status raises
+    _MandateMoved."""
+    row = conn.cursor(row_factory=dict_row).execute(_READ_MANDATE, [intent_id]).fetchone()
+    status = row["status"]
+    expired = status == "EXPIRED" or intents._expired(row, now)
+    found = None
+    found = "revoked" if status == "REVOKED" else found  # rule: stop_on_revoked
+    found = "expired" if expired else found  # rule: stop_on_expiry
+    if found is not None:
+        return found
+    if status == "APPROVED":
+        return None
+    raise _MandateMoved(status)
 
 
 def _rejections(conn: Connection, slots: list[dict], proposal: dict) -> list[dict]:
@@ -219,16 +329,24 @@ def _search(conn: Connection, proposal: dict) -> list[dict]:
     return [product.model_dump() for product in catalog.search_catalog(conn, filters)]
 
 
-def _complete(conn: Connection, run: Mapping, outcome: str, clock: Callable[[], datetime]) -> None:
+def _complete(
+    conn: Connection,
+    run: Mapping,
+    outcome: str,
+    clock: Callable[[], datetime],
+    *,
+    reason: str | None = None,
+    order_id: str | None = None,
+) -> None:
     at = clock()
-    runs.complete_run(conn, run["run_id"], outcome=outcome, now=at)
+    runs.complete_run(conn, run["run_id"], outcome=outcome, reason=reason, now=at)
     status = conn.execute(_READ_STATUS, [run["intent_id"]]).fetchone()[0]
     data = {
         "run_id": run["run_id"],
         "outcome": outcome,
-        "reason": None,
+        "reason": reason,
         "status": status,
-        "order_id": None,
+        "order_id": order_id,
         "at": _stamp(at),
     }
     _append(conn, run, events.RUN_COMPLETED, data, at)

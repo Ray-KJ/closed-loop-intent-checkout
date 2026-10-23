@@ -8,8 +8,9 @@ ScriptedAgent stands in for the LLM service's `/agent/step` until it is built. I
 deterministic and does no I/O: one search per slot, in slot order, filtered exactly by the
 slot's hard constraints; then a pick of each slot's cheapest variant from its own search,
 ties by variant_id. If any slot's search found nothing, it repeats slot 0's search, so a
-run with nothing to pick reaches the step cap. It ignores `seller_allowlist`, which the
-rule engine checks.
+run with nothing to pick reaches the step cap. It picks only from products whose
+`seller_id` is in `seller_allowlist` (every product when it is null), since
+`/catalog/search` has no seller filter; the rule engine still checks the seller.
 
 Lines marked `# rule:` are each guarded by a deletion test.
 """
@@ -29,10 +30,12 @@ class ScriptedAgent:
         slots, history = request["slots"], request["history"]
         if len(history) < len(slots):
             return _search(slots[len(history)], request["max_total"])
-        candidates = [
-            [variant for product in entry["results"] for variant in product["variants"]]
-            for entry in history[: len(slots)]
-        ]
+        allowed = request["seller_allowlist"]
+        candidates = []
+        for entry in history[: len(slots)]:
+            products = entry["results"]
+            products = [p for p in products if allowed is None or p["seller_id"] in allowed]  # noqa: E501  # rule: agent_seller_allowlist
+            candidates.append([variant for product in products for variant in product["variants"]])
         if not all(candidates):
             return _search(slots[0], request["max_total"])
         items = [
