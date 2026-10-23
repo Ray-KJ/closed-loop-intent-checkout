@@ -13,6 +13,10 @@ and psycopg then turns the block into a savepoint that only RELEASEs, so its wri
 never committed. Functions that move money or state call require_transaction(conn) first,
 so running one outside a block raises instead of committing statement by statement.
 
+Every connection is pinned to READ COMMITTED at connect time, which outranks database and
+role defaults: every lock order in Core (checkout, ship, deliver, revoke, the price drop)
+relies on a statement after a lock wait seeing what the lock holder committed (C31).
+
 Nothing here assumes a request: the background worker (D15) can call make_pool and
 getconn directly.
 """
@@ -26,8 +30,13 @@ from psycopg_pool import ConnectionPool
 
 CONNECT_TIMEOUT_S = 3
 POOL_TIMEOUT_S = 3
-# Every connection the pool opens is made with these.
-CONNECT_KWARGS = {"connect_timeout": CONNECT_TIMEOUT_S, "autocommit": True}
+# Every connection the pool opens is made with these. libpq splits `options` on unescaped
+# spaces, so the space in the level is backslash-escaped.
+CONNECT_KWARGS = {
+    "connect_timeout": CONNECT_TIMEOUT_S,
+    "autocommit": True,
+    "options": "-c default_transaction_isolation=read\\ committed",  # rule: pin_read_committed
+}
 
 
 class NotInTransactionError(RuntimeError):
