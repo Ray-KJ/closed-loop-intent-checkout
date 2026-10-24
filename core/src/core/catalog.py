@@ -108,7 +108,7 @@ def catalog_colors(conn: psycopg.Connection) -> list[str]:
     return colors
 
 
-def _check_color(conn: psycopg.Connection, color: str | None) -> None:
+def check_color(conn: psycopg.Connection, color: str | None) -> None:
     """Raise UnknownFilterValueError unless color is a colour some variant has, in stock or not."""
     if color is None:
         return
@@ -184,7 +184,7 @@ def search_catalog(conn: psycopg.Connection, filters: SearchFilters) -> list[Pro
     a colour no variant has. Database errors propagate."""
     query, params = _search_query(filters)
     with conn.transaction():
-        _check_color(conn, filters.color)  # rule: color_vocab
+        check_color(conn, filters.color)  # rule: color_vocab
         rows = conn.execute(query, params).fetchall()
 
     products: dict[str, Product] = {}

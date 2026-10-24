@@ -13,6 +13,7 @@ background task before it returns the response, so each test reads the run's end
 through `GET /intents/{id}`, `read_events` and SQL counts.
 """
 
+import copy
 import json
 import secrets
 
@@ -102,6 +103,18 @@ class ListAgent:
 
     def step(self, request: dict) -> dict:
         return self.proposals.pop(0)
+
+
+class RecordingListAgent(ListAgent):
+    """A ListAgent that keeps a deep copy of every request, as it was when sent."""
+
+    def __init__(self, proposals: list[dict]) -> None:
+        super().__init__(proposals)
+        self.requests: list[dict] = []
+
+    def step(self, request: dict) -> dict:
+        self.requests.append(copy.deepcopy(request))
+        return super().step(request)
 
 
 class SearchOnlyAgent:
@@ -613,6 +626,190 @@ def test_rejected_pick_is_a_logged_step(scene, make_api, conn, fresh_user):
         [{"code": "unknown_variant", "item": 0}],
     ), "bad pick was not a rejected step"
     assert detail["latest_run"]["outcome"] == "blocked"
+
+
+def _step(detail: dict, n: int) -> dict:
+    """The run's n-th agent step (from 1), or {} when the run has no such step."""
+    steps = detail["run_events"]
+    return steps[n - 1] if len(steps) >= n else {}
+
+
+def _searching(filters) -> dict:
+    return {**SCENE_SEARCH, "filters": filters}
+
+
+def _picking(items) -> dict:
+    return {**PICK_TRAP, "items": items}
+
+
+BAD_CATEGORY = _searching({**SCENE_SEARCH["filters"], "category": "Jeans"})
+CATEGORY_REJECTED = [{"code": "invalid_filters", "field": "category"}]
+
+
+def test_search_with_a_bad_category_is_a_rejected_step(scene, make_api, conn, fresh_user):
+    api = make_api(ListAgent([BAD_CATEGORY, SCENE_SEARCH, PICK_TRAP]))
+
+    _, _, detail = _scene_run(api, conn, fresh_user)
+
+    first, second = _step(detail, 1), _step(detail, 2)
+    assert (first.get("accepted"), first.get("rejections"), first.get("results")) == (
+        False,
+        CATEGORY_REJECTED,
+        [],
+    ), "bad-filter search was not a rejected step"
+    products = [product["product_id"] for product in second.get("results", [])]
+    assert (second.get("accepted"), products) == (True, ["prd_0525500", "prd_9000012"]), (
+        "the corrected search was not accepted with both joggers"
+    )
+    run = detail["latest_run"]
+    s1 = _rows(detail).get("slot1.soft.s1", {})
+    assert (run["state"], run["outcome"], s1.get("result")) == ("completed", "blocked", "fail"), (
+        "a bad search then a good one did not end as scene 2"
+    )
+
+
+def test_search_without_a_filters_object_names_filters(scene, make_api, conn, fresh_user):
+    no_filters = {"kind": "search", "rationale": "test search"}
+    api = make_api(ListAgent([no_filters, _searching(["Trousers"]), SCENE_SEARCH, PICK_TRAP]))
+
+    _, _, detail = _scene_run(api, conn, fresh_user)
+
+    steps = [_step(detail, 1), _step(detail, 2)]
+    whole = [{"code": "invalid_filters", "field": "filters"}]
+    assert [(step.get("accepted"), step.get("rejections")) for step in steps] == [
+        (False, whole),
+        (False, whole),
+    ], "missing or non-object filters did not name filters"
+    assert detail["latest_run"]["outcome"] == "blocked"
+
+
+def test_unknown_filter_key_is_named(scene, make_api, conn, fresh_user):
+    unknown = _searching({"category": "Trousers", "colour": "Dark Blue"})
+    api = make_api(ListAgent([unknown, SCENE_SEARCH, PICK_TRAP]))
+
+    _, _, detail = _scene_run(api, conn, fresh_user)
+
+    assert _step(detail, 1).get("rejections") == [{"code": "invalid_filters", "field": "colour"}], (
+        "unknown filter key was not named"
+    )
+
+
+def test_each_failing_filter_key_gets_one_entry_in_key_order(scene, make_api, conn, fresh_user):
+    # Input order and pydantic's order (category, max_price, zeta, alpha) both differ.
+    failing = _searching({"zeta": 1, "max_price": -1, "category": "Shoes", "alpha": 1})
+    api = make_api(ListAgent([failing, SCENE_SEARCH, PICK_TRAP]))
+
+    _, _, detail = _scene_run(api, conn, fresh_user)
+
+    fields = [entry.get("field") for entry in _step(detail, 1).get("rejections") or []]
+    assert fields == ["alpha", "category", "max_price", "zeta"], (
+        "failing filter keys are not one entry each in key order"
+    )
+
+
+def test_max_price_that_is_not_an_integer_is_rejected(scene, make_api, conn, fresh_user):
+    text_price = _searching({**SCENE_SEARCH["filters"], "max_price": "6000"})
+    api = make_api(ListAgent([text_price, SCENE_SEARCH, PICK_TRAP]))
+
+    _, _, detail = _scene_run(api, conn, fresh_user)
+
+    first = _step(detail, 1)
+    assert (first.get("accepted"), first.get("rejections")) == (
+        False,
+        [{"code": "invalid_filters", "field": "max_price"}],
+    ), "non-integer max_price was not rejected"
+
+
+def test_unknown_colour_search_is_a_rejected_step(scene, make_api, conn, fresh_user):
+    purple = _searching({"category": "Trousers", "color": "Purple"})
+    api = make_api(ListAgent([purple, SCENE_SEARCH, PICK_TRAP]))
+
+    _, _, detail = _scene_run(api, conn, fresh_user)
+
+    first = _step(detail, 1)
+    assert (first.get("accepted"), first.get("rejections"), first.get("results")) == (
+        False,
+        [{"code": "invalid_filters", "field": "color"}],
+        [],
+    ), "unknown colour search was not a rejected step"
+    run = detail["latest_run"]
+    assert (run["state"], run["outcome"]) == ("completed", "blocked"), (
+        "an unknown colour search did not leave the run to end blocked"
+    )
+
+
+def test_colour_is_checked_only_once_the_other_keys_pass(scene, make_api, conn, fresh_user):
+    shoes = _searching({"category": "Shoes", "color": "Purple"})
+    trousers = _searching({"category": "Trousers", "color": "Purple"})
+    api = make_api(ListAgent([shoes, trousers, SCENE_SEARCH, PICK_TRAP]))
+
+    _, _, detail = _scene_run(api, conn, fresh_user)
+
+    assert [_step(detail, 1).get("rejections"), _step(detail, 2).get("rejections")] == [
+        CATEGORY_REJECTED,
+        [{"code": "invalid_filters", "field": "color"}],
+    ], "colour was checked before the other keys passed"
+
+
+def test_pick_without_an_items_list_is_invalid_pick(scene, make_api, conn, fresh_user):
+    no_items = {"kind": "pick", "rationale": "test pick"}
+    by_slot = _picking({"slot1": TRAP_VARIANT})
+    api = make_api(ListAgent([no_items, by_slot, SCENE_SEARCH, PICK_TRAP]))
+
+    _, _, detail = _scene_run(api, conn, fresh_user)
+
+    steps = [_step(detail, 1), _step(detail, 2)]
+    assert [(step.get("accepted"), step.get("rejections")) for step in steps] == [
+        (False, [{"code": "invalid_pick"}]),
+        (False, [{"code": "invalid_pick"}]),
+    ], "pick without an items list was not invalid_pick"
+    assert detail["latest_run"]["outcome"] == "blocked"
+
+
+def test_malformed_pick_items_are_invalid_pick_in_item_order(scene, make_api, conn, fresh_user):
+    # Item 0 is well formed; the semantic checks would add unknown_variant and duplicate_slot.
+    items = [
+        PICK_TRAP["items"][0],
+        {"slot": "slot1", "variant_id": "var_missing", "qty": "1"},
+        {"slot": "slot1", "variant_id": REAL_VARIANT, "qty": 1, "note": "x"},
+    ]
+    api = make_api(ListAgent([_picking(items), SCENE_SEARCH, PICK_TRAP]))
+
+    _, _, detail = _scene_run(api, conn, fresh_user)
+
+    assert _step(detail, 1).get("rejections") == [
+        {"code": "invalid_pick", "item": 1},
+        {"code": "invalid_pick", "item": 2},
+    ], "malformed pick items were not invalid_pick in item order"
+
+
+def test_empty_pick_gets_unfilled_slot(scene, make_api, conn, fresh_user):
+    api = make_api(ListAgent([_picking([]), SCENE_SEARCH, PICK_TRAP]))
+
+    _, _, detail = _scene_run(api, conn, fresh_user)
+
+    assert _step(detail, 1).get("rejections") == [{"code": "unfilled_slot", "slot": "slot1"}], (
+        "empty pick was not unfilled_slot"
+    )
+
+
+def test_history_entries_carry_their_rejections(scene, make_api, conn, fresh_user):
+    agent = RecordingListAgent([BAD_CATEGORY, SCENE_SEARCH, PICK_TRAP])
+    api = make_api(agent)
+
+    _, _, detail = _scene_run(api, conn, fresh_user)
+
+    requests = agent.requests
+    third = requests[2]["history"] if len(requests) > 2 else []
+    assert [entry.get("rejections") for entry in third] == [CATEGORY_REJECTED, []], (
+        "history entry does not carry its step's rejections"
+    )
+    assert requests[1]["history"] == [
+        {"proposal": BAD_CATEGORY, "results": [], "rejections": CATEGORY_REJECTED}
+    ], "the agent's history after a rejected search is not {proposal, results, rejections}"
+    assert requests[1]["history"][0]["rejections"] == _step(detail, 1).get("rejections"), (
+        "history rejections differ from the step event's"
+    )
 
 
 def test_agent_crash_fails_the_run(scene, make_api, conn, fresh_user):

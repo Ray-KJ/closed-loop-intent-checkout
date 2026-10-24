@@ -71,7 +71,7 @@ S2_EXCEPTION = {
     "model": "judge-test",
 }
 REQUEST_KEYS = {"slots", "max_total", "seller_allowlist", "history"}
-HISTORY_KEYS = {"proposal", "results"}
+HISTORY_KEYS = {"proposal", "results", "rejections"}
 PROPOSAL_KEYS = [{"kind", "filters", "rationale"}, {"kind", "items", "rationale"}]
 
 

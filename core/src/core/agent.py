@@ -2,7 +2,9 @@
 service").
 
 An Agent answers one `/agent/step` request, `{slots, max_total, seller_allowlist, history:
-[{proposal, results}]}`, with one proposal. It only proposes; Core checks and runs it.
+[{proposal, results, rejections}]}`, with one proposal. It only proposes; Core checks and
+runs it. Each history entry's `rejections` is why Core did not run that step (`[]` when it
+ran): a rejected search, pick or kind is a step the agent can correct.
 
 ScriptedAgent stands in for the LLM service's `/agent/step` until it is built. It is
 deterministic and does no I/O: one search per slot, in slot order, filtered exactly by the

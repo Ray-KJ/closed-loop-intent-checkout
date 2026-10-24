@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C33 (C20 is in the contract PR that goes with `core/passkeys`).
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C34 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -155,6 +155,8 @@ Moved into contracts section 4 (2026-10-19).
 
 (f), (g) and (h) accepted and moved into contracts §5 ("Core ↔ LLM service") (2026-10-23), with (g) widened to malformed picks (`invalid_pick`); the other points are still draft.
 
+(g) and (h) built in Core (core/c28-rejections): a bad search or a malformed pick is a rejected step, and every history entry carries its step's `rejections`. What the build had to choose is C33.
+
 **Gap.** Building `POST /intents/{id}/run` (the agent loop, the cart check and the run events) met points the contract leaves open. Core now does what each bullet says; each is for the team to accept, change or reject.
 **Proposal.**
 - (a) Evidence field names. Section 3 shows `variant.size` and `item.unit_price` but no names for category and colour. Core writes `product.category` and `variant.color`.
@@ -207,3 +209,13 @@ Moved into contracts section 4 (2026-10-19).
 - (e) The scripted agent picks only from products whose `seller_id` is in `seller_allowlist`. The real `/agent/step` must do the same, since `/catalog/search` has no seller filter; otherwise the agent can pick another store's cheaper item and the run ends `blocked` on the seller row.
 - (f) A confirm run whose check fails ends `awaiting_approval`, with `cart_approval_options` null and no watch, the contract's words for confirm mode (agent-wiring brief, Q1). This answers C28 (i) for now; the contract may still prefer an outcome that does not wait on an approval `/approve-cart` will refuse.
 **Affects.** contracts.md section 4 ("Runs and watching": a to d, f), section 5 "Core <-> LLM service" agent steps (e). Frontend: nothing changes in shapes it reads; a confirm run with a failed verdict shows `awaiting_approval` with no approve button.
+
+## C33. What the search and pick checks had to choose [draft]
+
+**Gap.** Contracts section 5 ("Core ↔ LLM service") says a search whose filters fail Core's checks gets one `invalid_filters` entry per failing key, and a malformed pick one `invalid_pick` per item. It leaves four points open, which the c28-rejections task had to settle.
+**Proposal.**
+- (a) Several `invalid_filters` entries come by key, in code-point order (`alpha`, `category`, `max_price`, `zeta`), not in the order received or pydantic's order: JSON object order means nothing, and pydantic's would tie the contract to a library detail (c28-rejections brief, Q4). The contract text saying so is a follow-up.
+- (b) A non-string `q`, `size` or `color` (for example `5`) is `invalid_filters` naming that key, like the listed checks, rather than a crash or an absent value: treating it as absent would run a search the agent never asked for (Q2).
+- (c) The agent's `max_price` parses strictly: `"6000"`, `6000.0` and `true` are `invalid_filters` on `max_price`, matching the contract's "not an integer" and the integers-never-floats money rule. GET `/catalog/search` stays lax, since query strings are text (Q3).
+- (d) A `size` outside the size set (`"XXL"`, `"m"`) is not checked anywhere: such a search is accepted, matches no variant and returns `results: []`, and the step counts. Not changed by the task; the contract may want `invalid_filters` on `size` for it.
+**Affects.** contracts.md section 5 ("Core ↔ LLM service", agent steps). Frontend: nothing.
