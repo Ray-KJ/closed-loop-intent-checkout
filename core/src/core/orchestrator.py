@@ -18,6 +18,16 @@ server logs them: getting the connection, reading the run, and recording the fai
 `running` until a worker exists (Q3's cost). No claim is taken on the run yet: the worker
 task adds one (Q3).
 
+Each step's proposal is checked before it runs (contracts §5 "Core ↔ LLM service"). An
+unknown kind is `unknown_kind`. A search's filters are parsed strictly: each failing key
+gets one `invalid_filters` entry naming it, by key in code-point order, or one naming
+`filters` when there is no object; the colour is checked against the catalog only once the
+other keys pass. A pick whose `items` is not a list is one `invalid_pick`; otherwise each
+malformed item is one `invalid_pick` with its position, in item order, and the pick checks
+run only when no item is malformed. A rejected step is logged and counts toward the cap.
+Every history entry the agent gets is `{proposal, results, rejections}`, `rejections` being
+the step event's own list.
+
 After the check, the outcome: an autonomous run whose verdict is not `pass` ends `blocked`;
 every confirm run ends `awaiting_approval`, paid later only through `/approve-cart` and its
 stored approval record (D23), with no approval options when the verdict is `fail`; an
@@ -47,6 +57,7 @@ from psycopg import Connection
 from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
+from pydantic import ValidationError
 
 from core import carts, catalog, check, checkout, events, intents, payment, runs
 from core.agent import Agent
@@ -229,7 +240,9 @@ def _decide(
             "at": _stamp(at),
         }
         _append(conn, run, events.AGENT_STEP, data, at)
-        history.append({"proposal": proposal, "results": results})
+        entry = {"proposal": proposal, "results": results}
+        entry["rejections"] = rejections  # rule: history_rejections
+        history.append(entry)
         if accepted and proposal["kind"] == "pick":
             pick = proposal
             break  # rule: pick_ends_loop
@@ -310,17 +323,72 @@ def _rejections(conn: Connection, slots: list[dict], proposal: dict) -> list[dic
     found: list[dict] = []
     found = [{"code": "unknown_kind"}] if kind not in _KINDS else found  # rule: unknown_kind
     found = _check_pick(conn, slots, proposal) if kind == "pick" else found  # rule: pick_checked
+    found = _check_search(conn, proposal) if kind == "search" else found  # rule: search_checked
     return found
+
+
+def _check_search(conn: Connection, proposal: dict) -> list[dict]:
+    """Why the search may not run: `[]` when it may. Its filters are parsed strictly; each
+    failing key gets one `invalid_filters` entry, by key in code-point order (`filters` when
+    there is no object). The colour is checked only once the other keys pass. Never raises
+    for a bad proposal; database errors propagate."""
+    try:
+        filters = catalog.SearchFilters.model_validate(
+            proposal.get("filters"),
+            strict=True,  # rule: filters_strict
+        )
+    except ValidationError as e:
+        fields = [_filter_field(error["loc"]) for error in e.errors()]
+        fields = list(dict.fromkeys(fields))
+        fields.sort()  # rule: filters_order
+        return [{"code": "invalid_filters", "field": field} for field in fields]
+    found: list[dict] = []
+    found = _color_rejections(conn, filters.color)  # rule: filters_color
+    return found
+
+
+def _filter_field(loc: tuple) -> str:
+    """The filter key a validation error names, or `filters` for the whole value."""
+    field = None
+    field = str(loc[0]) if loc else field  # rule: filters_field_by_key
+    field = field if field is not None else "filters"  # rule: filters_whole
+    return field
+
+
+def _color_rejections(conn: Connection, color: str | None) -> list[dict]:
+    try:
+        catalog.check_color(conn, color)
+    except catalog.UnknownFilterValueError:
+        return [{"code": "invalid_filters", "field": "color"}]
+    return []
 
 
 def _check_pick(conn: Connection, slots: list[dict], proposal: dict) -> list[dict]:
     """mandates.check_pick over the pick, with its variants' sellers read from the catalog.
-    A malformed pick raises pydantic's ValidationError (C28 g)."""
+    A malformed pick gets `invalid_pick` instead and the semantic checks do not run: one entry
+    with no item when `items` is not a list, else one per malformed item, in item order. An
+    empty list is not malformed. Never raises for a bad pick; database errors propagate."""
+    items = proposal.get("items")
+    found: list[dict] = []
+    found = [{"code": "invalid_pick"}] if not isinstance(items, list) else found  # noqa: E501  # rule: pick_items_list
+    if found:
+        return found
+    found = [{"code": "invalid_pick", "item": i} for i, x in enumerate(items) if _malformed(x)]  # noqa: E501  # rule: pick_item_shape
+    if found:
+        return found
     models = [Slot.model_validate(slot) for slot in slots]
-    items = [PickItem.model_validate(item) for item in proposal["items"]]
+    items = [PickItem.model_validate(item) for item in items]
     variant_ids = [item.variant_id for item in items]
     sellers = dict(conn.execute(_READ_SELLERS, [variant_ids]).fetchall())
     return check_pick(models, items, sellers)
+
+
+def _malformed(item: object) -> bool:
+    try:
+        PickItem.model_validate(item)
+    except ValidationError:
+        return True
+    return False
 
 
 def _search(conn: Connection, proposal: dict) -> list[dict]:
