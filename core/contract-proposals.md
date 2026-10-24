@@ -210,12 +210,14 @@ Moved into contracts section 4 (2026-10-19).
 - (f) A confirm run whose check fails ends `awaiting_approval`, with `cart_approval_options` null and no watch, the contract's words for confirm mode (agent-wiring brief, Q1). This answers C28 (i) for now; the contract may still prefer an outcome that does not wait on an approval `/approve-cart` will refuse.
 **Affects.** contracts.md section 4 ("Runs and watching": a to d, f), section 5 "Core <-> LLM service" agent steps (e). Frontend: nothing changes in shapes it reads; a confirm run with a failed verdict shows `awaiting_approval` with no approve button.
 
-## C33. What the search and pick checks had to choose [draft]
+## C33. What the search and pick checks had to choose [accepted]
+
+(a) to (d) accepted and moved into contracts §5 ("Core ↔ LLM service", the `invalid_filters` bullet) (2026-10-25), (d) as Core does it today. Follow-up for the next Core task: tests for a `max_price` of `6000.0` or `true` and a non-string `q`, `size` or `color`; only `"6000"` and the key order are tested now.
 
 **Gap.** Contracts section 5 ("Core ↔ LLM service") says a search whose filters fail Core's checks gets one `invalid_filters` entry per failing key, and a malformed pick one `invalid_pick` per item. It leaves four points open, which the c28-rejections task had to settle.
 **Proposal.**
-- (a) Several `invalid_filters` entries come by key, in code-point order (`alpha`, `category`, `max_price`, `zeta`), not in the order received or pydantic's order: JSON object order means nothing, and pydantic's would tie the contract to a library detail (c28-rejections brief, Q4). The contract text saying so is a follow-up.
-- (b) A non-string `q`, `size` or `color` (for example `5`) is `invalid_filters` naming that key, like the listed checks, rather than a crash or an absent value: treating it as absent would run a search the agent never asked for (Q2).
-- (c) The agent's `max_price` parses strictly: `"6000"`, `6000.0` and `true` are `invalid_filters` on `max_price`, matching the contract's "not an integer" and the integers-never-floats money rule. GET `/catalog/search` stays lax, since query strings are text (Q3).
-- (d) A `size` outside the size set (`"XXL"`, `"m"`) is not checked anywhere: such a search is accepted, matches no variant and returns `results: []`, and the step counts. Not changed by the task; the contract may want `invalid_filters` on `size` for it.
+- (a) [accepted, contracts §5 "Core ↔ LLM service"] Several `invalid_filters` entries come by key, in code-point order (`alpha`, `category`, `max_price`, `zeta`), not in the order received or pydantic's order: JSON object order means nothing, and pydantic's would tie the contract to a library detail (c28-rejections brief, Q4).
+- (b) [accepted, contracts §5 "Core ↔ LLM service"] A non-string `q`, `size` or `color` (for example `5`) is `invalid_filters` naming that key, like the listed checks, rather than a crash or an absent value: treating it as absent would run a search the agent never asked for (Q2).
+- (c) [accepted, contracts §5 "Core ↔ LLM service"] The agent's `max_price` parses strictly: `"6000"`, `6000.0` and `true` are `invalid_filters` on `max_price`, matching the contract's "not an integer" and the integers-never-floats money rule. GET `/catalog/search` stays lax, since query strings are text (Q3).
+- (d) [accepted, contracts §5 "Core ↔ LLM service"] A `size` outside the size set (`"XXL"`, `"m"`) is not checked anywhere: such a search is accepted, matches no variant and returns `results: []`, and the step counts. Kept as is (2026-10-25): a signed `hard.size` is always in the set and the rule engine checks the pick, so a bad search size costs steps, not a wrong cart; `invalid_filters` on `size` would promise a check Core does not make. Revisit if the agent's evals show it mangling sizes.
 **Affects.** contracts.md section 5 ("Core ↔ LLM service", agent steps). Frontend: nothing.
