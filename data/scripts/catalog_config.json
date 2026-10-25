@@ -1,0 +1,52 @@
+{
+  "seed": 5007,
+  "categories": ["Trousers", "T-shirt", "Dress"],
+  "index_groups": ["Ladieswear", "Menswear", "Divided"],
+  "products_per_category": 200,
+  "sizes": ["XS", "S", "M", "L", "XL"],
+
+  "sellers": [
+    {"seller_id": "sel_01", "name": "Everyday Apparel"},
+    {"seller_id": "sel_02", "name": "Studio Basics"},
+    {"seller_id": "sel_03", "name": "Relay Clothing"}
+  ],
+
+  "price_ranges_cents": {
+    "Trousers": [2999, 7999],
+    "T-shirt": [1999, 3999],
+    "Dress": [2499, 8999]
+  },
+  "price_step_cents": 100,
+  "stock_range": [0, 30],
+
+  "garment_labels": {
+    "own": {
+      "Trousers": ["trousers", "trouser", "jeans", "joggers", "jogger", "chinos", "sweatpants", "pants",
+                   "culottes", "cargos", "treggings", "jeggings", "slacks", "bottoms"],
+      "T-shirt": ["t-shirt", "t-shirts", "top", "tops", "tee", "tees"],
+      "Dress": ["dress", "dresses", "kaftan", "gown", "dirndl"]
+    },
+    "other": ["jumpsuit", "jumpsuits", "playsuit", "playsuits", "dungarees", "leggings", "shorts", "skirt",
+              "skirts", "bodysuit", "romper", "shirt", "shirts", "blouse", "jacket", "cardigan", "sweater",
+              "jumper", "vest", "set", "top", "tops", "t-shirt", "t-shirts", "dress", "dresses", "trousers",
+              "jeans", "joggers", "body", "bodies", "negligee"],
+    "ambiguous": ["tunic", "tunics"],
+    "ambiguous_policy": "exclude"
+  },
+
+  "demo": {
+    "joggers": {
+      "product_code": "0525500", "article_id": "0525500003", "color": "Dark Blue",
+      "prod_name": "Mike jogger", "seller_id": "sel_03", "price": 4999
+    },
+    "tee": {
+      "product_code": "0386859", "article_id": "0386859006", "color": "Black",
+      "seller_id": "sel_01", "price": 1499
+    },
+    "trap_source": {
+      "article_id": "0525500001", "field": "detail_desc", "start": 31, "end": 37, "expected": "cotton"
+    },
+    "sel03_dark_blue_trousers_min_price": 6001,
+    "demo_stock_min": 1
+  }
+}
