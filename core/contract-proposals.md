@@ -108,7 +108,9 @@ Moved into contracts §4, §5 and D40 (2026-10-18).
 
 **Gap.** After C22, the next price drop re-runs a blocked mandate, and the agent can pick the same product again. The run is blocked again and the real item is never bought.
 **Proposal.**
-- For each mandate, Core leaves out of the search results it sends to `/agent/step` every product whose verdict in an earlier run of that mandate was `fail`. The run step's `results` show what the agent was sent.
+- For each mandate, Core leaves out of the search results it sends to `/agent/step` every product one of whose own rows about the product (`<slot>.hard.category`, `<slot>.soft.*`) was `fail` in an earlier run of that mandate. Rows about the variant or the price (`hard.color`, `hard.size`, `hard.max_price`) and the cart-wide rows (`max_total`, `seller_allowlist`) never leave a product out. The run step's `results` show what the agent was sent.
+- Why only those rows: a price fail would hide a product for good, when the price is what the watch waits on; colour and size are per variant, so hiding the product would hide its right variant too.
+- A pick of a left-out product is not rejected: it is priced and checked like any other pick, and fails its product row again.
 - Core enforces it rather than asking the agent, so it holds whatever the model does. A product that only had `exception` rows is not left out.
 **Affects.** contracts.md section 5 ("Core ↔ LLM service", not frozen), Core's orchestrator.
 

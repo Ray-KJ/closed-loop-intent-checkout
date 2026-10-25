@@ -13,6 +13,7 @@ run started by `start_run(trigger="user")` and ended `no_match`. Every drop lowe
 variant to 4000.
 """
 
+import secrets
 import threading
 import time
 from collections.abc import Callable
@@ -20,6 +21,7 @@ from collections.abc import Callable
 import psycopg
 import pytest
 from checkout_helpers import (
+    EXPIRES_AT,
     add_seller,
     add_variant,
     count,
@@ -31,6 +33,7 @@ from checkout_helpers import (
 )
 from conftest import T0
 from psycopg.errors import DeadlockDetected
+from psycopg.types.json import Jsonb
 
 from core.checkout import checkout
 from core.checkout_gate import TERMINAL_STATES, CheckoutRejected, Reason
@@ -216,3 +219,83 @@ def test_drop_does_not_lock_terminal_mandates(test_database_url, fresh_user, sta
         assert state != "blocked", f"{rule}: the drop waited on a {status} mandate"
         assert state == "finished", f"{rule}: the drop neither finished nor waited within 5 s"
         assert p.error is None, f"the price drop raised {p.error!r}"
+
+
+def _watching_on(url: str, fresh_user, *, intent_id: str | None = None) -> str:
+    """An APPROVED autonomous mandate with one Trousers slot (max_price 20000), with the
+    given or a fresh intent_id, whose `user` run ended `no_match`, so it is watching; no
+    cart and no funds. Returns its intent_id."""
+    intent_id = intent_id or "int_t" + secrets.token_hex(8)
+    trousers = slot("slot1")
+    trousers["hard"]["category"] = "Trousers"
+    with _connect(url) as conn:
+        conn.execute(
+            "INSERT INTO mandates (intent_id, user_id, raw_request, mode, slots, max_total,"
+            " seller_allowlist, expires_at, status, created_at)"
+            " VALUES (%s, %s, 'joggers', 'autonomous', %s, NULL, NULL, %s, 'APPROVED', %s)",
+            [intent_id, fresh_user(), Jsonb([trousers]), EXPIRES_AT, T0],
+        )
+        run_id = start_run(conn, intent_id, trigger="user", now=T0)
+        complete_run(conn, run_id, outcome="no_match", now=T0)
+    return intent_id
+
+
+def _started_of(call: _Call, intent_ids: list[str]) -> list[str]:
+    """The intent_ids among `intent_ids` the call started a run for, in its order."""
+    return [s["intent_id"] for s in call.result["started"] if s["intent_id"] in intent_ids]
+
+
+def test_overlapping_drops_both_finish(test_database_url, fresh_user):
+    rule = "drop 2 was blocked by drop 1's mandate locks"
+    with _connect(test_database_url) as conn:
+        seller_id = add_seller(conn)
+        v1 = add_variant(conn, seller_id=seller_id, price=5000)["variant_id"]
+        v2 = add_variant(conn, seller_id=seller_id, price=5000)["variant_id"]
+    mandates = [_watching_on(test_database_url, fresh_user) for _ in range(3)]
+    with _connect(test_database_url) as g, _connect(test_database_url) as observer:
+        p1 = _drop(test_database_url, v1)
+        p2 = _drop(test_database_url, v2)
+        with g.transaction():
+            # Parks drop 1 at the variant, after its FOR KEY SHARE locks on every candidate.
+            g.execute("SELECT variant_id FROM variants WHERE variant_id = %s FOR UPDATE", [v1])
+            p1.start()
+            _wait_blocked(observer, p1, g.info.backend_pid, "drop 1 at V1")
+            p2.start()
+            p2.finish(rule)
+        p1.finish("drop 1")
+        runs = [_drop_runs(observer, intent_id) for intent_id in mandates]
+
+    assert p2.error is None, f"drop 2 raised {p2.error!r}"
+    assert _started_of(p2, mandates) == mandates, rule
+    assert p1.error is None, f"drop 1 raised {p1.error!r}"
+    assert _started_of(p1, mandates) == [], "drop 1 started a run for a mandate already running"
+    assert runs == [1, 1, 1], "a mandate does not have exactly one price_drop run"
+
+
+def test_drop_starts_runs_in_creation_order(test_database_url, fresh_user):
+    base = "int_t" + secrets.token_hex(7)
+    inserted = [base + "c", base + "a", base + "b"]
+    for intent_id in inserted:
+        _watching_on(test_database_url, fresh_user, intent_id=intent_id)
+    with _connect(test_database_url) as conn:
+        variant_id = add_variant(conn, seller_id=add_seller(conn), price=5000)["variant_id"]
+        # One statement, so the rows' physical order stays the insert order.
+        conn.execute(
+            "UPDATE mandates SET created_at = %s::timestamptz + CASE intent_id"
+            " WHEN %s THEN interval '1 second' WHEN %s THEN interval '2 seconds'"
+            " ELSE interval '3 seconds' END WHERE intent_id = ANY(%s)",
+            [T0, base + "b", base + "c", inserted],
+        )
+        rows = conn.execute(
+            "SELECT intent_id FROM mandates WHERE intent_id = ANY(%s)"
+            " ORDER BY created_at, intent_id",
+            [inserted],
+        ).fetchall()
+        created = [row[0] for row in rows]
+        change = set_variant_price(conn, variant_id, DROP_TO, now=T0)
+
+    started = [s["intent_id"] for s in change["started"] if s["intent_id"] in inserted]
+    assert created != inserted and created != sorted(inserted), (
+        f"setup: creation order {created} matches the insert or the id order"
+    )
+    assert started == created, "runs did not start in creation order"

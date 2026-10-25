@@ -10,10 +10,15 @@ The catalog read routes use the rest: list_sellers, catalog_options (the values 
 accept, read from the same objects the checks use, D38) and get_product (one product with
 its in-stock variants; stock is never exposed).
 
+search_catalog's `exclude` leaves the given products out before the ranking and the cap, so
+a caller that leaves some out still gets up to SEARCH_LIMIT others; the orchestrator passes
+the products a mandate's earlier runs failed (C23). GET /catalog/search passes nothing.
+
 Lines marked `# rule:` are each guarded by a deletion test; each is one list entry or one
 statement, so deleting it alone leaves code that runs.
 """
 
+from collections.abc import Sequence
 from typing import Literal, get_args
 
 import psycopg
@@ -117,7 +122,7 @@ def check_color(conn: psycopg.Connection, color: str | None) -> None:
         raise UnknownFilterValueError("color", known)
 
 
-def _search_query(filters: SearchFilters) -> tuple[sql.Composed, dict]:
+def _search_query(filters: SearchFilters, exclude: Sequence[str] = ()) -> tuple[sql.Composed, dict]:
     """One statement: matching variants, then their products ranked, then joined and capped."""
     params = {
         "q": filters.q,
@@ -126,6 +131,7 @@ def _search_query(filters: SearchFilters) -> tuple[sql.Composed, dict]:
         "size": filters.size,
         "max_price": filters.max_price,
         "limit": SEARCH_LIMIT,
+        "excluded": list(exclude),
     }
     has_q = filters.q is not None
     conditions = [  # (SQL, applies); every one must hold on the same variant row
@@ -135,6 +141,7 @@ def _search_query(filters: SearchFilters) -> tuple[sql.Composed, dict]:
         ("v.size = %(size)s", filters.size is not None),  # rule: size
         ("v.price <= %(max_price)s", filters.max_price is not None),  # rule: max_price
         ("p.search @@ plainto_tsquery('english', %(q)s)", has_q),  # rule: q
+        ("p.product_id <> ALL(%(excluded)s)", bool(exclude)),  # rule: leave_out_failed
     ]
     product_order = [
         ("ts_rank(p.search, plainto_tsquery('english', %(q)s)) DESC", has_q),  # rule: rank
@@ -178,11 +185,14 @@ def _search_query(filters: SearchFilters) -> tuple[sql.Composed, dict]:
     return query, params
 
 
-def search_catalog(conn: psycopg.Connection, filters: SearchFilters) -> list[Product]:
+def search_catalog(
+    conn: psycopg.Connection, filters: SearchFilters, *, exclude: Sequence[str] = ()
+) -> list[Product]:
     """Products with at least one in-stock variant matching every filter, each carrying only
-    its matching variants; at most SEARCH_LIMIT products. Raises UnknownFilterValueError for
-    a colour no variant has. Database errors propagate."""
-    query, params = _search_query(filters)
+    its matching variants; at most SEARCH_LIMIT products. A product in `exclude` is left out
+    before the cap. Raises UnknownFilterValueError for a colour no variant has. Database
+    errors propagate."""
+    query, params = _search_query(filters, exclude)
     with conn.transaction():
         check_color(conn, filters.color)  # rule: color_vocab
         rows = conn.execute(query, params).fetchall()
