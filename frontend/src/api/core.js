@@ -72,7 +72,7 @@ export async function getAgentSetup(productId, variantId) {
   if (product && !variant) throw new Error('Variant not found.')
   const startingPoint = product ? { ...product, variants: [variant] } : null
   const saved = savedDraft?.user_id === selectedId && savedDraft.draft.referenceProductId === (productId || null) && savedDraft.draft.referenceVariantId === (variant?.variant_id || null) ? savedDraft : null
-  return { ...options, sellers, product: startingPoint, draft: saved?.draft || makeDraft(startingPoint), messages: saved?.messages, message: welcomeMessage }
+  return { ...options, sellers, product: startingPoint, draft: saved?.draft || { ...makeDraft(startingPoint), unit_max_price: null }, messages: saved?.messages, message: welcomeMessage }
 }
 export async function saveAgentDraft(draft, messages) {
   if (!selectedId) throw new Error('Choose a demo user first.')
@@ -86,14 +86,14 @@ export async function sendAgentMessage(message, draft) {
   const data = await call('/intents/parse', { method: 'POST', body: { raw_request: message, current: slotFields(draft) } })
   return { patch: { raw_request: updatedRequest(draft.raw_request, message), ...singleFields(data) }, reply: data.reply || 'Review the parsed requirements before signing.' }
 }
-function slotFields({ hard, soft, slot_id = 'slot1' }) {
-  return { slots: [{ id: slot_id, hard: { ...hard, color: colorSet(hard.color), max_price: null }, soft }], max_total: hard.max_price }
+function slotFields({ hard, soft, unit_max_price = null, slot_id = 'slot1' }) {
+  return { slots: [{ id: slot_id, hard: { ...hard, color: colorSet(hard.color), max_price: unit_max_price }, soft }], max_total: hard.max_price }
 }
 export async function createAuthorization(draft) {
   validateRequirements(draft); validateExpiry(draft.expires_at)
   const created = await call('/intents', { method: 'POST', body: { raw_request: draft.raw_request, mode: draft.mode } })
   const id = created.intent_id || created.mandate?.intent_id
-  await updateAuthorization(id, { hard: draft.hard, soft: draft.soft, seller_allowlist: draft.seller_allowlist, expires_at: draft.expires_at })
+  await updateAuthorization(id, { hard: draft.hard, soft: draft.soft, unit_max_price: draft.unit_max_price, seller_allowlist: draft.seller_allowlist, expires_at: draft.expires_at })
   savedDraft = null
   return getAuthorization(id)
 }
@@ -103,12 +103,12 @@ export async function getAuthorization(id) {
   return { ...view(data), seller_details: sellers, color_options: options.colors }
 }
 export async function updateAuthorization(id, changes) {
-  const { hard, soft, ...permissions } = changes
+  const { hard, soft, unit_max_price, ...permissions } = changes
   let body = permissions
-  if (hard || soft) {
+  if (hard || soft || unit_max_price !== undefined) {
     const stored = await call(intentPath(id))
     const current = singleFields(stored.mandate)
-    body = { ...permissions, ...slotFields({ ...current, hard: hard || current.hard, soft: soft || current.soft }) }
+    body = { ...permissions, ...slotFields({ ...current, hard: hard || current.hard, soft: soft || current.soft, unit_max_price: unit_max_price === undefined ? current.unit_max_price : unit_max_price }) }
   }
   return view(await call(intentPath(id), { method: 'PATCH', body }))
 }

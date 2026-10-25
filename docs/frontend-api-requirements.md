@@ -1,6 +1,6 @@
 # 前端 API 詳細需求
 
-依 main `3b840e4` 的 [contracts](contracts.md)／[decisions](decisions.md) 更新，日期 2026-10-19。
+依 main `b25690d` 的 [contracts](contracts.md)／[decisions](decisions.md) 更新，日期 2026-10-25。
 這份文件解釋前端如何使用共同規格；[精簡清單](frontend-api-list.md) 是交接入口。
 **所有端點統一保留為待完成／待串接需求，不在此宣告後端已完成。**
 新增介面提案應寫入 contracts 的 PR 或標示的提案區，避免再維護平行格式。
@@ -9,7 +9,7 @@
 
 單商品決定只限制前端一次送一項，不將共同格式改成平面的 hard／soft。
 Core adapter 一律送 slots；舊 VITE_CORE_INTENT_SCHEMA=single 設定不再切換格式。
-前端維持原來總預算及數量控制，不新增單價上限或多商品編輯器。
+前端維持單商品及數量控制；Core 模式分開顯示及編輯每件上限與總預算，不新增多商品編輯器。
 
 POST /intents 僅傳 raw_request／mode。Core 建立 DRAFT 後，PATCH 確認的完整單項條件及權限，例如：
 
@@ -17,16 +17,18 @@ POST /intents 僅傳 raw_request／mode。Core 建立 DRAFT 後，PATCH 確認�
 {
   "slots": [{
     "id": "slot1",
-    "hard": {"category": "Trousers", "color": ["Dark Blue"], "size": "M", "max_price": null, "qty": 1},
+    "hard": {"category": "Trousers", "color": ["Dark Blue"], "size": "M", "max_price": 3500, "qty": 2},
     "soft": [{"id": "s1", "text": "cotton"}, {"id": "s2", "text": "relaxed fit"}]
   }],
   "max_total": 6000,
   "seller_allowlist": ["sel_03"],
-  "expires_at": "2026-10-20T16:00:00Z"
+  "expires_at": "2026-10-27T16:00:00Z"
 }
 ```
 
-UI total budget 映射至 max_total，slot.max_price 保持 null。Core 仍執行共同的數量、消費上限及狀態驗證。
+UI total budget 映射至 max_total，每件上限映射至 slots[0].hard.max_price。兩者獨立保留（包括 null），不以每件上限乘數量補出總預算，也不在儲存時清除每件上限。
+為相容既有 demo 資料，前端 view model 的 hard.max_price 仍表示總預算，另以 unit_max_price 保存 Core 的每件上限；unit_max_price 不是新 API 欄位，不直接傳給 Core。
+Core 仍執行共同的數量、消費上限及狀態驗證。
 草稿部分修改先讀現有 detail，再保留未改的欄位與 slot ID；不把 omitted 的 soft 清空。
 舊 signed local records 不重寫，也不當成有效的 Core 簽章。
 

@@ -1,6 +1,6 @@
 # 前端 API 精簡清單
 
-前端交接入口，依 [contracts 第 5 節](contracts.md#5-endpoints) 整理（2026-10-19）。
+前端交接入口，依 [contracts 第 5 節](contracts.md#5-endpoints) 整理（2026-10-25）。
 **所有端點均列為待完成／待串接需求；本文件不記錄後端實作完成狀態。**
 正式格式及決策以 [contracts](contracts.md)／[decisions](decisions.md) 為準；補充解釋見 [詳細需求](frontend-api-requirements.md)。
 舊 email 清單與平面 `{hard, soft}` 傳輸提案作廢，不再維護另一套 API。
@@ -22,7 +22,7 @@ Product 沒有 seller_name；前端以 seller_id 對照 sellers。完整欄位�
 ## 授權與代理：待完成／待串接
 
 **一次只買一種商品，傳輸仍是 slots 陣列，長度固定為 1。**
-UI 的總預算放 `max_total`，slot 的單價上限 `hard.max_price` 設 `null`；不增加多商品或單價編輯畫面。
+Core 模式分開保留及編輯每件上限 `slots[0].hard.max_price` 與總預算 `max_total`；任一項可為 `null`，不互相推算或覆寫。解析、追問與儲存都保留兩項限制；簽署前由 Core 檢查消費上限。沒有多商品編輯畫面。
 
 | 方法與 URL | 輸入 | 輸出 |
 |---|---|---|

@@ -11,6 +11,7 @@ export function AuthorizationSummary({ authorization }) {
     <KeyValueGrid entries={[
       ['Category', hard.category || 'Any clothing category'], ['Color', colorLabel(hard.color)],
       ['Size', hard.size || 'Any size'], ['Quantity', hard.qty ?? 'Any quantity'],
+      ...(Object.hasOwn(authorization, 'unit_max_price') ? [['Per-item price cap', authorization.unit_max_price == null ? 'No limit' : money(authorization.unit_max_price)]] : []),
       ['Total budget', hard.max_price === null ? 'No limit' : money(hard.max_price)], ['Agent mode', modeLabel(authorization.mode)],
       ['Allowed stores', allowedStoreNames(authorization.seller_allowlist, authorization.seller_details)],
       ['Valid through', `${expiryDate(authorization.expires_at)} (SGT)`], ['Funding', 'In-app wallet → escrow'],

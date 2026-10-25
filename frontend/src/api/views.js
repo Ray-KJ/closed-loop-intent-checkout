@@ -3,7 +3,9 @@ import { TERMINAL_STATES } from '../lib/status'
 export function singleFields(value) {
   if (!Array.isArray(value.slots) || value.slots.length !== 1) throw new Error('This frontend supports exactly one product per purchase. Core must return one slot.')
   const slot = value.slots[0]
-  return { slot_id: slot.id, hard: { ...slot.hard, max_price: value.max_total ?? (slot.hard.max_price == null ? null : slot.hard.max_price * slot.hard.qty) }, soft: slot.soft }
+  // The existing UI uses hard.max_price for the total budget. Keep the wire's
+  // independent per-unit ceiling explicitly; never derive one limit from another.
+  return { slot_id: slot.id, unit_max_price: slot.hard.max_price, hard: { ...slot.hard, max_price: value.max_total }, soft: slot.soft }
 }
 export function mandateView(data) {
   const mandate = data.mandate || data

@@ -65,7 +65,7 @@ export default function AuthorizationsPage() {
       <aside className="authorization-list" aria-label="Authorization list"><p className="list-label">{records.length} authorizations</p>
         {records.map((mandate) => <button key={mandate.intent_id} className={`authorization-selector ${mandate.intent_id === selectedId ? 'selected' : ''}`} aria-pressed={mandate.intent_id === selectedId} onClick={() => { setParams({ id: mandate.intent_id }); action.clearError() }}>
           <div className="row-between"><span className="authorization-category">{mandate.hard.category || 'Clothing'}</span><StatusPill status={mandate.expired ? A.EXPIRED : mandate.status} /></div>{mandate.watching && <StatusPill status="WATCHING" />}
-          <strong>{mandate.raw_request}</strong><span className="authorization-line">{mandate.hard.qty} item(s) · {mandate.hard.max_price === null ? 'No price limit' : `Up to ${money(mandate.hard.max_price)}`}</span><span className="small muted">{modeLabel(mandate.mode)}</span>
+          <strong>{mandate.raw_request}</strong><span className="authorization-line">{mandate.hard.qty} item(s) · {mandate.hard.max_price === null ? mandate.unit_max_price != null ? `Up to ${money(mandate.unit_max_price)} each` : 'No price limit' : `Up to ${money(mandate.hard.max_price)} total`}</span><span className="small muted">{modeLabel(mandate.mode)}</span>
         </button>)}
       </aside>
       <AsyncState resource={detail}><div className="stack">{selected && <><Card className="authorization-detail"><div className="card-heading"><div><p className="eyebrow">AUTHORIZATION DETAILS</p><h2>{selected.hard.category || 'Clothing purchase'}</h2><p className="mono small muted">{selected.intent_id}</p></div><Icon name="shield" size={24} /></div>
@@ -82,7 +82,7 @@ export default function AuthorizationsPage() {
         </div>
       </Card>
         <AgentProgress mandate={selected} /><CartReview key={`${selected.intent_id}-${selected.verdict?.cart_hash || "none"}`} mandate={selected} />
-        {!selected.expired && selected.status === A.APPROVED && <DemoPriceControl key={selected.intent_id} variantId={selected.latest_cart?.items[0]?.variant_id} onChanged={() => { resource.reload(); detail.reload() }} />}
+        {!selected.expired && selected.status === A.APPROVED && <DemoPriceControl key={selected.intent_id} onChanged={() => { resource.reload(); detail.reload() }} />}
       </>}</div></AsyncState>
     </div> : <Card><EmptyState title="No authorizations yet" action={<Button to="/agent">Create a purchase brief</Button>}>Describe your clothing purchase to start a draft.</EmptyState></Card>}</AsyncState>
     {canRevoke && modal === 'revoke' && <Modal title="Revoke this authorization?" onClose={() => setModal(null)}><p className="muted">This stops future purchases. If the order is already in escrow but has not shipped, the funds return to your wallet. Shipped orders cannot be revoked.</p><ActionError error={action.error} /><div className="actions mt"><Button variant="danger-text" onClick={() => perform(revokeAuthorization)} disabled={action.pending}>Revoke authorization</Button><Button variant="outline" onClick={() => setModal(null)} disabled={action.pending}>Keep authorization</Button></div></Modal>}

@@ -1,9 +1,11 @@
 # Frontend alignment and integration gaps
 
-Reviewed against main `3b840e4` on 2026-10-19 and the teammate's frontend handoff.
+Reviewed against main `b25690d` on 2026-10-25 and the teammate's frontend handoff.
 [Contracts](../docs/contracts.md) define the shared protocol. The UI handles **one
 product per purchase** using exactly one wire slot. Its existing quantity and total
-budget controls remain: total budget maps to `max_total`, and slot `max_price` is null.
+budget controls remain. Core mode also preserves and edits the independent per-unit
+cap: total budget maps to `max_total`, and the unit cap maps to slot `hard.max_price`.
+Neither limit is inferred from the other; `null` stays `null` through parsing and edits.
 There is no flat-schema switch or multi-product editor.
 
 ## Frontend behavior
@@ -14,9 +16,9 @@ There is no flat-schema switch or multi-product editor.
 | Colors and dates | Alternative exact colors; date-only expiry through the selected Singapore day, with 1h–30d validation | Core validates catalog values and authoritative time |
 | Identity | Seeded demo switcher configured with VITE_DEMO_USERS_JSON; X-Demo-User on Core requests | IDs must match seeded Core users |
 | Passkeys | Browser enrollment/assertions; reload obtains signing/cart options from fresh detail; enrollment race rereads registered credentials | Real passkey/browser integration needs a running Core and migrated DB |
-| Evidence | Slot prefixes normalized for display; fail cannot be approved; exception displays Cannot tell and permits confirm-mode approval | Core remains the payment gate |
+| Evidence | Slot prefixes normalized for display; fail cannot be approved; exception displays Cannot tell; null quotes render as no quote without implying a listing defect | Core remains the payment gate |
 | Progress | Uses latest_run state/outcome/reason; follows watching requests across completed runs; reconnects with Last-Event-ID and rereads detail | Run worker and SSE routes |
-| Price demo | Optional demo control changes a variant price; eligible waiting requests are checked again | Demo price route plus run worker |
+| Price demo | Searchable catalogue selector starts empty; product, variant, seller and current price identify the explicit target, independently of the latest cart | Demo price route plus run worker |
 | Orders | Displays purchased item snapshots and seller from the order, without reconstructing history from today's catalog | Order list/detail and simulator routes |
 | Wallet | Uses escrow_held and entry kind/order_id; Add demo funds stays available in Core mode with a stable retry key | Wallet/demo-funds routes; Stripe is an additional optional path |
 | Errors | Structured reasons, invalid values and FastAPI validation are readable; failed requests retain their details | Shared refusal format |
@@ -24,11 +26,11 @@ There is no flat-schema switch or multi-product editor.
 
 ## Backend availability at this revision
 
-Main includes health, catalog search, passkey begin/finish/list, intent
-create/parse/patch/register/sign/list/detail, and the demo price-change route.
-Wallet/order functions exist internally, but their HTTP routes are still missing.
-Catalog detail/sellers/options, run/events, cart approval and revoke routes, and the
-run worker are also missing. The LLM model endpoints still return 501.
+Main includes health, catalog search/detail/sellers/options, passkey begin/finish/list,
+intent create/parse/patch/register/sign/list/detail, run/events, cart approval/revoke,
+wallet/demo-funds, order list/detail/ship/deliver, and the demo price-change route.
+Core also includes the run orchestrator and price-watch execution. The LLM model
+endpoints still return 501, so live model-driven flows remain incomplete.
 
 The frontend adapter follows the documented target API; missing routes remain visible
 errors. A successful frontend build or mock test does not establish end-to-end Core,
@@ -37,7 +39,8 @@ keeps **all entries pending** as a requirements handoff, regardless of backend p
 
 ## Local demo and remaining work
 
-Demo is the default mode and preserves existing `relay.demo.v2` identities, signed
+Docker Compose defaults to Core mode; frontend checks explicitly use demo mode.
+Demo preserves existing `relay.demo.v2` identities, signed
 records, orders and balances. New runs model watching/price-drop behavior, reject
 failed carts even in confirm mode, and permit manual acceptance of exceptions.
 Legacy signed payloads are not rewritten. Local fixtures and deterministic verdicts

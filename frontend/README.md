@@ -16,7 +16,8 @@ It runs them in demo mode; a hand-run `docker compose run frontend npm run test`
 ## Purchase flow
 
 The team chose one product per purchase. The UI keeps one editable brief, quantity
-and total budget; it does not add multi-item slots or a separate unit-price control.
+and total budget. Core mode also offers an independent per-item price cap; it does
+not add multi-item slots. Both limits survive parsing, follow-ups and draft edits.
 Choose product/variant → review requirements, allowed colors/stores and expiry date
 → confirm the brief → sign → start the agent → inspect evidence → checkout/escrow
 → shipment → matching release or mismatch refund.
@@ -84,7 +85,8 @@ Payment Element needs VITE_STRIPE_PUBLISHABLE_KEY=pk_test_... and a Core-created
 client_secret. Only the verified server webhook credits the wallet.
 
 The wire format always uses exactly one slot. The UI total budget maps to
-max_total; a separate per-unit price control is not introduced. Parsing receives
+max_total, while the per-item cap maps to slot hard.max_price. Either can be null;
+neither is derived from the other. Parsing receives
 current slots and returns the complete replacement. Order pages display bought
 item snapshots, and wallet pages use escrow_held and transaction kinds.
 
@@ -93,10 +95,11 @@ latest_run and watching via SSE, resumes with Last-Event-ID after disconnects,
 and never repeats a purchase POST merely because a stream disconnected. Failures
 show structured refusal reasons rather than substituting demo data.
 
-Main at 3b840e4 includes catalog search, passkeys, mandate routes and demo price
-changes. Several catalog routes, wallet/order routes, run/events, approval/revoke
-and the run worker are still missing; model endpoints remain scaffolded. Full
-Core/LLM/payment integration therefore remains pending. See PRD_ALIGNMENT.md for
+Main at b25690d includes the catalog lists, wallet/order routes, run/events,
+approval/revoke and the run worker, as well as passkeys, mandate routes and demo
+price changes. Model endpoints remain scaffolded, so full Core/LLM integration
+remains pending. The price control requires an explicit catalogue variant selection
+and never takes its default from the latest cart. See PRD_ALIGNMENT.md for
 the route inventory and the API list for all required endpoints.
 
 ## Team handoff
