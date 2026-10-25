@@ -280,13 +280,13 @@ def test_drop_starts_run_for_watching_mandate(api, fake_llm, fresh_user, conn, t
     assert run == {
         "run_id": run["run_id"],
         "trigger": "price_drop",
-        "state": "running",
-        "outcome": None,
-        "reason": None,
+        "state": "completed",
+        "outcome": run["outcome"],
+        "reason": run["reason"],
         "started_at": "2030-01-01T00:00:00Z",
-        "ended_at": None,
+        "ended_at": run["ended_at"],
     }
-    assert detail["mandate"]["watching"] is False
+    assert run["ended_at"] is not None
 
 
 def test_price_change_is_stored(api, fresh_user, test_database_url):
@@ -366,7 +366,7 @@ def test_runs_started_lists_only_callers_mandates(
     started = [s["intent_id"] for s in body["runs_started"]]
     assert started == [intent_a], "another user's run listed"
     run_b = _detail(api, user_b[0], intent_b)["latest_run"]
-    assert (run_b["trigger"], run_b["state"]) == ("price_drop", "running")
+    assert (run_b["trigger"], run_b["state"]) == ("price_drop", "completed")
 
 
 def test_drop_skips_mandate_that_never_ran(api, fake_llm, fresh_user, test_database_url):

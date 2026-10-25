@@ -8,6 +8,13 @@ checkout uses that to price the cart again inside its transaction. record_check 
 and its verdict as the mandate's newest cart, and writes `checkout_hash` only for an
 autonomous pass. latest_cart is package-internal.
 
+failed_products names the products a mandate's earlier runs failed, which every run leaves
+out of the search results it sends the agent (C23): a product is named when one of its own
+rows about the product (`<slot>.hard.category`, `<slot>.soft.*`) was `fail` in a stored
+cart of that mandate. Rows about the variant or the price, and the cart-wide rows, never
+name one (a price fail would hide a product for good, when the price is what a watch waits
+on).
+
 Lines marked `# rule:` are each guarded by a deletion test.
 """
 
@@ -37,6 +44,8 @@ _LATEST_CART = (
     " ORDER BY cart_seq DESC"  # rule: latest_cart_first
     " LIMIT 1"
 )
+
+_ALL_CARTS = "SELECT intent_id, cart, verdict FROM carts ORDER BY cart_seq"
 
 
 class UnknownVariant(LookupError):
@@ -112,3 +121,41 @@ def record_check(
 def latest_cart(conn: Connection, intent_id: str) -> dict | None:
     """The mandate's cart with the highest `cart_seq`: cart, cart_hash, verdict, cart_seq."""
     return conn.cursor(row_factory=dict_row).execute(_LATEST_CART, [intent_id]).fetchone()
+
+
+def failed_products(conn: Connection, intent_id: str) -> list[str]:
+    """The product ids, each once and sorted, that a stored cart of this mandate failed on a
+    row about the product itself. A cart with no verdict names none. Never raises for a
+    verdict's content; database errors propagate."""
+    rows = conn.cursor(row_factory=dict_row).execute(_ALL_CARTS).fetchall()
+    rows = [r for r in rows if r["intent_id"] == intent_id]  # rule: leave_out_per_mandate
+    failed = set()
+    for row in rows:
+        if row["verdict"] is None:
+            continue
+        verdict_rows = _verdict_rows(row["verdict"])
+        for item in row["cart"]["items"]:
+            prefix = f"{item['slot']}."
+            found = [r for r in verdict_rows if r["constraint"].startswith(prefix)]
+            found = [r for r in found if r["result"] == "fail"]  # rule: leave_out_only_fail
+            found = [r for r in found if _about_product(r["constraint"], prefix)]  # noqa: E501  # rule: leave_out_product_rows
+            if found:
+                failed.add(item["product_id"])
+    return sorted(failed)
+
+
+def _verdict_rows(verdict: object) -> list[dict]:
+    """The verdict's rows that name a constraint and carry a result; `[]` for any other shape."""
+    if not isinstance(verdict, dict) or not isinstance(verdict.get("constraints"), list):
+        return []
+    return [
+        r
+        for r in verdict["constraints"]
+        if isinstance(r, dict) and isinstance(r.get("constraint"), str) and "result" in r
+    ]
+
+
+def _about_product(constraint: str, prefix: str) -> bool:
+    """Whether an item's row is about the product itself: its category or a soft constraint."""
+    rest = constraint.removeprefix(prefix)
+    return rest == "hard.category" or rest.startswith("soft.")

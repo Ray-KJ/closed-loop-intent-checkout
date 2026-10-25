@@ -720,6 +720,30 @@ def test_max_price_that_is_not_an_integer_is_rejected(scene, make_api, conn, fre
     ), "non-integer max_price was not rejected"
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("max_price", 6000.0), ("max_price", True), ("q", 5), ("size", 5), ("color", 5)],
+)
+def test_search_filter_of_the_wrong_type_is_one_entry(
+    scene, make_api, conn, fresh_user, key, value
+):
+    wrong = _searching({**SCENE_SEARCH["filters"], key: value})
+    api = make_api(ListAgent([wrong, SCENE_SEARCH, PICK_TRAP]))
+
+    _, _, detail = _scene_run(api, conn, fresh_user)
+
+    first = _step(detail, 1)
+    run = detail["latest_run"]
+    s1 = _rows(detail).get("slot1.soft.s1", {})
+    assert (first.get("accepted"), first.get("rejections")) == (
+        False,
+        [{"code": "invalid_filters", "field": key}],
+    ), f"a {key} of the wrong type was not one invalid_filters entry"
+    assert (run["state"], run["outcome"], s1.get("result")) == ("completed", "blocked", "fail"), (
+        "a wrong-type search then a good one did not end as scene 2"
+    )
+
+
 def test_unknown_colour_search_is_a_rejected_step(scene, make_api, conn, fresh_user):
     purple = _searching({"category": "Trousers", "color": "Purple"})
     api = make_api(ListAgent([purple, SCENE_SEARCH, PICK_TRAP]))

@@ -39,7 +39,7 @@ _LOCK_VARIANT = "SELECT price FROM variants WHERE variant_id = %s FOR UPDATE"
 _ALL_MANDATES = f"SELECT {intents._COLUMNS} FROM mandates ORDER BY created_at, intent_id"
 _LOCK_MANDATES = sql.SQL(
     f"SELECT {intents._COLUMNS} FROM mandates WHERE intent_id = ANY(%s)"
-    " ORDER BY created_at, intent_id"
+    " ORDER BY created_at, intent_id"  # rule: drop_lock_order
 )
 _LOCK_MANDATES += sql.SQL(" FOR KEY SHARE")  # rule: drop_locks_mandates_first
 

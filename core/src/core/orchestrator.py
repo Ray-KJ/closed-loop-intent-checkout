@@ -26,7 +26,10 @@ other keys pass. A pick whose `items` is not a list is one `invalid_pick`; other
 malformed item is one `invalid_pick` with its position, in item order, and the pick checks
 run only when no item is malformed. A rejected step is logged and counts toward the cap.
 Every history entry the agent gets is `{proposal, results, rejections}`, `rejections` being
-the step event's own list.
+the step event's own list. Every run leaves out of its search results, read once before
+the first step, each product an earlier run of the same mandate failed on a row about the
+product itself (`<slot>.hard.category`, `<slot>.soft.*`; carts.failed_products, C23); a
+pick of a left-out product is priced and checked like any other.
 
 After the check, the outcome: an autonomous run whose verdict is not `pass` ends `blocked`;
 every confirm run ends `awaiting_approval`, paid later only through `/approve-cart` and its
@@ -49,7 +52,7 @@ Lines marked `# rule:` are each guarded by a deletion test.
 """
 
 import itertools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 
 import httpx
@@ -212,6 +215,7 @@ def _decide(
     """The agent loop, the check and the outcome: (outcome, reason, order_id). Raises
     _Stopped when a stop check finds the mandate revoked or expired."""
     run_id, intent_id = run["run_id"], run["intent_id"]
+    excluded = carts.failed_products(conn, intent_id)
     history: list[dict] = []
     pick = None
     steps = itertools.count(1)
@@ -228,7 +232,8 @@ def _decide(
         )
         rejections = _rejections(conn, mandate["slots"], proposal)
         accepted = not rejections
-        results = _search(conn, proposal) if accepted and proposal["kind"] == "search" else []
+        searches = accepted and proposal["kind"] == "search"
+        results = _search(conn, proposal, excluded) if searches else []
         at = clock()
         data = {
             "run_id": run_id,
@@ -391,10 +396,11 @@ def _malformed(item: object) -> bool:
     return False
 
 
-def _search(conn: Connection, proposal: dict) -> list[dict]:
-    """Run an accepted search: its products in the section 5 product shape."""
+def _search(conn: Connection, proposal: dict, excluded: Sequence[str]) -> list[dict]:
+    """Run an accepted search, leaving out `excluded`: its products in the section 5 shape."""
     filters = catalog.SearchFilters.model_validate(proposal["filters"])
-    return [product.model_dump() for product in catalog.search_catalog(conn, filters)]
+    found = catalog.search_catalog(conn, filters, exclude=excluded)
+    return [product.model_dump() for product in found]
 
 
 def _complete(
