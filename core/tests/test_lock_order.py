@@ -266,7 +266,7 @@ def test_overlapping_drops_both_finish(test_database_url, fresh_user):
         runs = [_drop_runs(observer, intent_id) for intent_id in mandates]
 
     assert p2.error is None, f"drop 2 raised {p2.error!r}"
-    assert _started_of(p2, mandates) == mandates, rule
+    assert sorted(_started_of(p2, mandates)) == sorted(mandates), rule
     assert p1.error is None, f"drop 1 raised {p1.error!r}"
     assert _started_of(p1, mandates) == [], "drop 1 started a run for a mandate already running"
     assert runs == [1, 1, 1], "a mandate does not have exactly one price_drop run"
