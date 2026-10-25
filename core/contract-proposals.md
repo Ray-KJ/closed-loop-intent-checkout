@@ -104,13 +104,15 @@ Moved into contracts §4, §5 and D40 (2026-10-18).
 - Into the contract before 2026-10-21; Core's code can follow with the price-trigger build.
 **Affects.** contracts.md section 4 ("Watching"), section 5 (the mandate view's `watching` note), D39. Frontend: no change; a blocked mandate with `watching: true` shows as waiting.
 
-## C23. A watch does not pick a product it already blocked [draft]
+## C23. A watch does not pick a product it already blocked [accepted]
+
+Moved into contracts §5 ("Core ↔ LLM service", the leave-out bullet, and the Run step note) and §4 ("Watching") (2026-10-25). Follow-up for the next Core task: tests for a hard.category fail leaving a product out, a colour, size, max_total or seller_allowlist fail not leaving one out, a left-out product not taking one of the 20 places, and a pick of a left-out product being priced and checked.
 
 **Gap.** After C22, the next price drop re-runs a blocked mandate, and the agent can pick the same product again. The run is blocked again and the real item is never bought.
 **Proposal.**
 - For each mandate, Core leaves out of the search results it sends to `/agent/step` every product one of whose own rows about the product (`<slot>.hard.category`, `<slot>.soft.*`) was `fail` in an earlier run of that mandate. Rows about the variant or the price (`hard.color`, `hard.size`, `hard.max_price`) and the cart-wide rows (`max_total`, `seller_allowlist`) never leave a product out. The run step's `results` show what the agent was sent.
 - Why only those rows: a price fail would hide a product for good, when the price is what the watch waits on; colour and size are per variant, so hiding the product would hide its right variant too.
-- A pick of a left-out product is not rejected: it is priced and checked like any other pick, and fails its product row again.
+- A pick of a left-out product is not rejected: it is priced and checked like any other pick.
 - Core enforces it rather than asking the agent, so it holds whatever the model does. A product that only had `exception` rows is not left out.
 **Affects.** contracts.md section 5 ("Core ↔ LLM service", not frozen), Core's orchestrator.
 
