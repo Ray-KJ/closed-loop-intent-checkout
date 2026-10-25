@@ -10,6 +10,7 @@ import { AUTHORIZATION_STATUS as A } from '../lib/status'
 import { expiryInputValue, expiryFromInput, expiryDateBounds } from '../lib/authorization'
 import { ColorAllowlist } from '../components/ColorAllowlist'
 import { StoreAllowlist } from '../components/StoreAllowlist'
+import { BudgetFields } from '../components/BudgetFields'
 
 export default function ApprovalPage() {
   const { authorizationId } = useParams()
@@ -32,7 +33,7 @@ export default function ApprovalPage() {
   }
   async function save(event) {
     event.preventDefault()
-    const result = await action.run(() => updateAuthorization(authorizationId, { hard: editing.hard, soft: editing.soft.filter((item) => item.text.trim()), seller_allowlist: editing.seller_allowlist, expires_at: expiryFromInput(editing.expiryLocal) }))
+    const result = await action.run(() => updateAuthorization(authorizationId, { hard: editing.hard, ...(Object.hasOwn(editing, 'unit_max_price') ? { unit_max_price: editing.unit_max_price } : {}), soft: editing.soft.filter((item) => item.text.trim()), seller_allowlist: editing.seller_allowlist, expires_at: expiryFromInput(editing.expiryLocal) }))
     if (result) { setEditing(null); resource.reload() }
   }
   return <div className="narrow-page"><PageIntro eyebrow="YOUR PURCHASE PERMISSION" title="Review. Confirm. Sign.">Signing approves your requirements. You start the agent separately after this step.</PageIntro>
@@ -54,7 +55,8 @@ function DraftEditForm({ draft, onChange, onSubmit, pending, error }) {
     <FormField label="Category" as="select" value={draft.hard.category || ''} onChange={(event) => update('category', event.target.value || null)}><option value="">Any category</option>{['Trousers', 'T-shirt', 'Dress'].map((value) => <option key={value}>{value}</option>)}</FormField>
     <ColorAllowlist colors={draft.color_options || []} value={draft.hard.color} onChange={(value) => update('color', value)} disabled={pending} />
     <FormField label="Size" as="select" value={draft.hard.size || ''} onChange={(event) => update('size', event.target.value || null)}><option value="">Any size</option>{['XS', 'S', 'M', 'L', 'XL'].map((size) => <option key={size}>{size}</option>)}</FormField>
-    <div className="form-grid"><FormField label="Quantity" type="number" min="1" max="99" required value={draft.hard.qty} onChange={(event) => update('qty', Number(event.target.value))} /><FormField label="Total budget (SGD)" type="number" min="0.01" step="0.01" value={draft.hard.max_price === null ? '' : draft.hard.max_price / 100} onChange={(event) => update('max_price', event.target.value === '' ? null : Math.round(Number(event.target.value) * 100))} /></div>
+    <FormField label="Quantity" type="number" min="1" max="99" required value={draft.hard.qty} onChange={(event) => update('qty', Number(event.target.value))} />
+    <BudgetFields draft={draft} onChange={onChange} disabled={pending} />
     <FormField label="Text requirements (one per line)" as="textarea" rows={3} value={draft.soft.map((item) => item.text).join('\n')} onChange={(event) => onChange({ ...draft, soft: event.target.value.split('\n').map((text, index) => ({ id: `s${index + 1}`, text })) })} />
     <StoreAllowlist sellers={draft.seller_details} value={draft.seller_allowlist} onChange={(value) => onChange({ ...draft, seller_allowlist: value })} disabled={pending} />
     <FormField label="Authorization expiry date" type="date" required min={expiryBounds.min} max={expiryBounds.max} value={draft.expiryLocal} onInput={(event) => onChange({ ...draft, expiryLocal: event.currentTarget.value })} onChange={(event) => onChange({ ...draft, expiryLocal: event.target.value })} hint="Valid through this Singapore date; expiry must be 1 hour to 30 days from now." />

@@ -33,11 +33,12 @@ export function parseRequirements(message, draft) {
   if (unknown || (!category && !colors.length && !size && !budget && !features.length)) soft.push(message.trim())
   return { raw_request: message.trim(), hard, soft: [...new Set(soft)].map((text, index) => ({ id: `s${index + 1}`, text })) }
 }
-export function validateRequirements({ hard, soft, raw_request, mode, seller_allowlist }) {
+export function validateRequirements({ hard, soft, raw_request, mode, seller_allowlist, unit_max_price }) {
   if (!raw_request?.trim()) throw new Error('Describe what you want to buy.')
   if (!hard || ![null, ...categories].includes(hard.category)) throw new Error('Choose a valid clothing category.')
   if (hard.qty !== null && (!Number.isSafeInteger(hard.qty) || hard.qty < 1 || hard.qty > 99)) throw new Error('Quantity must be a whole number between 1 and 99.')
   if (hard.max_price !== null && (!Number.isSafeInteger(hard.max_price) || hard.max_price <= 0)) throw new Error('Enter a positive total budget in integer cents.')
+  if (unit_max_price != null && (!Number.isSafeInteger(unit_max_price) || unit_max_price <= 0)) throw new Error('Enter a positive per-item price cap in integer cents.')
   if (hard.color !== null && (!Array.isArray(hard.color) || !hard.color.length || hard.color.some((value) => typeof value !== 'string' || !value.trim()))) throw new Error('Choose at least one valid color, or allow any color.')
   if (hard.size !== null && !['XS', 'S', 'M', 'L', 'XL'].includes(hard.size)) throw new Error('Choose size XS, S, M, L or XL.')
   if (!['autonomous', 'confirm'].includes(mode)) throw new Error('Choose a valid buying mode.')

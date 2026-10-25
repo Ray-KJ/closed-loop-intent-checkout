@@ -9,6 +9,7 @@ import { AGENT_MODE } from '../lib/status'
 import { expiryInputValue, expiryFromInput, expiryDateBounds } from '../lib/authorization'
 import { ColorAllowlist } from '../components/ColorAllowlist'
 import { StoreAllowlist } from '../components/StoreAllowlist'
+import { BudgetFields } from '../components/BudgetFields'
 
 export default function AgentPage() {
   const [params] = useSearchParams()
@@ -70,7 +71,7 @@ function AgentWorkspace({ setup }) {
           <FormField label="Quantity" type="number" min="1" max="99" step="1" required value={draft.hard.qty || ''} onChange={(event) => updateHard('qty', Number(event.target.value))} /></div>
         <ColorAllowlist colors={setup.colors} value={draft.hard.color} onChange={(value) => updateHard('color', value)} disabled={action.pending || chat.pending} />
         <FormField label="Size" as="select" value={draft.hard.size || ''} onChange={(event) => updateHard('size', event.target.value || null)} hint="Choose a size directly."><option value="">Any size</option>{['XS', 'S', 'M', 'L', 'XL'].map((size) => <option key={size}>{size}</option>)}</FormField>
-        <FormField label="Total purchase budget (SGD)" type="number" min="0.01" step="0.01" value={draft.hard.max_price === null ? '' : draft.hard.max_price / 100} onChange={(event) => updateHard('max_price', event.target.value === '' ? null : Math.round(Number(event.target.value) * 100))} hint="Covers the total for this single-product purchase. Leave blank for no price limit." />
+        <BudgetFields draft={draft} onChange={(value) => { setSaved(false); setDraft(value) }} disabled={action.pending || chat.pending} />
         <div><h3 className="field-label">Requirements needing evidence</h3><ul className="editable-conditions">{draft.soft.map((item) => <li key={item.id}><Icon name="shield" size={15} /><span>{item.text}</span><button type="button" className="icon-button" aria-label={`Remove requirement: ${item.text}`} onClick={() => update('soft', draft.soft.filter((entry) => entry.id !== item.id))}><Icon name="close" size={16} /></button></li>)}</ul>
           {!draft.soft.length && <p className="small muted">Add material or fit requirements if needed.</p>}
           <div className="add-condition"><FormField label="Add a text requirement" placeholder="For example, cotton or relaxed fit" value={condition} onChange={(event) => setCondition(event.target.value)} /><Button variant="outline" aria-label="Add requirement" disabled={!condition.trim()} onClick={() => { update('soft', [...draft.soft, { id: `s_${crypto.randomUUID().slice(0, 8)}`, text: condition.trim() }]); setCondition('') }}><Icon name="plus" /></Button></div>

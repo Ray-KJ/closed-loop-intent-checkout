@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { makeDraft } from '../mocks/agent'
 
-let api, storage, fetch, mandate, detail, patched, order, wallet
+let api, storage, fetch, mandate, detail, patched, order, wallet, parseResult
 const credentials = { challenge: 'AQ', rpId: 'localhost', allowCredentials: [], userVerification: 'required', timeout: 60000 }
 beforeEach(async () => {
   vi.resetModules()
@@ -16,6 +16,7 @@ beforeEach(async () => {
   order = { order_id: 'ord_1', intent_id: 'int_core', cart_hash: 'sha256:example', amount: 4999, escrow: 'HELD', shipped_at: null, delivered_at: null, created_at: '2026-10-19T01:00:00Z', status: 'FULFILLING', mode: 'confirm', seller_id: 'sel_03', seller_name: 'Relay Clothing', items: [{ slot: 'slot1', product_id: 'prd_0525500', variant_id: 'var_0525500035_M', prod_name: 'Mike jogger', category: 'Trousers', color: 'Dark Blue', size: 'M', qty: 1, unit_price: 4999, image_url: null }] }
   wallet = { balance: 15001, escrow_held: 4999, entries: [{ entry_id: 1, account: 'wallet:usr_01', amount: 4999, ref: 1, kind: 'refund', order_id: 'ord_1', at: '2026-10-19T01:00:00Z' }] }
   patched = null
+  parseResult = { slots: [{ id: 'slot1', hard: { category: 'Trousers', color: ['Black'], size: 'M', qty: 1, max_price: null }, soft: [] }], max_total: 4000, reply: 'Updated the whole brief.' }
   fetch = vi.fn(async (url, options) => {
     let body
     if (url === '/api/passkeys') body = []
@@ -24,8 +25,8 @@ beforeEach(async () => {
     else if (url === '/api/catalog/products/prd_0525500') body = { product_id: 'prd_0525500', prod_name: 'Mike jogger', category: 'Trousers', detail_desc: 'Synthetic listing.', seller_id: 'sel_03', variants: [] }
     else if (url === '/api/intents' && options.method === 'POST') body = mandate
     else if (url === '/api/intents') body = [mandate]
-    else if (url === '/api/intents/parse') body = { slots: [{ id: 'slot1', hard: { category: 'Trousers', color: ['Black'], size: 'M', qty: 1, max_price: null }, soft: [] }], max_total: 4000, reply: 'Updated the whole brief.' }
-    else if (url === '/api/intents/int_core' && options.method === 'PATCH') { patched = JSON.parse(options.body); body = mandate }
+    else if (url === '/api/intents/parse') body = parseResult
+    else if (url === '/api/intents/int_core' && options.method === 'PATCH') { patched = JSON.parse(options.body); Object.assign(mandate, patched); body = mandate }
     else if (url === '/api/intents/int_core/sign') { mandate.status = 'APPROVED'; body = mandate }
     else if (url === '/api/intents/int_core/run') body = { intent_id: 'int_core', run_id: 'run_1' }
     else if (url === '/api/intents/int_core/approve-cart') body = { intent_id: 'int_core', status: 'FULFILLING', order_id: 'ord_1' }
@@ -66,6 +67,46 @@ test('chat sends current slots and replaces the complete returned draft while re
   const request = fetch.mock.calls.find(([url]) => url === '/api/intents/parse')
   expect(JSON.parse(request[1].body).current).toMatchObject({ slots: [{ id: 'slot1' }], max_total: 6000 })
   expect(result.patch).toMatchObject({ hard: { category: 'Trousers', color: ['Black'], max_price: 4000 }, soft: [], raw_request: 'navy cotton joggers, size M\nUpdate: black, under $40' })
+})
+
+test.each([
+  { unit: 2500, total: 4500 },
+  { unit: 2500, total: null },
+  { unit: null, total: 4500 },
+])('parse, follow-up, local save, create and partial edits preserve both caps: $unit / $total', async ({ unit, total }) => {
+  parseResult.slots[0].hard = { ...parseResult.slots[0].hard, max_price: unit, qty: 2 }
+  parseResult.max_total = total
+  const draft = { ...makeDraft(), raw_request: 'two black tees', ...(await api.sendAgentMessage('two black tees', makeDraft())).patch }
+  expect(draft).toMatchObject({ unit_max_price: unit, hard: { max_price: total, qty: 2 } })
+  await api.sendAgentMessage('keep those limits', draft)
+  const followUp = fetch.mock.calls.filter(([url]) => url === '/api/intents/parse').at(-1)
+  expect(JSON.parse(followUp[1].body).current).toMatchObject({ slots: [{ hard: { max_price: unit, qty: 2 } }], max_total: total })
+  await api.saveAgentDraft(draft, [])
+  const saved = (await api.getAgentSetup()).draft
+  expect(saved).toMatchObject({ unit_max_price: unit, hard: { max_price: total } })
+  const created = await api.createAuthorization(saved)
+  expect(patched).toMatchObject({ slots: [{ hard: { max_price: unit, qty: 2 } }], max_total: total })
+  expect(patched).not.toHaveProperty('unit_max_price')
+  expect(created).toMatchObject({ unit_max_price: unit, hard: { max_price: total } })
+  await api.updateAuthorization('int_core', { soft: [{ id: 's1', text: 'cotton' }] })
+  expect(patched).toMatchObject({ slots: [{ hard: { max_price: unit, qty: 2 } }], max_total: total })
+  await api.updateAuthorization('int_core', { hard: { ...created.hard, qty: 3 } })
+  expect(patched).toMatchObject({ slots: [{ hard: { max_price: unit, qty: 3 } }], max_total: total })
+})
+
+test('editing either cap does not overwrite the other, and null explicitly clears only its cap', async () => {
+  mandate.slots[0].hard.max_price = 2500
+  await api.updateAuthorization('int_core', { unit_max_price: 2000 })
+  expect(patched).toMatchObject({ slots: [{ hard: { max_price: 2000 } }], max_total: 6000 })
+  const current = await api.getAuthorization('int_core')
+  await api.updateAuthorization('int_core', { hard: { ...current.hard, max_price: null } })
+  expect(patched).toMatchObject({ slots: [{ hard: { max_price: 2000 } }], max_total: null })
+  await api.updateAuthorization('int_core', { unit_max_price: null })
+  expect(patched).toMatchObject({ slots: [{ hard: { max_price: null } }], max_total: null })
+})
+
+test.each([0, -1, 1.5, '2500'])('local save rejects an invalid per-item cap %s', async (unit_max_price) => {
+  await expect(api.saveAgentDraft({ ...makeDraft(), raw_request: 'black tee', unit_max_price }, [])).rejects.toThrow('per-item price cap')
 })
 
 test('Core orders render bought snapshots without catalog lookups or mock product/variant fields', async () => {
