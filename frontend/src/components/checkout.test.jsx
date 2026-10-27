@@ -37,13 +37,15 @@ test('a genuine judge quote keeps its text and source visible', () => {
   expect(html).not.toContain('No quote available.')
 })
 
-test('signing summary and draft distinguish per-item cap from total budget for multiple units', () => {
+test('the form hides unit-price controls while the signed summary retains explicit independent caps', () => {
   const value = mandate()
   const summary = renderToStaticMarkup(<AuthorizationSummary authorization={value} />)
   expect(summary).toMatch(/Per-item price cap[\s\S]*25\.00/)
   expect(summary).toMatch(/Total budget[\s\S]*45\.00/)
   const fields = renderToStaticMarkup(<BudgetFields draft={value} onChange={() => {}} />)
-  expect(fields).toContain('value="25"')
+  expect(fields).not.toContain('value="25"')
+  expect(fields).not.toContain('Advanced:')
+  expect(fields).not.toContain('Per-item price cap (SGD)')
   expect(fields).toContain('value="45"')
   const unitOnly = renderToStaticMarkup(<AuthorizationSummary authorization={{ ...value, hard: { ...value.hard, max_price: null } }} />)
   expect(unitOnly).toMatch(/Total budget<\/dt><dd>No limit/)

@@ -33,13 +33,14 @@ export function parseRequirements(message, draft) {
   if (unknown || (!category && !colors.length && !size && !budget && !features.length)) soft.push(message.trim())
   return { raw_request: message.trim(), hard, soft: [...new Set(soft)].map((text, index) => ({ id: `s${index + 1}`, text })) }
 }
-export function validateRequirements({ hard, soft, raw_request, mode, seller_allowlist, unit_max_price }) {
-  if (!raw_request?.trim()) throw new Error('Describe what you want to buy.')
+export function validateRequirements({ hard, soft, raw_request, mode, seller_allowlist, unit_max_price }, { allowIncomplete = false } = {}) {
+  if (!allowIncomplete && !raw_request?.trim()) throw new Error('Describe what you want to buy.')
   if (!hard || ![null, ...categories].includes(hard.category)) throw new Error('Choose a valid clothing category.')
   if (hard.qty !== null && (!Number.isSafeInteger(hard.qty) || hard.qty < 1 || hard.qty > 99)) throw new Error('Quantity must be a whole number between 1 and 99.')
+  if (!allowIncomplete && hard.qty === null) throw new Error('Choose a quantity before creating an authorization.')
   if (hard.max_price !== null && (!Number.isSafeInteger(hard.max_price) || hard.max_price <= 0)) throw new Error('Enter a positive total budget in integer cents.')
   if (unit_max_price != null && (!Number.isSafeInteger(unit_max_price) || unit_max_price <= 0)) throw new Error('Enter a positive per-item price cap in integer cents.')
-  if (hard.color !== null && (!Array.isArray(hard.color) || !hard.color.length || hard.color.some((value) => typeof value !== 'string' || !value.trim()))) throw new Error('Choose at least one valid color, or allow any color.')
+  if (hard.color !== null && (!Array.isArray(hard.color) || (!allowIncomplete && !hard.color.length) || hard.color.some((value) => typeof value !== 'string' || !value.trim()))) throw new Error('Choose at least one valid color, or allow any color.')
   if (hard.size !== null && !['XS', 'S', 'M', 'L', 'XL'].includes(hard.size)) throw new Error('Choose size XS, S, M, L or XL.')
   if (!['autonomous', 'confirm'].includes(mode)) throw new Error('Choose a valid buying mode.')
   if (seller_allowlist !== null && (!Array.isArray(seller_allowlist) || !seller_allowlist.length || new Set(seller_allowlist).size !== seller_allowlist.length || seller_allowlist.some((value) => typeof value !== 'string' || !value.trim() || value !== value.trim()))) throw new Error('Choose one or more valid stores, or allow any store.')
@@ -52,6 +53,7 @@ export function checkIntent(mandate, product, variant, cart_hash) {
     ['max_price', variant.price * (hard.qty ?? 1), hard.max_price], ['qty', variant.stock, hard.qty],
   ].map(([field, actual, expected]) => ({ constraint: `hard.${field}`, result: expected === null || (field === 'max_price' ? actual <= expected : field === 'qty' ? actual >= expected : field === 'color' ? expected.includes(actual) : actual === expected) ? 'pass' : 'fail', actor: 'rule_engine', evidence: { field: field === 'max_price' ? 'cart.total' : field === 'qty' ? 'variant.stock' : field === 'category' ? 'product.category' : `variant.${field}`, value: actual } }))
   if (mandate.seller_allowlist !== null) checks.push({ constraint: 'seller_allowlist', result: mandate.seller_allowlist.includes(product.seller_id) ? 'pass' : 'fail', actor: 'rule_engine', evidence: { field: 'product.seller_id', value: product.seller_id } })
+  if (mandate.unit_max_price != null) checks.push({ constraint: 'unit_max_price', result: variant.price <= mandate.unit_max_price ? 'pass' : 'fail', actor: 'rule_engine', evidence: { field: 'variant.price', value: variant.price } })
   const text = product.detail_desc
   for (const soft of mandate.soft) {
     const requirement = soft.text.toLowerCase()

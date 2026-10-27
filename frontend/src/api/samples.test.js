@@ -1,3 +1,4 @@
+import { readyPurchase } from '../test/purchases'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { canonicalHash, signedMandate } from '../lib/canonical'
 
@@ -48,7 +49,7 @@ test('preparing samples again is idempotent, reuses history and archives duplica
 
 test('sample setup does not hide active permissions or another user’s records', async () => {
   const { draft } = await api.getAgentSetup('prd_0108775', 'var_0108775015_M')
-  const own = await api.createAuthorization(draft)
+  const own = await api.createAuthorization(readyPurchase(draft))
   await expect(api.prepareAuthorizationSamples()).rejects.toThrow('active authorizations')
   await api.signIn({ user_id: 'usr_02' })
   await api.prepareAuthorizationSamples()

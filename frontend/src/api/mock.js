@@ -1,7 +1,9 @@
 import { request, newId, addEvent, transition, transfer, balance } from './store'
 import { categories } from '../mocks/products'
 import { makeDraft, welcomeMessage } from '../mocks/agent'
-import { parseRequirements, validateRequirements, checkIntent, updatedRequest } from './requirements'
+import { validateRequirements, checkIntent } from './requirements'
+import { normalizeBrief, requireReadyBrief } from '../lib/brief'
+import { collectDemoMessage } from './mock-collection'
 import { isoTime, validateExpiry, expiryFromInput, singaporeDate } from '../lib/authorization'
 import { AUTHORIZATION_STATUS as A, AGENT_MODE as M, TERMINAL_STATES } from '../lib/status'
 import { canonicalHash, signedMandate } from '../lib/canonical'
@@ -82,16 +84,16 @@ export const getAgentSetup = (productId, variantId) => request((state) => {
   if (original && (!variant || variant.stock <= 0)) throw new Error('This starting variant is out of stock. Choose another product.')
   const product = original ? { ...original, variants: [variant] } : null
   const saved = state.agentDraft && state.user && state.agentDraft.user_id === state.user.user_id &&
-    (state.agentDraft.draft.referenceProductId ?? null) === (productId || null) &&
-    (state.agentDraft.draft.referenceVariantId ?? null) === (variant?.variant_id ?? null) ? state.agentDraft : null
-  return { draft: saved ? { ...saved.draft, hard: { ...saved.draft.hard, color: colorSet(saved.draft.hard.color) } } : makeDraft(product), messages: saved?.messages,
+    (state.agentDraft.draft.startingProductId ?? state.agentDraft.draft.referenceProductId ?? null) === (productId || null) &&
+    (state.agentDraft.draft.startingVariantId ?? state.agentDraft.draft.referenceVariantId ?? null) === (variant?.variant_id ?? null) ? state.agentDraft : null
+  return { draft: saved ? normalizeBrief(saved.draft) : makeDraft(product), messages: saved?.messages, sizes: ['XS', 'S', 'M', 'L', 'XL'],
     product: product ? publicProduct(state, product) : null, message: welcomeMessage, categories, sellers: state.sellers,
     colors: [...new Set(state.products.flatMap((item) => item.variants.map((entry) => entry.color)))].sort() }
 }, { readOnly: true })
 export const saveAgentDraft = (draft, messages) => request((state) => {
   const user = requireUser(state)
   draft = { ...draft, hard: { ...draft.hard, color: colorSet(draft.hard.color) } }
-  validateRequirements(draft)
+  validateRequirements(draft, { allowIncomplete: true })
   validateColors(state, draft.hard)
   validateExpiry(draft.expires_at)
   if (draft.seller_allowlist !== null) for (const sellerId of draft.seller_allowlist) find(state.sellers, 'seller_id', sellerId, 'Store')
@@ -100,12 +102,13 @@ export const saveAgentDraft = (draft, messages) => request((state) => {
     if (draft.referenceVariantId) find(product.variants, 'variant_id', draft.referenceVariantId, 'Variant')
   } else if (draft.referenceVariantId) throw new Error('Choose a product for this variant.')
   if (!Array.isArray(messages) || messages.some((entry) => !['agent', 'user'].includes(entry.role) || typeof entry.text !== 'string')) throw new Error('Invalid conversation.')
-  state.agentDraft = { user_id: user.user_id, draft: structuredClone(draft), messages: structuredClone(messages) }
+  state.agentDraft = { user_id: user.user_id, draft: normalizeBrief(draft), messages: structuredClone(messages) }
   return true
 })
-export const sendAgentMessage = (message, draft) => request(() => {
+export const clearAgentDraft = () => request((state) => { if (state.agentDraft?.user_id === requireUser(state).user_id) state.agentDraft = null })
+export const sendAgentMessage = (message, draft) => request((state) => {
   if (!message.trim()) throw new Error('Write a request first.')
-  return { patch: { ...parseRequirements(message, draft), raw_request: updatedRequest(draft.raw_request, message) }, reply: 'I’ve separated your structured limits from the requirements that need evidence. Review both before signing. This is a simulated parser.' }
+  return collectDemoMessage(message, draft, { categories, sizes: ['XS', 'S', 'M', 'L', 'XL'], colors: [...new Set(state.products.flatMap((product) => product.variants.map((variant) => variant.color)))] })
 })
 
 function requirePasskey(state) {
@@ -134,7 +137,7 @@ function isWatching(mandate) {
   return mandate.status === A.APPROVED && !isExpired(mandate) && ['no_match', 'blocked'].includes(mandate.latest_run?.outcome)
 }
 function publicAuthorization(state, mandate) {
-  return { ...mandate, expired: isExpired(mandate), watching: isWatching(mandate), seller_details: state.sellers, color_options: [...new Set(state.products.flatMap((product) => product.variants.map((variant) => variant.color)))].sort(), can_revoke: !isExpired(mandate) && !TERMINAL_STATES.includes(mandate.status) && (mandate.status !== A.FULFILLING || !state.orders.find((order) => order.order_id === mandate.order_id)?.shipped_at) }
+  return { ...mandate, expired: isExpired(mandate), watching: isWatching(mandate), seller_details: state.sellers, category_options: categories, size_options: ['XS', 'S', 'M', 'L', 'XL'], color_options: [...new Set(state.products.flatMap((product) => product.variants.map((variant) => variant.color)))].sort(), can_revoke: !isExpired(mandate) && !TERMINAL_STATES.includes(mandate.status) && (mandate.status !== A.FULFILLING || !state.orders.find((order) => order.order_id === mandate.order_id)?.shipped_at) }
 }
 function validateColors(state, hard) {
   const colors = new Set(state.products.flatMap((product) => product.variants.map((variant) => variant.color)))
@@ -148,11 +151,12 @@ export const createAuthorization = (draft) => request((state) => {
   const user = requireUser(state)
   draft = { ...draft, hard: { ...draft.hard, color: colorSet(draft.hard.color) } }
   validateRequirements(draft)
+  const summary = requireReadyBrief(draft)
   validateColors(state, draft.hard)
   validateStores(state, draft.seller_allowlist)
   validateExpiry(draft.expires_at)
   const created_at = isoTime()
-  const mandate = { intent_id: newId('int'), user_id: user.user_id, raw_request: draft.raw_request.trim(),
+  const mandate = { intent_id: newId('int'), user_id: user.user_id, raw_request: summary, unit_max_price: draft.unit_max_price ?? null,
     mode: draft.mode, hard: structuredClone(draft.hard), soft: structuredClone(draft.soft), seller_allowlist: draft.seller_allowlist === null ? null : [...draft.seller_allowlist].sort(),
     expires_at: draft.expires_at, status: A.DRAFT, signature: null, checkout_hash: null, created_at,
     log: [], run_events: [], latest_cart: null, verdict: null, order_id: null, approval_record: null }
@@ -172,7 +176,7 @@ export const getAuthorizations = () => request((state) => state.user ? state.aut
 export const updateAuthorization = (id, changes) => request((state) => {
   const mandate = mandateFor(state, id)
   requireStage(mandate, A.DRAFT)
-  if (Object.keys(changes).some((key) => !['hard', 'soft', 'seller_allowlist', 'expires_at'].includes(key))) throw new Error('Only requirements, allowed stores and expiry can be edited before registration.')
+  if (Object.keys(changes).some((key) => !['hard', 'soft', 'unit_max_price', 'seller_allowlist', 'expires_at'].includes(key))) throw new Error('Only requirements, allowed stores and expiry can be edited before registration.')
   if (changes.hard) changes = { ...changes, hard: { ...changes.hard, color: colorSet(changes.hard.color) } }
   validateRequirements({ ...mandate, ...changes, hard: { ...(changes.hard || mandate.hard), color: colorSet((changes.hard || mandate.hard).color) } })
   validateColors(state, changes.hard || mandate.hard)
@@ -186,6 +190,7 @@ export const registerAuthorization = (id) => request(async (state) => {
   const mandate = mandateFor(state, id)
   requireStage(mandate, A.DRAFT)
   validateExpiry(mandate.expires_at)
+  if (mandate.hard.max_price === null && mandate.unit_max_price == null) throw new Error('Set a spending limit before confirming the brief.')
   const challenge = await canonicalHash(signedMandate(mandate))
   mandate.registered_hash = challenge
   transition(mandate, A.REGISTERED, 'user', 'Structured brief confirmed; ready for a signing passkey.')
@@ -233,7 +238,8 @@ async function executeRun(state, id, trigger = 'user', ownerCheck = true) {
   const finish = (outcome) => { Object.assign(mandate.latest_run, { state: 'completed', outcome, ended_at: isoTime() }) }
   const { hard } = mandate
   const quantity = hard.qty ?? 1
-  const filters = { q: '', category: hard.category, color: null, size: hard.size, max_price: hard.max_price === null ? null : Math.floor(hard.max_price / quantity) }
+  const ceilings = [hard.max_price === null ? null : Math.floor(hard.max_price / quantity), mandate.unit_max_price].filter((value) => value != null)
+  const filters = { q: '', category: hard.category, color: null, size: hard.size, max_price: ceilings.length ? Math.min(...ceilings) : null }
   // Catalogue search accepts one color; perform a search for each allowed color.
   const searches = (colorSet(hard.color) || [null]).map((color, index) => {
     const query = { ...filters, color }

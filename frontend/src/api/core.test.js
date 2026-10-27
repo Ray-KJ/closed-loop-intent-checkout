@@ -1,3 +1,5 @@
+import { readyPurchase } from '../test/purchases'
+import { briefRequest, updateBriefSizes } from '../lib/brief'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { makeDraft } from '../mocks/agent'
 
@@ -6,11 +8,12 @@ const credentials = { challenge: 'AQ', rpId: 'localhost', allowCredentials: [], 
 beforeEach(async () => {
   vi.resetModules()
   vi.stubEnv('VITE_API_MODE', 'core')
+  vi.stubEnv('VITE_COLLECTION_PREVIEW', '0')
   // An obsolete local flag cannot switch Core back to the removed flat proposal.
   vi.stubEnv('VITE_CORE_INTENT_SCHEMA', 'single')
   storage = new Map()
   vi.stubGlobal('localStorage', { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: (key) => storage.delete(key) })
-  const draft = makeDraft()
+  const draft = readyPurchase(makeDraft())
   mandate = { intent_id: 'int_core', user_id: 'usr_01', raw_request: 'navy cotton joggers', mode: 'confirm', slots: [{ id: 'slot1', hard: { ...draft.hard, max_price: null }, soft: [] }], max_total: 6000, seller_allowlist: null, expires_at: draft.expires_at, status: 'DRAFT', expired: false, watching: false, created_at: '2026-10-19T00:00:00Z' }
   detail = { mandate, latest_cart: null, verdict: null, log: [], latest_run: null, run_events: [], order_id: null, signing_options: null, cart_approval_options: null }
   order = { order_id: 'ord_1', intent_id: 'int_core', cart_hash: 'sha256:example', amount: 4999, escrow: 'HELD', shipped_at: null, delivered_at: null, created_at: '2026-10-19T01:00:00Z', status: 'FULFILLING', mode: 'confirm', seller_id: 'sel_03', seller_name: 'Relay Clothing', items: [{ slot: 'slot1', product_id: 'prd_0525500', variant_id: 'var_0525500035_M', prod_name: 'Mike jogger', category: 'Trousers', color: 'Dark Blue', size: 'M', qty: 1, unit_price: 4999, image_url: null }] }
@@ -25,7 +28,7 @@ beforeEach(async () => {
     else if (url === '/api/catalog/products/prd_0525500') body = { product_id: 'prd_0525500', prod_name: 'Mike jogger', category: 'Trousers', detail_desc: 'Synthetic listing.', seller_id: 'sel_03', variants: [] }
     else if (url === '/api/intents' && options.method === 'POST') body = mandate
     else if (url === '/api/intents') body = [mandate]
-    else if (url === '/api/intents/parse') body = parseResult
+    else if (url === '/api/intents/parse') body = { collection: { draft: { slots: parseResult.slots, max_total: parseResult.max_total }, status: 'ready', confirmed_fields: ['max_total', ...['category', 'color', 'size', 'qty', 'max_price'].map((field) => `slot1.hard.${field}`)], missing_fields: [], reply: parseResult.reply } }
     else if (url === '/api/intents/int_core' && options.method === 'PATCH') { patched = JSON.parse(options.body); Object.assign(mandate, patched); body = mandate }
     else if (url === '/api/intents/int_core/sign') { mandate.status = 'APPROVED'; body = mandate }
     else if (url === '/api/intents/int_core/run') body = { intent_id: 'int_core', run_id: 'run_1' }
@@ -44,10 +47,10 @@ beforeEach(async () => {
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
 test('one-product UI always sends one slot and maps total budget without a unit-price limit', async () => {
-  const draft = { ...makeDraft(), raw_request: 'navy cotton joggers' }
+  const draft = readyPurchase(makeDraft())
   await api.createAuthorization(draft)
   const create = fetch.mock.calls.find(([url, options]) => url === '/api/intents' && options.method === 'POST')
-  expect(JSON.parse(create[1].body)).toEqual({ raw_request: draft.raw_request, mode: draft.mode })
+  expect(JSON.parse(create[1].body)).toEqual({ raw_request: briefRequest(draft), mode: draft.mode })
   expect(patched).toEqual({ slots: [{ id: 'slot1', hard: { ...draft.hard, max_price: null }, soft: draft.soft }], max_total: 6000, seller_allowlist: null, expires_at: draft.expires_at })
   expect(storage.has('relay.demo.v2')).toBe(false)
   expect(fetch.mock.calls.every(([, options]) => options.headers['X-Demo-User'] === 'usr_01')).toBe(true)
@@ -62,11 +65,11 @@ test('partial edits preserve untouched requirements and the stored slot id', asy
 })
 
 test('chat sends current slots and replaces the complete returned draft while retaining request context', async () => {
-  const draft = { ...makeDraft(), raw_request: 'navy cotton joggers, size M' }
+  const draft = readyPurchase(makeDraft())
   const result = await api.sendAgentMessage('black, under $40', draft)
   const request = fetch.mock.calls.find(([url]) => url === '/api/intents/parse')
   expect(JSON.parse(request[1].body).current).toMatchObject({ slots: [{ id: 'slot1' }], max_total: 6000 })
-  expect(result.patch).toMatchObject({ hard: { category: 'Trousers', color: ['Black'], max_price: 4000 }, soft: [], raw_request: 'navy cotton joggers, size M\nUpdate: black, under $40' })
+  expect(result.patch).toMatchObject({ hard: { category: 'Trousers', color: ['Black'], max_price: 4000 }, soft: [], raw_request: expect.stringContaining('Black') })
 })
 
 test.each([
@@ -175,4 +178,64 @@ test('a changed reviewed cart cannot be signed silently', async () => {
   detail.cart_approval_options = credentials
   await expect(api.approveCart('int_core', { expectedCartHash: 'sha256:reviewed', idempotencyKey: 'same-action' })).rejects.toThrow('cart changed')
   expect(fetch.mock.calls.some(([url]) => url.endsWith('/approve-cart'))).toBe(false)
+})
+
+test('legacy chat responses cannot silently restore default quantity or budget', async () => {
+  const draft = makeDraft()
+  const before = structuredClone(draft)
+  fetch.mockResolvedValueOnce(new Response(JSON.stringify(parseResult)))
+  await expect(api.sendAgentMessage('I want a dress', draft)).rejects.toThrow('not enabled requirement collection')
+  expect(draft).toEqual(before)
+  expect(storage.has('relay.demo.v2')).toBe(false)
+})
+
+test('unfinished confirmed answers and conversation survive a module reload in Core mode', async () => {
+  const { updateBrief } = await import('../lib/brief')
+  const draft = updateBrief(makeDraft(), 'max_total', 5000)
+  const messages = [{ role: 'user', text: 'light colors, $50 total' }]
+  await api.saveAgentDraft(draft, messages)
+  vi.resetModules()
+  const reloaded = await import('./index')
+  const setup = await reloaded.getAgentSetup()
+  expect(setup.draft.hard).toMatchObject({ qty: null, max_price: 5000 })
+  expect(setup.draft.collection.confirmed_fields).toEqual(['max_total'])
+  expect(setup.messages).toEqual(messages)
+  expect(storage.has('relay.demo.v2')).toBe(false)
+})
+
+test('collection mode sends null unanswered values and confirmation metadata without fabricating permissions', async () => {
+  await api.sendAgentMessage('I want light colors', makeDraft())
+  const [, call] = fetch.mock.calls.find(([url]) => url.endsWith('/intents/parse'))
+  const data = JSON.parse(call.body)
+  expect(data.current).toMatchObject({ slots: [{ hard: { qty: null, category: null, color: null, size: null, max_price: null } }], max_total: null })
+  expect(data.collection).toEqual({ confirmed_fields: [], pending_switch: false })
+})
+
+test('size alternatives are sent only to collection and block authorization creation before any write', async () => {
+  const draft = updateBriefSizes(readyPurchase(makeDraft()), ['S', 'M'])
+  await api.sendAgentMessage('keep these sizes, lower the budget', draft)
+  const [, request] = fetch.mock.calls.find(([url]) => url.endsWith('/intents/parse'))
+  const body = JSON.parse(request.body)
+  expect(body.current.slots[0].hard).toMatchObject({ size: null, size_allowlist: ['M', 'S'] })
+  expect(body.collection.confirmed_fields).toContain('slot1.hard.size_allowlist')
+  const writes = fetch.mock.calls.filter(([url, options]) => url === '/api/intents' && options.method === 'POST').length
+  await expect(api.createAuthorization(draft)).rejects.toThrow('purchasing support')
+  expect(fetch.mock.calls.filter(([url, options]) => url === '/api/intents' && options.method === 'POST')).toHaveLength(writes)
+})
+
+test('live preview allows chat but blocks Core mutations and keeps a separate saved brief', async () => {
+  vi.stubEnv('VITE_COLLECTION_PREVIEW', '1')
+  vi.resetModules()
+  const preview = await import('./index')
+  expect(preview.isCollectionPreview).toBe(true)
+  await expect(preview.createAuthorization(readyPurchase(makeDraft()))).rejects.toThrow('requirement testing only')
+  await expect(preview.addDemoFunds(5000)).rejects.toThrow('requirement testing only')
+  await expect(preview.runAuthorization('int_core')).rejects.toThrow('requirement testing only')
+  expect(fetch.mock.calls.filter(([, request]) => request.method === 'POST')).toHaveLength(0)
+  await preview.sendAgentMessage('I want a dress', makeDraft())
+  expect(fetch.mock.calls.filter(([, request]) => request.method === 'POST')).toHaveLength(1)
+  await preview.saveAgentDraft(makeDraft(), [])
+  expect(storage.has('relay.preview.brief.v1.usr_01')).toBe(true)
+  expect(storage.has('relay.core.brief.v1.usr_01')).toBe(false)
+  expect(storage.has('relay.demo.v2')).toBe(false)
 })

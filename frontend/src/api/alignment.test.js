@@ -1,3 +1,4 @@
+import { readyPurchase } from '../test/purchases'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { parseRequirements } from './requirements'
 import { makeDraft } from '../mocks/agent'
@@ -16,7 +17,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 test('multiple colors are alternatives, canonicalized on write, and the chosen variant is checked', async () => {
   await api.createPasskey()
   const { draft } = await api.getAgentSetup('prd_0108775', 'var_0108775001_M')
-  const mandate = await api.createAuthorization({ ...draft, hard: { ...draft.hard, color: ['Dark Blue', 'Black', 'Black'] } })
+  const mandate = await api.createAuthorization(readyPurchase({ ...draft, hard: { ...draft.hard, color: ['Dark Blue', 'Black', 'Black'] } }))
   expect(mandate.hard.color).toEqual(['Black', 'Dark Blue'])
   await api.registerAuthorization(mandate.intent_id)
   await api.approveAuthorization(mandate.intent_id)
@@ -34,7 +35,7 @@ test('parser expands dark colors and recognizes an explicit alternative', () => 
 
 test('empty or unknown color sets cannot overwrite a saved brief', async () => {
   const { draft } = await api.getAgentSetup('prd_0108775')
-  const mandate = await api.createAuthorization(draft)
+  const mandate = await api.createAuthorization(readyPurchase(draft))
   const before = snapshot()
   for (const color of [[], ['Unknown']]) await expect(api.updateAuthorization(mandate.intent_id, { hard: { ...draft.hard, color } })).rejects.toThrow()
   expect(snapshot()).toBe(before)
@@ -42,7 +43,7 @@ test('empty or unknown color sets cannot overwrite a saved brief', async () => {
 
 test('reading an expired mandate returns a flag without changing stored status, log, orders or funds', async () => {
   const { draft } = await api.getAgentSetup('prd_0108775')
-  const mandate = await api.createAuthorization(draft)
+  const mandate = await api.createAuthorization(readyPurchase(draft))
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse(mandate.expires_at))
   const before = snapshot()
   expect(await api.getAuthorization(mandate.intent_id)).toMatchObject({ status: 'DRAFT', expired: true })
@@ -67,7 +68,7 @@ test('expiry validates exact inclusive 1h/30d boundaries and date-only bounds ne
 
 test('registration rechecks a draft that now has less than an hour remaining', async () => {
   const { draft } = await api.getAgentSetup('prd_0108775')
-  const mandate = await api.createAuthorization(draft)
+  const mandate = await api.createAuthorization(readyPurchase(draft))
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse(mandate.expires_at) - 1800000)
   const before = snapshot()
   await expect(api.registerAuthorization(mandate.intent_id)).rejects.toThrow('expires_too_soon')

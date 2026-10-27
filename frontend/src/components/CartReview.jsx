@@ -21,6 +21,7 @@ export function CartReview({ mandate }) {
   const name = (check) => constraintName(mandate, check.constraint)
   const requirement = (check) => {
     const key = name(check)
+    if (key === 'unit_max_price') return `Unit price ≤ ${money(mandate.unit_max_price)}`
     if (key === 'max_total') return `Total ≤ ${money(mandate.hard.max_price)}`
     if (name(check) === 'seller_allowlist') return `Allowed stores: ${allowedStoreNames(mandate.seller_allowlist, mandate.seller_details)}`
     if (name(check).startsWith('soft.')) return mandate.soft.find((item) => item.id === name(check).slice(5))?.text

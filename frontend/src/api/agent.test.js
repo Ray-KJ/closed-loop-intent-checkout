@@ -1,3 +1,4 @@
+import { readyPurchase } from '../test/purchases'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { canonicalHash } from '../lib/canonical'
 import { checkIntent } from './requirements'
@@ -20,7 +21,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 async function authorize({ mode = 'autonomous', product = 'prd_0108775', variant = 'var_0108775015_M', changes = {} } = {}) {
   await api.createPasskey()
   const { draft } = await api.getAgentSetup(product, variant)
-  const mandate = await api.createAuthorization({ ...draft, mode, ...changes })
+  const mandate = await api.createAuthorization(readyPurchase({ ...draft, mode, ...changes }))
   await api.registerAuthorization(mandate.intent_id)
   return api.approveAuthorization(mandate.intent_id)
 }
@@ -193,4 +194,12 @@ test('fixture judge returns exact quotes, ambiguous blend exceptions and overall
   expect(verdict.overall).toBe('fail')
   expect(verdict.constraints.filter((item) => item.actor === 'llm_judge').map((item) => item.result)).toEqual(['exception', 'fail', 'exception'])
   expect(verdict.constraints.find((item) => item.constraint === 'soft.s2').evidence.quote).toBe('Slim fit')
+})
+
+test('per-item caps stay signed independently and cannot be loosened after authorization', async () => {
+  const mandate = await authorize({ mode: 'confirm', changes: { unit_max_price: 6000 } })
+  await api.runAuthorization(mandate.intent_id)
+  await request((state) => { state.authorizations[0].unit_max_price = 7000 })
+  await expect(api.approveCart(mandate.intent_id)).rejects.toThrow('Signed authorization content changed')
+  expect(wallet()).toBe(20000)
 })
