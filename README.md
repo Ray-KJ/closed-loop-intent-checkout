@@ -167,7 +167,7 @@ Core internally, and Core reaches the independent LLM service and database.
 |---|---|---|
 | Frontend | http://localhost:5173 | Compose defaults to Core mode; optional browser-local demo; `/api/*` proxy |
 | Core | Internal `core:8000`; browser `/api/health` | Catalog, passkeys, mandates, run/events, wallet, orders and demo controls |
-| LLM | Internal `llm:8001` | Groq-backed `/parse`; `/judge` and `/agent/step` still return 501 |
+| LLM | Internal `llm:8001` | Groq-backed `/parse` and `/judge`; `/agent/step` still returns 501 |
 | Database | Internal `db:5432` | PostgreSQL 16 / pgvector; Core migrations create business tables |
 
 `make down` retains database and dependency volumes. Fresh volumes run

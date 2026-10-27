@@ -15,12 +15,12 @@ def test_health_distinguishes_liveness_from_model_readiness():
             "model": "not_configured",
             "provider": "groq",
             "provider_configured": False,
-            "capabilities": ["parse"],
+            "capabilities": ["parse", "judge"],
         }
 
 
 @pytest.mark.parametrize("api_key", ["", "test-only-key"])
-@pytest.mark.parametrize("path", ["/agent/step", "/judge"])
+@pytest.mark.parametrize("path", ["/agent/step"])
 def test_unimplemented_model_calls_fail_explicitly(path, api_key):
     with TestClient(create_app(GroqSettings(api_key=api_key))) as client:
         response = client.post(path, json={})
@@ -39,5 +39,5 @@ def test_health_does_not_call_provider_or_claim_business_routes_are_ready(monkey
     health = route.endpoint()
     assert health["model"] == "test-model"
     assert health["provider_configured"] is True
-    assert health["capabilities"] == ["parse"]
+    assert health["capabilities"] == ["parse", "judge"]
     assert "test-only-key" not in str(health)
