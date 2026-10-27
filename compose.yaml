@@ -45,6 +45,8 @@ services:
     build: ./llm
     working_dir: /workspace/llm
     command: ["uv", "run", "--frozen", "uvicorn", "llm_service.app:app", "--reload", "--host", "0.0.0.0", "--port", "8001"]
+    env_file:
+      - ./llm/.env
     environment:
       UV_OFFLINE: "1"
     volumes:

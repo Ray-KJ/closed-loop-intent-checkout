@@ -23,7 +23,13 @@ with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=3) as connectio
 print("Core: database reachable; pgvector installed")
 
 llm_url = os.environ["LLM_SERVICE_URL"]
-assert json.loads(get(llm_url + "/health"))["model"] == "not_configured"
+llm_health = json.loads(get(llm_url + "/health"))
+assert llm_health["status"] == "ok" and llm_health["service"] == "llm"
+assert isinstance(llm_health["provider_configured"], bool)
+assert llm_health["capabilities"] == []  # Provider transport is not a business endpoint.
+assert isinstance(llm_health["model"], str) and llm_health["model"]
+if not llm_health["provider_configured"]:
+    assert llm_health["model"] == "not_configured"
 for path in ("/parse", "/agent/step", "/judge"):
     try:
         urlopen(Request(
@@ -32,8 +38,8 @@ for path in ("/parse", "/agent/step", "/judge"):
     except HTTPError as error:
         assert error.code == 501
     else:
-        raise AssertionError(f"Unconfigured LLM must not report success at {path}")
-print("LLM: live scaffold; model operations explicitly unavailable")
+        raise AssertionError(f"Unimplemented LLM operation must not report success at {path}")
+print("LLM: live; provider configuration readable; business operations still unavailable")
 
 assert b'id="root"' in get("http://frontend:5173")
 assert json.loads(get("http://frontend:5173/api/health"))["database"] == "reachable"

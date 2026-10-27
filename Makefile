@@ -4,7 +4,8 @@ SETUP_CHECK = $(COMPOSE) run --build --rm --no-deps -v "$(CURDIR)/scripts:/check
 
 .PHONY: help env setup up down logs status db-up db-down frontend core llm \
         check setup-check frontend-check core-check llm-check smoke db-password \
-        native-up native-core native-down migrate local-frontend-setup local-frontend-check
+        native-up native-core native-down migrate local-frontend-setup local-frontend-check \
+        llm-provider-check
 
 help:
 	@echo "make up      Build and start Frontend, Core, LLM and PostgreSQL"
@@ -80,6 +81,10 @@ core-check: env
 
 llm-check: env
 	$(COMPOSE) run --build --rm --no-deps llm sh -c 'uv sync --locked && uv run --frozen ruff check . && uv run --frozen pytest'
+
+# Explicit live Groq request; kept out of make check and health checks.
+llm-provider-check: env
+	$(COMPOSE) run --build --rm --no-deps llm uv run --frozen python -m llm_service.check_provider
 
 smoke:
 	$(COMPOSE) exec -T core uv run --frozen python - < scripts/smoke.py

@@ -23,6 +23,9 @@ The Docker frontend runs in Core mode by default; `VITE_API_MODE=demo` in the ro
 `make migrate` applies the Core owner's versioned migrations to the development DB;
 it is explicit, so ordinary starts do not change an existing database schema.
 LLM model routes remain scaffolds; starting the stack does not implement shopping.
+The LLM container alone reads `llm/.env` for Groq configuration. See the
+[LLM guide](../llm/README.md) for `make llm-provider-check`, an explicit live
+connection test. Regular checks and startup never call Groq or consume its quota.
 
 `make env` (also run by startup/check targets) creates missing environment files.
 It generates a 32-byte random hex password in root `.env`, fills an empty native
