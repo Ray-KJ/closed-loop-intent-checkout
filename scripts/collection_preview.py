@@ -9,8 +9,6 @@ from collections.abc import Callable
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException
-from pydantic import Field, ValidationError
-
 from llm_service.schemas import (
     CatalogOptions,
     CollectionDraft,
@@ -18,6 +16,7 @@ from llm_service.schemas import (
     CollectRequest,
     StrictModel,
 )
+from pydantic import Field, ValidationError
 
 
 class CollectionContext(StrictModel):
