@@ -1,15 +1,17 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
-import { getAgentSetup, sendAgentMessage, saveAgentDraft, createAuthorization, isCoreMode } from '../api'
+import { getAgentSetup, sendAgentMessage, saveAgentDraft, clearAgentDraft, createAuthorization, isCoreMode, isCollectionPreview } from '../api'
 import { useAction, useResource } from '../hooks/useResource'
 import { Button, Card, FormField, InfoCallout, PageIntro, AsyncState, ActionError } from '../components/ui'
 import { ProductVisual } from '../components/ProductVisual'
 import { Icon } from '../components/Icon'
-import { AGENT_MODE } from '../lib/status'
-import { expiryInputValue, expiryFromInput, expiryDateBounds } from '../lib/authorization'
+import { expiryInputValue, expiryFromInput, expiryDateBounds, validateExpiry } from '../lib/authorization'
+import { briefReadiness, briefSummary, hasSizePreview, isConfirmed, missingLabel, normalizeBrief, resolvePurchaseSwitch, sizeChoices, updateBrief, updateBriefSizes } from '../lib/brief'
+import { makeDraft, welcomeMessage } from '../mocks/agent'
 import { ColorAllowlist } from '../components/ColorAllowlist'
 import { StoreAllowlist } from '../components/StoreAllowlist'
 import { BudgetFields } from '../components/BudgetFields'
+import { SizeAllowlist } from '../components/SizeAllowlist'
 
 export default function AgentPage() {
   const [params] = useSearchParams()
@@ -17,12 +19,12 @@ export default function AgentPage() {
   const variantId = params.get('variant')
   const loader = useCallback(() => getAgentSetup(productId, variantId), [productId, variantId])
   const resource = useResource(loader)
-  return <><PageIntro eyebrow="BUY WITH AGENT" title="A good purchase starts with a clear brief.">Describe the clothing you need. Review the requirements, then sign your authorization.</PageIntro>
+  return <><PageIntro eyebrow="BUY WITH AGENT" title="A good purchase starts with a clear brief.">Tell us what you need, or fill in the form. Check your choices before signing permission to shop.</PageIntro>
     <AsyncState resource={resource}>{resource.data && <AgentWorkspace key={`${productId || 'new'}-${variantId || ''}`} setup={resource.data} />}</AsyncState>
   </>
 }
-function AgentWorkspace({ setup }) {
-  const [draft, setDraft] = useState(setup.draft)
+export function AgentWorkspace({ setup }) {
+  const [draft, setDraft] = useState(() => normalizeBrief(setup.draft))
   const [messages, setMessages] = useState(setup.messages || [{ role: 'agent', text: setup.message }])
   const [message, setMessage] = useState('')
   const [condition, setCondition] = useState('')
@@ -32,60 +34,90 @@ function AgentWorkspace({ setup }) {
   const action = useAction()
   const [saved, setSaved] = useState(false)
   const navigate = useNavigate()
-  const update = (key, value) => { setSaved(false); setDraft((current) => ({ ...current, [key]: value })) }
-  const updateHard = (key, value) => { setSaved(false); setDraft((current) => ({ ...current, hard: { ...current.hard, [key]: value } })) }
-  const updateExpiry = (event) => { setExpiryLocal(event.currentTarget.value); setSaved(false) }
+  const chatLog = useRef(null)
+  useEffect(() => { if (chatLog.current) chatLog.current.scrollTop = chatLog.current.scrollHeight }, [messages])
+  const busy = chat.pending || action.pending
+  const readiness = briefReadiness(draft, setup)
+  const summary = briefSummary(draft)
+  let expiryError = ''
+  try { validateExpiry(expiryFromInput(expiryLocal)) } catch (error) { expiryError = error.message }
+  const update = (next) => { setSaved(false); action.clearError(); chat.clearError(); setDraft(next) }
+  const edit = (field, value, confirmed = true) => update(updateBrief(draft, field, value, { confirmed }))
+  const sizePreview = hasSizePreview(draft)
+  function confirmSuggestions() {
+    let next = draft
+    for (const field of ['category', 'color', 'size']) if (draft.hard[field] !== null) next = updateBrief(next, field, draft.hard[field])
+    update({ ...next, needs_reconfirmation: false })
+  }
   async function send(event) {
     event.preventDefault()
     const text = message.trim()
-    if (!text) return
+    if (!text || busy) return
     const response = await chat.run(() => sendAgentMessage(text, draft))
     if (response) {
       setMessages((current) => [...current, { role: 'user', text }, { role: 'agent', text: response.reply }])
       setDraft((current) => ({ ...current, ...response.patch }))
-      setMessage('')
-      setSaved(false)
+      setMessage(''); setSaved(false)
     }
+  }
+  function onMessageKeyDown(event) {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    event.preventDefault()
+    if (!event.repeat) event.currentTarget.form?.requestSubmit()
   }
   async function save(event) {
     event.preventDefault()
-    const result = await action.run(() => saveAgentDraft({ ...draft, expires_at: expiryFromInput(expiryLocal) }, messages))
+    const result = await action.run(() => saveAgentDraft({ ...draft, raw_request: summary, expires_at: expiryFromInput(expiryLocal) }, messages))
     if (result) setSaved(true)
   }
   async function review() {
-    const mandate = await action.run(() => createAuthorization({ ...draft, expires_at: expiryFromInput(expiryLocal) }))
+    if (isCollectionPreview || !readiness.ready || expiryError || busy) return
+    const mandate = await action.run(() => createAuthorization({ ...draft, raw_request: summary, expires_at: expiryFromInput(expiryLocal) }))
     if (mandate) navigate(`/approve/${mandate.intent_id}`)
   }
+  async function reset() {
+    const result = await action.run(async () => { await clearAgentDraft(); return true })
+    if (!result) return
+    const next = makeDraft()
+    setDraft(next); setMessages([{ role: 'agent', text: welcomeMessage }]); setMessage(''); setCondition('')
+    setExpiryLocal(expiryInputValue(next.expires_at)); setSaved(false); chat.clearError()
+    navigate('/agent', { replace: true })
+  }
   return <div className="agent-layout">
-    <Card className="chat-panel"><div className="chat-heading"><span className="agent-avatar"><Icon name="spark" size={22} /></span><div><h2>Your buying agent</h2><p><span className="online-dot" />{isCoreMode ? 'Connected to Core' : 'Demo parser · No live AI connection'}</p></div></div>
-      {setup.product && <div className="chat-product"><ProductVisual product={setup.product} small /><div><small className="muted">STARTING POINT</small><strong>{setup.product.prod_name}</strong><span>Sold by {setup.product.seller_name}</span><span>Review the requirements before signing.</span></div></div>}
-      <div className="chat-messages" role="log" aria-label="Conversation" aria-live="polite">{messages.map((entry, index) => <div key={index} className={`message message-${entry.role}`}><span>{entry.role === 'agent' ? 'RELAY AGENT' : 'YOU'}</span><p>{entry.text}</p></div>)}</div>
-      <form className="chat-compose" onSubmit={send}><FormField label="Describe your purchase" as="textarea" rows={3} placeholder="Navy cotton joggers, size M, under SGD 60, relaxed fit…" value={message} onChange={(event) => setMessage(event.target.value)} disabled={chat.pending} />
-        <div className="row-between"><span className="small muted">Your agent suggests. You set the requirements.</span><Button type="submit" disabled={chat.pending || !message.trim()} aria-label="Send message"><Icon name="arrow" /></Button></div><ActionError error={chat.error} />
+    <Card className="chat-panel"><div className="chat-heading"><span className="agent-avatar"><Icon name="spark" size={22} /></span><div><h2>Your buying agent</h2><p><span className="online-dot" />{isCollectionPreview ? 'Live model · test mode' : isCoreMode ? 'Connected to Core' : 'Local demo · Simulated parser'}</p></div></div>
+      {isCollectionPreview && <div className="chat-preview-note"><InfoCallout title="Live LLM test">Chat uses the real model and current catalog options. You can test requirements and save a separate preview brief. Purchasing and signing are disabled.</InfoCallout></div>}
+      {setup.product && draft.referenceProductId === setup.product.product_id && <div className="chat-product"><ProductVisual product={setup.product} small /><div><small className="muted">OPTIONAL STARTING POINT</small><strong>{setup.product.prod_name}</strong><span>Sold by {setup.product.seller_name}</span><span>Confirm suggested options below. Listing prices do not set your budget.</span></div></div>}
+      <div className="chat-messages" ref={chatLog} role="log" aria-label="Conversation" aria-live="polite">{messages.map((entry, index) => <div key={index} className={`message message-${entry.role}`}><span>{entry.role === 'agent' ? 'RELAY AGENT' : 'YOU'}</span><p>{entry.text}</p></div>)}</div>
+      <form className="chat-compose" onSubmit={send}><FormField label="Describe your purchase" as="textarea" rows={3} placeholder="For example, light-colored joggers…" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={onMessageKeyDown} disabled={busy} />
+        <div className="row-between"><span className="small muted">Enter to send · Shift + Enter for a new line.</span><Button type="submit" disabled={busy || !message.trim()} aria-label="Send message"><Icon name="arrow" /></Button></div><ActionError error={chat.error} />
       </form>
     </Card>
-    <Card className="authorization-draft"><div className="card-heading"><div><p className="eyebrow">YOUR PERMISSION, IN WRITING</p><h2>Authorization draft</h2></div><span className="draft-label">Draft</span></div>
+    <Card className="authorization-draft"><div className="card-heading"><div><p className="eyebrow">YOUR PERMISSION, IN WRITING</p><h2>Purchase brief</h2></div><Button variant="outline" onClick={reset} disabled={busy}>New brief</Button></div>
       <form className="stack" onSubmit={save}>
-        <FormField label="Your request" as="textarea" rows={2} required maxLength={500} value={draft.raw_request} onChange={(event) => update('raw_request', event.target.value)} hint="Describe the purchase, then review the structured requirements below." />
-        <div className="form-grid"><FormField label="Category" as="select" value={draft.hard.category || ''} onChange={(event) => updateHard('category', event.target.value || null)}><option value="">Any clothing category</option>{setup.categories.map((category) => <option key={category}>{category}</option>)}</FormField>
-          <FormField label="Quantity" type="number" min="1" max="99" step="1" required value={draft.hard.qty || ''} onChange={(event) => updateHard('qty', Number(event.target.value))} /></div>
-        <ColorAllowlist colors={setup.colors} value={draft.hard.color} onChange={(value) => updateHard('color', value)} disabled={action.pending || chat.pending} />
-        <FormField label="Size" as="select" value={draft.hard.size || ''} onChange={(event) => updateHard('size', event.target.value || null)} hint="Choose a size directly."><option value="">Any size</option>{['XS', 'S', 'M', 'L', 'XL'].map((size) => <option key={size}>{size}</option>)}</FormField>
-        <BudgetFields draft={draft} onChange={(value) => { setSaved(false); setDraft(value) }} disabled={action.pending || chat.pending} />
-        <div><h3 className="field-label">Requirements needing evidence</h3><ul className="editable-conditions">{draft.soft.map((item) => <li key={item.id}><Icon name="shield" size={15} /><span>{item.text}</span><button type="button" className="icon-button" aria-label={`Remove requirement: ${item.text}`} onClick={() => update('soft', draft.soft.filter((entry) => entry.id !== item.id))}><Icon name="close" size={16} /></button></li>)}</ul>
-          {!draft.soft.length && <p className="small muted">Add material or fit requirements if needed.</p>}
-          <div className="add-condition"><FormField label="Add a text requirement" placeholder="For example, cotton or relaxed fit" value={condition} onChange={(event) => setCondition(event.target.value)} /><Button variant="outline" aria-label="Add requirement" disabled={!condition.trim()} onClick={() => { update('soft', [...draft.soft, { id: `s_${crypto.randomUUID().slice(0, 8)}`, text: condition.trim() }]); setCondition('') }}><Icon name="plus" /></Button></div>
-        </div>
-        <StoreAllowlist sellers={setup.sellers} value={draft.seller_allowlist} onChange={(value) => update('seller_allowlist', value)} disabled={action.pending} />
-        <FormField label="Authorization expiry date" type="date" required value={expiryLocal} min={expiryBounds.min} max={expiryBounds.max} onInput={updateExpiry} onChange={updateExpiry} hint="Valid through the selected Singapore date; expiry must be 1 hour to 30 days from now." />
-        <fieldset className="mode-fieldset"><legend>How should your agent buy?</legend>
-          <label className={`mode-option ${draft.mode === AGENT_MODE.AUTO ? 'selected' : ''}`}><input type="radio" name="mode" checked={draft.mode === AGENT_MODE.AUTO} onChange={() => update('mode', AGENT_MODE.AUTO)} /><span><strong>Buy automatically</strong><small>Checkout only when every requirement passes.</small></span></label>
-          <label className={`mode-option ${draft.mode === AGENT_MODE.CONFIRM ? 'selected' : ''}`}><input type="radio" name="mode" checked={draft.mode === AGENT_MODE.CONFIRM} onChange={() => update('mode', AGENT_MODE.CONFIRM)} /><span><strong>Confirm before paying</strong><small>Inspect the selected cart and evidence, then approve with your passkey.</small></span></label>
+        <div className="brief-summary" aria-label="Your current purchase"><h3>Your purchase</h3><p>{summary || 'Your confirmed choices will appear here. Start with a message or the fields below.'}</p><small className="muted">Only your current purchase is shown here. The conversation stays in chat.</small></div>
+        {(draft.needs_reconfirmation || ['category', 'color', 'size'].some((field) => draft.hard[field] !== null && !isConfirmed(draft, field))) && <InfoCallout title="Confirm your suggested options"><p>These choices need your confirmation. Quantity and budget are yours to set.</p><Button variant="outline" disabled={busy} onClick={confirmSuggestions}>Use suggested category, colors and size</Button></InfoCallout>}
+        {draft.collection.status === 'confirm_switch' && <InfoCallout title="A different purchase?"><p>Keep the previous conditions for this clothing category, or clear them and start fresh.</p><div className="actions"><Button disabled={busy} onClick={() => update(resolvePurchaseSwitch(draft, true))}>Keep conditions</Button><Button variant="outline" disabled={busy} onClick={() => update(resolvePurchaseSwitch(draft, false))}>Start fresh</Button></div></InfoCallout>}
+        {draft.collection.status === 'out_of_scope' && <InfoCallout tone="warning" title="Choose supported clothing">Your previous brief is preserved. Choose a clothing category below or send a new supported request.</InfoCallout>}
+        <fieldset className="brief-fields stack" disabled={busy}>
+          <div className="form-grid"><FormField label="Category" as="select" value={draft.hard.category || ''} onChange={(event) => edit('category', event.target.value || null, Boolean(event.target.value))} hint={!isConfirmed(draft, 'category') ? 'Please choose or confirm a category.' : undefined}><option value="">Choose a category</option>{setup.categories.map((category) => <option key={category}>{category}</option>)}</FormField>
+            <FormField label="Quantity" type="number" min="1" max="99" step="1" placeholder="How many?" value={draft.hard.qty ?? ''} onChange={(event) => edit('qty', event.target.value === '' ? null : Number(event.target.value), event.target.value !== '')} /></div>
+          <ColorAllowlist colors={setup.colors} value={draft.hard.color} confirmed={isConfirmed(draft, 'color')} onChange={(value, confirmed = true) => edit('color', value, confirmed)} />
+          <SizeAllowlist sizes={setup.sizes} value={sizeChoices(draft)} confirmed={isConfirmed(draft, 'size') || sizePreview} onChange={(choices) => update(updateBriefSizes(draft, choices))} />
+          <BudgetFields draft={draft} onChange={update} onFieldChange={(field, value) => edit(field, value, value !== null)} />
+          <div><h3 className="field-label">Additional requirements <span className="muted small">Optional</span></h3><ul className="editable-conditions">{draft.soft.map((item) => <li key={item.id}><Icon name="shield" size={15} /><span>{item.text}</span><button type="button" className="icon-button" aria-label={`Remove requirement: ${item.text}`} onClick={() => update({ ...draft, soft: draft.soft.filter((entry) => entry.id !== item.id) })}><Icon name="close" size={16} /></button></li>)}</ul>
+            {!draft.soft.length && <p className="small muted">Add material, fit or care requirements if you wish.</p>}
+            <div className="add-condition"><FormField label="Add a text requirement" placeholder="For example, cotton or relaxed fit" value={condition} onChange={(event) => setCondition(event.target.value)} /><Button variant="outline" aria-label="Add requirement" disabled={!condition.trim()} onClick={() => { update({ ...draft, soft: [...draft.soft, { id: `s_${crypto.randomUUID().slice(0, 8)}`, text: condition.trim() }] }); setCondition('') }}><Icon name="plus" /></Button></div>
+          </div>
+          <StoreAllowlist sellers={setup.sellers} value={draft.seller_allowlist} onChange={(value) => update({ ...draft, seller_allowlist: value })} />
+          <FormField label="Authorization expiry date" type="date" value={expiryLocal} min={expiryBounds.min} max={expiryBounds.max} error={expiryError} onChange={(event) => { setExpiryLocal(event.currentTarget.value); setSaved(false) }} hint="Valid through the selected Singapore date; expiry must be 1 hour to 30 days from now." />
+          <fieldset className="mode-fieldset"><legend>How should your agent buy?</legend>
+            {[['autonomous', 'Buy automatically', 'Checkout only when every requirement passes.'], ['confirm', 'Confirm before paying', 'Inspect the cart and evidence before approving payment.']].map(([mode, title, description]) => <label key={mode} className={`mode-option ${draft.mode === mode ? 'selected' : ''}`}><input type="radio" name="mode" checked={draft.mode === mode} onChange={() => update({ ...draft, mode })} /><span><strong>{title}</strong><small>{description}</small></span></label>)}
+          </fieldset>
         </fieldset>
-        <InfoCallout title="You choose when permission ends">Permission ends at midnight after your selected date in Singapore time. Confirming the brief locks the expiry; signing does not extend it. Wallet funds move into escrow only at checkout.</InfoCallout>
-        {saved && <div role="status"><InfoCallout tone="success" title="Purchase brief saved">Your requirements and permissions are saved on this device. You can return to edit them. No authorization has been signed.</InfoCallout></div>}
-        <ActionError error={action.error} /><Button type="submit" disabled={action.pending || chat.pending || draft.seller_allowlist?.length === 0 || draft.hard.color?.length === 0}><Icon name="key" size={18} />{action.pending ? 'Please wait…' : 'Save purchase brief'}</Button>
-        <Button onClick={review} disabled={action.pending || chat.pending || draft.seller_allowlist?.length === 0 || draft.hard.color?.length === 0}><Icon name="key" size={18} />Review authorization</Button>
+        <div className={`brief-readiness ${readiness.ready ? 'is-ready' : ''}`} id="brief-readiness" role="status">{readiness.ready ? <><strong>Ready to review</strong><p>{isCollectionPreview ? 'Your requirements are complete. You can keep testing or start a new brief; purchasing and signing stay disabled.' : 'Check your choices and sign the authorization. You can still add optional requirements in chat.'}</p></> : <><strong>A few choices are still needed</strong><ul>{readiness.missing.map((path) => <li key={path}>{missingLabel(path)}</li>)}</ul></>}</div>
+        {saved && <InfoCallout tone="success" title="Purchase brief saved">Your unfinished or complete brief and conversation are saved on this device. No authorization has been signed.</InfoCallout>}
+        <ActionError error={action.error} /><div className="brief-actions"><Button type="submit" variant="outline" disabled={busy}>Save brief</Button><Button onClick={review} aria-describedby="brief-readiness" disabled={isCollectionPreview || busy || !readiness.ready || Boolean(expiryError) || draft.seller_allowlist?.length === 0}>{isCollectionPreview ? 'Preview only · purchasing disabled' : 'Review authorization'} <Icon name="arrow" size={16} /></Button></div>
+        <p className="small muted">Reviewing does not start a purchase. Permission begins only after you confirm and sign.</p>
       </form>
     </Card>
   </div>

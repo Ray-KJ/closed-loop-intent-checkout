@@ -1,7 +1,7 @@
 import { isCoreMode } from './config'
 // Load only the selected implementation; Core mode never initializes the mock ledger.
 const api = await (isCoreMode ? import('./core') : import('./mock'))
-export { isCoreMode } from './config'
+export { isCoreMode, isCollectionPreview } from './config'
 export const getUser = (...args) => api.getUser(...args)
 export const getDemoUsers = (...args) => api.getDemoUsers(...args)
 export const signIn = (...args) => api.signIn(...args)
@@ -13,6 +13,7 @@ export const getProducts = (...args) => api.getProducts(...args)
 export const getProduct = (...args) => api.getProduct(...args)
 export const getAgentSetup = (...args) => api.getAgentSetup(...args)
 export const saveAgentDraft = (...args) => api.saveAgentDraft(...args)
+export const clearAgentDraft = (...args) => api.clearAgentDraft(...args)
 export const sendAgentMessage = (...args) => api.sendAgentMessage(...args)
 export const createAuthorization = (...args) => api.createAuthorization(...args)
 export const getAuthorization = (...args) => api.getAuthorization(...args)

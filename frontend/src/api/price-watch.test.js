@@ -1,3 +1,4 @@
+import { readyPurchase } from '../test/purchases'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { awaitingRunSnapshot, canApproveCart, runMessage, shouldFollow } from '../lib/purchase'
 let api, request
@@ -12,7 +13,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 async function authorize(product, variant, budget = 4000, mode = 'autonomous', soft) {
   await api.createPasskey()
   const { draft } = await api.getAgentSetup(product, variant)
-  const mandate = await api.createAuthorization({ ...draft, mode, hard: { ...draft.hard, max_price: budget }, ...(soft ? { soft } : {}) })
+  const mandate = await api.createAuthorization(readyPurchase({ ...draft, mode, hard: { ...draft.hard, max_price: budget }, ...(soft ? { soft } : {}) }))
   await api.registerAuthorization(mandate.intent_id)
   await api.approveAuthorization(mandate.intent_id)
   return mandate.intent_id

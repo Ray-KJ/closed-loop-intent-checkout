@@ -1,3 +1,4 @@
+import { readyPurchase } from '../test/purchases'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 let api, request
@@ -17,8 +18,8 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 async function purchase({ flagged = false } = {}) {
   await api.createPasskey()
   const { draft } = await api.getAgentSetup('prd_0108775', 'var_0108775015_M')
-  const mandate = await api.createAuthorization({ ...draft, mode: flagged ? 'confirm' : 'autonomous',
-    soft: flagged ? [{ id: 's1', text: 'machine washable' }] : draft.soft })
+  const mandate = await api.createAuthorization(readyPurchase({ ...draft, mode: flagged ? 'confirm' : 'autonomous',
+    soft: flagged ? [{ id: 's1', text: 'machine washable' }] : draft.soft }))
   await api.registerAuthorization(mandate.intent_id)
   await api.approveAuthorization(mandate.intent_id)
   const result = await api.runAuthorization(mandate.intent_id)

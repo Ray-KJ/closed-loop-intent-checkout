@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { parseRequirements, validateRequirements } from './requirements'
 import { defaultExpiry, expiryFromInput, expiryInputValue, singaporeDate, validateExpiry } from '../lib/authorization'
+import { normalizeBrief } from '../lib/brief'
 import { makeDraft } from '../mocks/agent'
 
 let api, request
@@ -20,7 +21,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 test('parser separates structured limits from material and fit requirements', () => {
   const parsed = parseRequirements('navy cotton joggers, size M, under SGD 60, relaxed fit', draft())
-  expect(parsed.hard).toEqual({ category: 'Trousers', color: ['Dark Blue'], size: 'M', max_price: 6000, qty: 1 })
+  expect(parsed.hard).toEqual({ category: 'Trousers', color: ['Dark Blue'], size: 'M', max_price: 6000, qty: null })
   expect(parsed.soft.map((item) => item.text)).toEqual(['cotton', 'relaxed fit'])
 })
 
@@ -79,7 +80,7 @@ test.each([
 
 test('selected variant initializes matching requirements and store display name', async () => {
   const setup = await api.getAgentSetup('prd_0108775', 'var_0108775015_S')
-  expect(setup.draft.hard).toEqual({ category: 'Trousers', color: ['Dark Blue'], size: 'S', max_price: 4999, qty: 1 })
+  expect(setup.draft.hard).toEqual({ category: 'Trousers', color: ['Dark Blue'], size: 'S', max_price: null, qty: null })
   expect(setup.draft.referenceVariantId).toBe('var_0108775015_S')
   expect(setup.product.seller_name).toBe('Relay Clothing')
   await expect(api.getAgentSetup('prd_0108775', 'var_0401001015_M')).rejects.toThrow('Variant not found')
@@ -92,7 +93,7 @@ test('saves and reloads editable requirements, permission controls and conversat
   vi.resetModules()
   api = await import('./index')
   const setup = await api.getAgentSetup()
-  expect(setup.draft).toEqual(saved)
+  expect(setup.draft).toEqual(normalizeBrief(saved))
   expect(setup.messages).toEqual(messages)
   const state = JSON.parse(localStorage.getItem('relay.demo.v2'))
   expect(state.authorizations).toEqual([])
@@ -105,13 +106,13 @@ test('invalid store or expired permission cannot overwrite a saved brief', async
   await api.saveAgentDraft(saved, messages)
   await expect(api.saveAgentDraft({ ...saved, seller_allowlist: ['missing'] }, messages)).rejects.toThrow('Store not found')
   await expect(api.saveAgentDraft({ ...saved, expires_at: '2000-01-01T00:00:00Z' }, messages)).rejects.toThrow('future')
-  expect((await api.getAgentSetup()).draft).toEqual(saved)
+  expect((await api.getAgentSetup()).draft).toEqual(normalizeBrief(saved))
 })
 
 test('saved brief belongs to its identity and starting variant', async () => {
   const setup = await api.getAgentSetup('prd_0108775', 'var_0108775015_S')
   await api.saveAgentDraft({ ...setup.draft, hard: { ...setup.draft.hard, qty: 3 } }, messages)
-  expect((await api.getAgentSetup('prd_0108775', 'var_0108775015_M')).draft.hard.qty).toBe(1)
+  expect((await api.getAgentSetup('prd_0108775', 'var_0108775015_M')).draft.hard.qty).toBeNull()
   await api.signIn({ user_id: 'usr_02' })
   expect((await api.getAgentSetup('prd_0108775', 'var_0108775015_S')).messages).toBeUndefined()
   await api.signOut()
@@ -122,4 +123,13 @@ test('saved brief belongs to its identity and starting variant', async () => {
 test('rejects a variant outside its reference product before persisting', async () => {
   await expect(api.saveAgentDraft({ ...draft(), referenceProductId: 'prd_0108775', referenceVariantId: 'var_0401001015_M' }, messages)).rejects.toThrow('Variant not found')
   expect(await request((state) => state.agentDraft)).toBeNull()
+})
+
+test('an unfinished color selection can be saved without becoming any-color permission', async () => {
+  const { updateBrief } = await import('../lib/brief')
+  const partial = updateBrief(makeDraft(), 'color', [])
+  await api.saveAgentDraft(partial, [])
+  const restored = (await api.getAgentSetup()).draft
+  expect(restored.hard.color).toEqual([])
+  expect(restored.collection.confirmed_fields).not.toContain('slot1.hard.color')
 })

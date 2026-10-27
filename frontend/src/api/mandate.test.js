@@ -1,3 +1,4 @@
+import { readyPurchase } from '../test/purchases'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { makeDraft } from '../mocks/agent'
 import { expiryFromInput } from '../lib/authorization'
@@ -24,7 +25,7 @@ test('creates a DRAFT with sorted permissions, date-only deadline and user log w
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-14T00:00:00Z'))
   const value = { ...brief(), expires_at: expiryFromInput('2026-10-20') }
   await api.saveAgentDraft(value, [])
-  const mandate = await api.createAuthorization(value)
+  const mandate = await api.createAuthorization(readyPurchase(value))
   expect(mandate.status).toBe('DRAFT')
   expect(mandate.seller_allowlist).toEqual(['sel_01', 'sel_03'])
   expect(mandate.expires_at).toBe('2026-10-20T16:00:00Z')
@@ -34,7 +35,7 @@ test('creates a DRAFT with sorted permissions, date-only deadline and user log w
 })
 
 test('draft edits update only allowed fields and reject invalid permissions without partial writes', async () => {
-  const mandate = await api.createAuthorization(brief())
+  const mandate = await api.createAuthorization(readyPurchase(brief()))
   const hard = { ...mandate.hard, qty: 2 }
   expect((await api.updateAuthorization(mandate.intent_id, { hard })).hard.qty).toBe(2)
   await expect(api.updateAuthorization(mandate.intent_id, { mode: 'confirm' })).rejects.toThrow('Only requirements')
@@ -43,7 +44,7 @@ test('draft edits update only allowed fields and reject invalid permissions with
 })
 
 test('confirmation freezes the exact payload; signing needs a passkey and is repeat-safe', async () => {
-  const mandate = await api.createAuthorization(brief())
+  const mandate = await api.createAuthorization(readyPurchase(brief()))
   const { challenge, mandate: registered } = await api.registerAuthorization(mandate.intent_id)
   expect(registered.status).toBe('REGISTERED')
   expect(challenge).toBe(await canonicalHash(signedMandate(registered)))
@@ -60,7 +61,7 @@ test('confirmation freezes the exact payload; signing needs a passkey and is rep
 })
 
 test('signing rejects a changed confirmed payload', async () => {
-  const mandate = await api.createAuthorization(brief())
+  const mandate = await api.createAuthorization(readyPurchase(brief()))
   await api.registerAuthorization(mandate.intent_id)
   await api.createPasskey()
   await request((state) => { state.authorizations[0].hard.qty = 2 })
@@ -69,7 +70,7 @@ test('signing rejects a changed confirmed payload', async () => {
 })
 
 test('authorizations are isolated between identities for reads and all mutations', async () => {
-  const mandate = await api.createAuthorization(brief())
+  const mandate = await api.createAuthorization(readyPurchase(brief()))
   await api.signIn({ user_id: 'usr_02' })
   expect(await api.getAuthorizations()).toEqual([])
   for (const action of [() => api.getAuthorization(mandate.intent_id), () => api.updateAuthorization(mandate.intent_id, {}), () => api.registerAuthorization(mandate.intent_id), () => api.revokeAuthorization(mandate.intent_id)]) {
@@ -78,7 +79,7 @@ test('authorizations are isolated between identities for reads and all mutations
 })
 
 test('the exact expiry instant persists EXPIRED once, even when the requested action fails', async () => {
-  const mandate = await api.createAuthorization(brief())
+  const mandate = await api.createAuthorization(readyPurchase(brief()))
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse(mandate.expires_at))
   await expect(api.registerAuthorization(mandate.intent_id)).rejects.toThrow('expired')
   const expired = await api.getAuthorization(mandate.intent_id)
@@ -89,7 +90,7 @@ test('the exact expiry instant persists EXPIRED once, even when the requested ac
 })
 
 test('revocation before payment terminates permission and leaves funds unchanged', async () => {
-  const mandate = await api.createAuthorization(brief())
+  const mandate = await api.createAuthorization(readyPurchase(brief()))
   expect((await api.getAuthorization(mandate.intent_id)).can_revoke).toBe(true)
   expect((await api.revokeAuthorization(mandate.intent_id)).status).toBe('REVOKED')
   expect((await api.getAuthorization(mandate.intent_id)).can_revoke).toBe(false)
@@ -98,7 +99,7 @@ test('revocation before payment terminates permission and leaves funds unchanged
 })
 
 test('invalid draft cannot create an authorization', async () => {
-  await expect(api.createAuthorization({ ...brief(), seller_allowlist: [] })).rejects.toThrow('valid stores')
-  await expect(api.createAuthorization({ ...brief(), expires_at: '2000-01-01T00:00:00Z' })).rejects.toThrow('future')
+  await expect(api.createAuthorization(readyPurchase({ ...brief(), seller_allowlist: [] }))).rejects.toThrow('valid stores')
+  await expect(api.createAuthorization(readyPurchase({ ...brief(), expires_at: '2000-01-01T00:00:00Z' }))).rejects.toThrow('future')
   expect(await api.getAuthorizations()).toEqual([])
 })

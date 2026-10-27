@@ -1,7 +1,9 @@
 import { coreRequest, readEventStream } from './http'
+import { isCollectionPreview } from './config'
 import { demoUsers } from '../mocks/user'
 import { makeDraft, welcomeMessage } from '../mocks/agent'
-import { validateRequirements, updatedRequest } from './requirements'
+import { validateRequirements } from './requirements'
+import { normalizeBrief, wireBrief, applyCollectionResult, requireReadyBrief } from '../lib/brief'
 import { validateExpiry } from '../lib/authorization'
 import { colorSet } from '../lib/colors'
 import { enrollPasskey, signWithPasskey } from '../lib/webauthn'
@@ -17,7 +19,10 @@ export function getDemoUsers() {
   if (!Array.isArray(users) || users.some((user) => !user.user_id || !user.email)) throw new Error('Configure the seeded Core users in VITE_DEMO_USERS_JSON.')
   return Promise.resolve(users)
 }
-const call = (path, options) => coreRequest(path, { userId: selectedId, ...options })
+const call = (path, options) => {
+  if (isCollectionPreview && options?.method && options.method !== 'GET' && path !== '/intents/parse') throw new Error('Live chat preview is for requirement testing only. Purchasing, signing and account changes are disabled.')
+  return coreRequest(path, { userId: selectedId, ...options })
+}
 const intentPath = (id) => `/intents/${encodeURIComponent(id)}`
 const orderPath = (id) => `/orders/${encodeURIComponent(id)}`
 function select(id) {
@@ -66,41 +71,65 @@ export async function getProduct(id) {
 }
 
 let savedDraft = null
+const draftKey = () => `${isCollectionPreview ? 'relay.preview.brief.v1' : 'relay.core.brief.v1'}.${selectedId}`
+function readSavedDraft() {
+  try { return JSON.parse(localStorage.getItem(draftKey())) || savedDraft } catch { return savedDraft }
+}
 export async function getAgentSetup(productId, variantId) {
   const [product, options, { sellers }] = await Promise.all([productId ? getProduct(productId) : null, getCatalogueOptions(), getSellers()])
   const variant = product && (variantId ? product.variants.find((item) => item.variant_id === variantId) : product.variants[0])
   if (product && !variant) throw new Error('Variant not found.')
   const startingPoint = product ? { ...product, variants: [variant] } : null
-  const saved = savedDraft?.user_id === selectedId && savedDraft.draft.referenceProductId === (productId || null) && savedDraft.draft.referenceVariantId === (variant?.variant_id || null) ? savedDraft : null
-  return { ...options, sellers, product: startingPoint, draft: saved?.draft || { ...makeDraft(startingPoint), unit_max_price: null }, messages: saved?.messages, message: welcomeMessage }
+  const stored = readSavedDraft()
+  const saved = stored?.user_id === selectedId && stored.draft?.hard && Array.isArray(stored.draft.soft) && (stored.draft.startingProductId ?? stored.draft.referenceProductId) === (productId || null) && (stored.draft.startingVariantId ?? stored.draft.referenceVariantId) === (variant?.variant_id || null) ? stored : null
+  return { ...options, sellers, product: startingPoint, draft: saved ? normalizeBrief(saved.draft) : makeDraft(startingPoint), messages: saved?.messages, message: welcomeMessage }
 }
 export async function saveAgentDraft(draft, messages) {
   if (!selectedId) throw new Error('Choose a demo user first.')
-  validateRequirements(draft); validateExpiry(draft.expires_at)
-  savedDraft = { user_id: selectedId, draft: structuredClone(draft), messages: structuredClone(messages) }
+  validateRequirements(draft, { allowIncomplete: true }); validateExpiry(draft.expires_at)
+  savedDraft = { user_id: selectedId, draft: normalizeBrief(draft), messages: structuredClone(messages) }
+  try { localStorage.setItem(draftKey(), JSON.stringify(savedDraft)) } catch { /* In-memory fallback. */ }
   return true
 }
 export async function sendAgentMessage(message, draft) {
   if (!message.trim()) throw new Error('Write a request first.')
-  // Stateless, multi-turn parsing: Core/LLM returns the whole updated draft.
-  const data = await call('/intents/parse', { method: 'POST', body: { raw_request: message, current: slotFields(draft) } })
-  return { patch: { raw_request: updatedRequest(draft.raw_request, message), ...singleFields(data) }, reply: data.reply || 'Review the parsed requirements before signing.' }
+  validateRequirements(draft, { allowIncomplete: true })
+  // Proposed public wrapper; Core owns options and calls LLM in collect mode.
+  // Never call LLM directly or treat legacy defaults as confirmed answers.
+  let data
+  try {
+    data = await call('/intents/parse', { method: 'POST', body: { raw_request: message, current: wireBrief(draft, { collection: true }), collection: {
+      confirmed_fields: draft.collection?.confirmed_fields || [], pending_switch: Boolean(draft.collection?.pending_switch),
+    } } })
+  } catch (error) {
+    if (error.status === 422 && Array.isArray(error.detail) && error.detail.some((issue) => issue.loc?.includes('collection') || issue.loc?.includes('qty'))) {
+      throw new Error('The chat service has not enabled requirement collection yet. Your brief is unchanged. Complete the form to review your purchase, or try chat after the service is updated.')
+    }
+    throw error
+  }
+  return applyCollectionResult(draft, data)
+}
+export async function clearAgentDraft() {
+  savedDraft = null
+  try { localStorage.removeItem(draftKey()) } catch { /* Storage unavailable. */ }
 }
 function slotFields({ hard, soft, unit_max_price = null, slot_id = 'slot1' }) {
   return { slots: [{ id: slot_id, hard: { ...hard, color: colorSet(hard.color), max_price: unit_max_price }, soft }], max_total: hard.max_price }
 }
 export async function createAuthorization(draft) {
   validateRequirements(draft); validateExpiry(draft.expires_at)
-  const created = await call('/intents', { method: 'POST', body: { raw_request: draft.raw_request, mode: draft.mode } })
+  const summary = requireReadyBrief(draft)
+  const created = await call('/intents', { method: 'POST', body: { raw_request: summary, mode: draft.mode } })
   const id = created.intent_id || created.mandate?.intent_id
   await updateAuthorization(id, { hard: draft.hard, soft: draft.soft, unit_max_price: draft.unit_max_price, seller_allowlist: draft.seller_allowlist, expires_at: draft.expires_at })
   savedDraft = null
+  try { localStorage.removeItem(draftKey()) } catch { /* Storage unavailable. */ }
   return getAuthorization(id)
 }
 export const getAuthorizations = async () => (await call('/intents')).map((mandate) => view(mandate))
 export async function getAuthorization(id) {
   const [data, { sellers }, options] = await Promise.all([call(intentPath(id)), getSellers(), getCatalogueOptions()])
-  return { ...view(data), seller_details: sellers, color_options: options.colors }
+  return { ...view(data), seller_details: sellers, color_options: options.colors, category_options: options.categories, size_options: options.sizes }
 }
 export async function updateAuthorization(id, changes) {
   const { hard, soft, unit_max_price, ...permissions } = changes

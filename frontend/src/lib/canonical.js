@@ -30,5 +30,8 @@ export async function canonicalHash(value) {
   const digest = await crypto.subtle.digest('SHA-256', bytes)
   return `sha256:${[...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`
 }
-export const signedMandate = ({ intent_id, user_id, mode, hard, soft, seller_allowlist, expires_at }) =>
-  ({ intent_id, user_id, mode, hard, soft, seller_allowlist, expires_at })
+export const signedMandate = (mandate) => {
+  const { intent_id, user_id, mode, hard, soft, seller_allowlist, expires_at } = mandate
+  return { intent_id, user_id, mode, hard, soft, seller_allowlist, expires_at,
+    ...(Object.hasOwn(mandate, 'unit_max_price') ? { unit_max_price: mandate.unit_max_price } : {}) }
+}

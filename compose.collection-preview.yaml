@@ -1,0 +1,35 @@
+# Opt-in local chat testing. Default compose.yaml and production Core are unchanged.
+services:
+  collection-preview:
+    build: ./llm
+    working_dir: /preview
+    entrypoint: ["/workspace/llm/.venv/bin/python", "-m", "uvicorn"]
+    command: ["collection_preview:app", "--host", "0.0.0.0", "--port", "8010"]
+    environment:
+      PREVIEW_CORE_URL: http://core:8000
+      PREVIEW_LLM_URL: http://llm:8001
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./scripts:/preview:ro
+      - ./llm/src:/workspace/llm/src:ro
+      - llm_venv:/workspace/llm/.venv:ro
+    networks: [application, llm]
+    depends_on:
+      core:
+        condition: service_healthy
+      llm:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/workspace/llm/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/health', timeout=3)"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
+
+  frontend:
+    environment:
+      VITE_API_MODE: core
+      VITE_COLLECTION_PREVIEW: "1"
+      CORE_PROXY_COLLECTION_TARGET: http://collection-preview:8010
+    depends_on:
+      collection-preview:
+        condition: service_healthy
