@@ -165,22 +165,23 @@ Core internally, and Core reaches the independent LLM service and database.
 
 | Service | Default access | Current behavior |
 |---|---|---|
-| Frontend | http://localhost:5173 | Local mock demo by default; `/api/*` proxy for Core mode |
-| Core | Internal `core:8000`; browser `/api/health` | Health, catalog search, passkey, intent and demo-price routes; remaining shopping routes pending |
-| LLM | Internal `llm:8001` | Health reports model not configured; model routes return 501 |
+| Frontend | http://localhost:5173 | Compose defaults to Core mode; optional browser-local demo; `/api/*` proxy |
+| Core | Internal `core:8000`; browser `/api/health` | Catalog, passkeys, mandates, run/events, wallet, orders and demo controls |
+| LLM | Internal `llm:8001` | Groq-backed `/parse`; `/judge` and `/agent/step` still return 501 |
 | Database | Internal `db:5432` | PostgreSQL 16 / pgvector; Core migrations create business tables |
 
 `make down` retains database and dependency volumes. Fresh volumes run
 `db/init/001-pgvector.sql` once. Existing schemas change through Core migrations,
 not by removing volumes. Full instructions, the password upgrade and native CLI
 examples are in [the setup guide](docs/setup.md).
+Groq configuration and the explicit live parsing checks are in [the LLM guide](llm/README.md).
 
 ## Structure and boundaries
 
 ```text
 frontend/       React/Vite app and development proxy
 core/           Core API, database, rules and payment functions
-llm/            Independent model-service scaffold and boundary tests
+llm/            Independent Groq client, intent parser and boundary tests
 db/init/        Fresh-database extension initialization
 scripts/        Environment bootstrap, upgrade and setup/live checks
 ```
