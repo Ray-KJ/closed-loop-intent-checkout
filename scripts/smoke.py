@@ -26,12 +26,12 @@ llm_url = os.environ["LLM_SERVICE_URL"]
 llm_health = json.loads(get(llm_url + "/health"))
 assert llm_health["status"] == "ok" and llm_health["service"] == "llm"
 assert isinstance(llm_health["provider_configured"], bool)
-assert llm_health["capabilities"] == ["parse"]
+assert llm_health["capabilities"] == ["parse", "judge"]
 assert isinstance(llm_health["model"], str) and llm_health["model"]
 if not llm_health["provider_configured"]:
     assert llm_health["model"] == "not_configured"
 # Missing parse input is rejected before a model call; smoke never uses provider quota.
-for path, expected_status in (("/parse", 422), ("/agent/step", 501), ("/judge", 501)):
+for path, expected_status in (("/parse", 422), ("/agent/step", 501), ("/judge", 422)):
     try:
         urlopen(Request(
             llm_url + path, data=b"{}", headers={"Content-Type": "application/json"}
@@ -40,7 +40,7 @@ for path, expected_status in (("/parse", 422), ("/agent/step", 501), ("/judge", 
         assert error.code == expected_status
     else:
         raise AssertionError(f"Invalid or unimplemented LLM request succeeded at {path}")
-print("LLM: live; parse input validation active; judge/agent still unavailable")
+print("LLM: live; parse/judge input validation active; agent still unavailable")
 
 assert b'id="root"' in get("http://frontend:5173")
 assert json.loads(get("http://frontend:5173/api/health"))["database"] == "reachable"

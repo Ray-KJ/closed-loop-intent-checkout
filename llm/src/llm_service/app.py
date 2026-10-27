@@ -1,4 +1,4 @@
-"""Core-facing LLM API: stateless parsing; judge and agent step are still pending."""
+"""Core-facing stateless parsing and judging; agent step is still pending."""
 
 import logging
 from collections.abc import Callable
@@ -6,6 +6,7 @@ from collections.abc import Callable
 from fastapi import FastAPI, HTTPException
 
 from llm_service.collection import collect_request
+from llm_service.judge import JudgeRequest, JudgeResult, judge_request
 from llm_service.parser import parse_request
 from llm_service.provider import GroqClient, ProviderUnavailable
 from llm_service.schemas import CollectionResult, CollectRequest, ParseRequest, ParseResult
@@ -31,7 +32,7 @@ def create_app(
             "provider": "groq",
             "model": settings.model if settings.configured else "not_configured",
             "provider_configured": settings.configured,
-            "capabilities": ["parse"],
+            "capabilities": ["parse", "judge"],
         }
 
     @app.post("/parse", response_model=ParseResult | CollectionResult)
@@ -48,8 +49,19 @@ def create_app(
                 detail={"reasons": ["llm_unavailable"]},
             ) from None
 
-    for path in ("/agent/step", "/judge"):
-        app.add_api_route(path, unavailable, methods=["POST"], status_code=501)
+    @app.post("/judge", response_model=list[JudgeResult])
+    def judge(body: JudgeRequest) -> list[JudgeResult]:
+        try:
+            with provider_factory(settings) as client:
+                return judge_request(body, client)
+        except ProviderUnavailable as error:
+            logger.warning("Judge unavailable: %s", error.reason)
+            raise HTTPException(
+                status_code=503,
+                detail={"reasons": ["llm_unavailable"]},
+            ) from None
+
+    app.add_api_route("/agent/step", unavailable, methods=["POST"], status_code=501)
     return app
 
 

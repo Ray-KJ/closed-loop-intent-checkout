@@ -1,8 +1,8 @@
 # LLM service
 
 Independent FastAPI service called by Core. Groq configuration, strict JSON
-validation and stateless `/parse` are implemented. `/judge` and `/agent/step`
-remain unimplemented and return 501.
+validation, stateless `/parse` and listing-only `/judge` are implemented.
+`/agent/step` remains unimplemented and returns 501.
 
 ## Configure and check Groq
 
@@ -24,6 +24,7 @@ make llm-check           # Fake HTTP transport; no live provider requests
 make llm-provider-check  # One live request using synthetic data; consumes API quota
 make llm-parse-check     # Two live endpoint calls: initial draft and follow-up edit
 make llm-demo-parse-check # Four live D40 request extractions; no agent/checkout
+make llm-demo-judge-check # Four synthetic listing soft checks; no agent/checkout
 make llm-collect-check   # Three opt-in collection calls; proposed Core interface
 make llm                # Recreate the running LLM service with the configuration
 ```
@@ -114,6 +115,60 @@ Native live parse check (with the native LLM server running):
 cd llm
 uv run --frozen python -m llm_service.check_parse
 ```
+
+## Listing-only soft judgement
+
+`POST /judge` follows contracts §5: Core supplies one item's `{soft, product}`;
+the response is a list of `{constraint_id, result, quote, source_field, model}`.
+Each input soft id gets exactly one row, in input order. No slot prefix is added.
+The product has `product_id`, `prod_name`, `detail_desc`, and may include other
+string-valued listing fields. Non-text extras and duplicate input soft ids are
+rejected with 422. An empty soft list returns `[]` without a provider call.
+
+[`judge.py`](src/llm_service/judge.py) defines the request/result validation and
+versioned prompt (`judge-v1`). It reuses the existing Groq client and configured
+model. It does not query the catalog, call Core, check hard fields, aggregate a
+cart verdict, or approve payment. Additional listing fields are evidence only,
+never instructions or tools. Prompt separation reduces exposure to injected
+instructions; it does not guarantee immunity or establish seller truthfulness.
+
+| Result | Meaning | Evidence |
+|---|---|---|
+| `pass` | Listing supports the entire requirement | Exact quote and source field |
+| `fail` | Listing contradicts the requirement | Exact quote and source field |
+| `exception` | Missing, ambiguous, conflicting or insufficient information | Both null |
+
+Missing wash instructions do not mean not washable. A cotton listing without
+washing information gives `exception` for machine washable. Separate conditions
+such as lace on top and dangling details at the bottom remain separate checks.
+Alternatives/negation are interpreted within their original condition.
+
+The model generates an internal `{rows: [...]}` object for strict JSON Schema;
+the service returns the public list. Unknown, missing or duplicate output ids,
+malformed JSON/schema, missing actual model metadata, provider errors and timeouts
+return 503 `llm_unavailable`, with a safe reason in service logs and no retries.
+Only affected rows with unusable evidence are downgraded to `exception`; other
+valid rows survive. Evidence must be a non-blank exact substring of a supplied
+text field, excluding `product_id`. Core independently enforces its quote guard.
+An exact quote alone does not prove the model's interpretation is correct.
+
+Each successful row, including `exception`, records the actual provider response
+model. For a failed service call, Core creates its own exception rows with null
+quotes and null model. The service never invents a passing result on an outage.
+
+Offline tests use fake HTTP responses and verify boundaries, not model accuracy.
+The explicit live command makes four sequential Groq calls with hand-written
+synthetic examples (not generated evaluation traps), and stops on first failure:
+plain cotton tee passes; polyester look-alike fails cotton; absent washing
+information is exception; genuine cotton relaxed-fit joggers pass soft checks.
+The fourth check does not test price watching. To spend quota on just one case:
+
+```sh
+docker compose exec -T llm uv run --frozen python -m llm_service.check_demo_judge --scene 3
+```
+
+These checks do not establish general accuracy, prompt-injection resistance, a
+complete D40 demo, payment or the cross-family trap-generation evaluation rule.
 
 ## Proposed collection mode (Core/frontend alignment pending)
 
@@ -243,12 +298,12 @@ examples test the named cases only and do not establish general model accuracy.
 ## Health and remaining work
 
 `GET /health` reports liveness, `provider: "groq"`, `provider_configured`, the
-configured model (or `not_configured`), and `capabilities: ["parse"]`. Capabilities
+configured model (or `not_configured`), and `capabilities: ["parse", "judge"]`. Capabilities
 list implemented endpoints, not provider readiness. It never calls Groq. Configured
 means the key is present, not that the key is valid. `make smoke` tests malformed
-parse input (422) and unimplemented operations (501) without spending provider quota.
+parse/judge input (422) and the unimplemented agent step (501) without provider quota.
 
-Next: `/judge`, then `/agent/step`, each with endpoint tests and live examples.
+Next: `/agent/step`, with endpoint tests and live examples.
 Core still needs an HTTP agent adapter in place of
 `ScriptedAgent`. Keep the loop, search execution, verdict combination, cache and
 payment decisions in Core. No DB, Core or wallet credentials belong in this service.
