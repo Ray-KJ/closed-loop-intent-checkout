@@ -1,33 +1,63 @@
-"""Service boundary only. Implement model calls here after the team chooses a provider."""
+"""Core-facing LLM API: stateless parsing; judge and agent step are still pending."""
+
+import logging
+from collections.abc import Callable
 
 from fastapi import FastAPI, HTTPException
 
-app = FastAPI(title="LLM service scaffold", version="0.1.0")
+from llm_service.collection import collect_request
+from llm_service.parser import parse_request
+from llm_service.provider import GroqClient, ProviderUnavailable
+from llm_service.schemas import CollectionResult, CollectRequest, ParseRequest, ParseResult
+from llm_service.settings import GroqSettings
+
+logger = logging.getLogger(__name__)
 
 
-@app.get("/health")
-def health() -> dict[str, str]:
-    # Liveness of the scaffold is distinct from a configured, working model.
-    return {"status": "ok", "service": "llm", "model": "not_configured"}
+def create_app(
+    settings: GroqSettings | None = None,
+    *,
+    provider_factory: Callable[[GroqSettings], GroqClient] = GroqClient,
+) -> FastAPI:
+    settings = settings if settings is not None else GroqSettings.from_env()
+    app = FastAPI(title="LLM service", version="0.1.0")
+
+    @app.get("/health")
+    def health() -> dict:
+        # No provider request: configuration is not proof of credentials or availability.
+        return {
+            "status": "ok",
+            "service": "llm",
+            "provider": "groq",
+            "model": settings.model if settings.configured else "not_configured",
+            "provider_configured": settings.configured,
+            "capabilities": ["parse"],
+        }
+
+    @app.post("/parse", response_model=ParseResult | CollectionResult)
+    def parse(body: CollectRequest | ParseRequest) -> ParseResult | CollectionResult:
+        try:
+            with provider_factory(settings) as client:
+                if isinstance(body, CollectRequest):
+                    return collect_request(body, client)
+                return parse_request(body, client)
+        except ProviderUnavailable as error:
+            logger.warning("Parse unavailable: %s", error.reason)
+            raise HTTPException(
+                status_code=503,
+                detail={"reasons": ["llm_unavailable"]},
+            ) from None
+
+    for path in ("/agent/step", "/judge"):
+        app.add_api_route(path, unavailable, methods=["POST"], status_code=501)
+    return app
 
 
 def unavailable() -> None:
     raise HTTPException(
         status_code=501,
-        detail="LLM provider integration is not implemented. Core must treat this as unavailable.",
+        detail="This LLM operation is not implemented. Core must treat this as unavailable.",
     )
 
 
-@app.post("/parse", status_code=501)
-def parse() -> None:
-    unavailable()
-
-
-@app.post("/agent/step", status_code=501)
-def agent_step() -> None:
-    unavailable()
-
-
-@app.post("/judge", status_code=501)
-def judge() -> None:
-    unavailable()
+app = create_app()

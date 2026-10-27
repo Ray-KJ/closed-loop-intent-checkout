@@ -23,17 +23,24 @@ with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=3) as connectio
 print("Core: database reachable; pgvector installed")
 
 llm_url = os.environ["LLM_SERVICE_URL"]
-assert json.loads(get(llm_url + "/health"))["model"] == "not_configured"
-for path in ("/parse", "/agent/step", "/judge"):
+llm_health = json.loads(get(llm_url + "/health"))
+assert llm_health["status"] == "ok" and llm_health["service"] == "llm"
+assert isinstance(llm_health["provider_configured"], bool)
+assert llm_health["capabilities"] == ["parse"]
+assert isinstance(llm_health["model"], str) and llm_health["model"]
+if not llm_health["provider_configured"]:
+    assert llm_health["model"] == "not_configured"
+# Missing parse input is rejected before a model call; smoke never uses provider quota.
+for path, expected_status in (("/parse", 422), ("/agent/step", 501), ("/judge", 501)):
     try:
         urlopen(Request(
             llm_url + path, data=b"{}", headers={"Content-Type": "application/json"}
         ), timeout=10)
     except HTTPError as error:
-        assert error.code == 501
+        assert error.code == expected_status
     else:
-        raise AssertionError(f"Unconfigured LLM must not report success at {path}")
-print("LLM: live scaffold; model operations explicitly unavailable")
+        raise AssertionError(f"Invalid or unimplemented LLM request succeeded at {path}")
+print("LLM: live; parse input validation active; judge/agent still unavailable")
 
 assert b'id="root"' in get("http://frontend:5173")
 assert json.loads(get("http://frontend:5173/api/health"))["database"] == "reachable"

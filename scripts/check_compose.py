@@ -21,6 +21,10 @@ def check(config: dict, native: bool = False) -> None:
             for key in service.get("environment", {})
         ), "DB credentials must only go to db/Core"
     assert config["networks"]["database"]["internal"], "Database network must be internal"
+    for name in ("db", "core", "frontend"):
+        assert not any(
+            key.startswith("GROQ_") for key in services[name].get("environment", {})
+        ), "Groq configuration must only go to LLM"
     assert not any(
         volume.get("source", "").endswith(("/.env", "/core")) for volume in llm.get("volumes", [])
     ), "LLM must not mount Core source or root credentials"

@@ -1,6 +1,7 @@
 .venv
 .env
 .env.*
+catalog-options.local.json
 **/__pycache__
 .pytest_cache
 .ruff_cache

@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C34 (C20 is in the contract PR that goes with `core/passkeys`).
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C36 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -225,3 +225,169 @@ Moved into contracts section 4 (2026-10-19).
 - (c) [accepted, contracts §5 "Core ↔ LLM service"] The agent's `max_price` parses strictly: `"6000"`, `6000.0` and `true` are `invalid_filters` on `max_price`, matching the contract's "not an integer" and the integers-never-floats money rule. GET `/catalog/search` stays lax, since query strings are text (Q3).
 - (d) [accepted, contracts §5 "Core ↔ LLM service"] A `size` outside the size set (`"XXL"`, `"m"`) is not checked anywhere: such a search is accepted, matches no variant and returns `results: []`, and the step counts. Kept as is (2026-10-25): a signed `hard.size` is always in the set and the rule engine checks the pick, so a bad search size costs steps, not a wrong cart; `invalid_filters` on `size` would promise a check Core does not make. Revisit if the agent's evals show it mangling sizes.
 **Affects.** contracts.md section 5 ("Core ↔ LLM service", agent steps). Frontend: nothing.
+
+## C34. Catalog-aware requirement collection before a formal mandate [draft]
+
+**Submitted.** 2026-10-27, frontend/LLM owner; pending Core owner and team review.
+No production contract or Core route has been changed. The existing frontend/LLM
+branch and optional local preview are prototypes of the behavior, not approval of
+an API change.
+
+**Gap.** The current `/parse` result is a formal-shaped draft with positive `qty`.
+It cannot distinguish an unanswered null from explicitly accepting any color/size,
+or report that a request is unsupported or needs a purchase-switch decision. A
+frontend prefill of quantity 1 / SGD 60 can consequently look like a user answer.
+The LLM also needs the actual catalog vocabulary to expand "light colors" without
+inventing available shades. At creation, re-parsing a transcript can reintroduce a
+rejected book request or lose reviewed/manual conditions.
+
+**Proposal.** Review these parts separately:
+
+- **(a) Core-to-LLM vocabulary.** Core supplies optional `catalog_options:
+  {categories, colors, sizes}` on LLM `/parse`, from the same internal source as
+  `GET /catalog/options`. Send it on both conversation calls and any creation-time
+  re-parse. LLM never calls Core/DB. This is vocabulary, not stock or proof that
+  every combination exists. Legacy calls without options remain supported.
+- **(b) Separate collection DTO.** LLM `/parse` opts in with `mode: "collect"` and
+  receives `{raw_request, current, confirmed_fields, pending_switch, catalog_options}`.
+  Its result is `{draft, status, confirmed_fields, missing_fields, reply}`. Only this
+  unsigned chat draft permits `qty: null`. `status` is `needs_input`, `ready`,
+  `out_of_scope` or `confirm_switch`; these are dialogue states, never new mandate
+  lifecycle states. Replies follow the user's language. IDs and independent
+  `hard.max_price` / `max_total` survive edits.
+- **(c) Public interface decision.** Prefer adding a dedicated opt-in
+  `POST /intents/collect`, taking `{raw_request, current, confirmed_fields,
+  pending_switch}` and returning the collection result above. Keep existing
+  `/intents/parse` request/response types unchanged. The chat draft's nullable
+  quantity belongs to the new DTO, not the existing formal `current` type.
+  The existing prototype instead tests an optional `collection` wrapper on
+  `/intents/parse`. That prototype widens the old `current.qty` type and returns
+  a different top-level result, so it MUST NOT be described as an automatically
+  freeze-compatible optional-field addition. A negotiated version/explicit freeze
+  exception would be needed to keep that wrapper. Core owner/team must choose the
+  production interface, including whether a new route is allowed under D39.
+- **(d) Confirmation semantics.** Record paths such as `slot1.hard.color`,
+  `slot1.hard.qty`, `max_total`. Null plus no confirmation means unanswered;
+  confirmed null color/size means explicitly any. Missing quantity stays null,
+  not 1. Resolved color-family selections are concrete, reviewable suggestions,
+  shown before signing. An unsupported request preserves the supported draft;
+  its transcript/refusal never becomes the active request. A pending null category
+  is not an established purchase, so a later category answer completes that slot
+  without a keep/reset question. A real purchase switch waits for keep/reset.
+- **(e) Reviewed creation.** Consider an optional `reviewed_draft: {slots, max_total}`
+  on existing `POST /intents`, alongside its unchanged `raw_request` and `mode`.
+  When present, Core validates it as a FORMAL draft (positive quantity, spending
+  ceiling, exact vocabulary, unique IDs), canonicalizes it and uses those exact
+  choices, rather than silently replacing them with a second LLM interpretation.
+  It is no more trusted than an existing user PATCH. Identity, expiry, seller
+  permissions, registration/signing and payment checks remain Core-owned. Legacy
+  creation without the field remains unchanged. This field is a proposal only;
+  the current frontend still sends a reconstructed request followed by exact PATCH.
+- **(f) Readiness.** New collection clients ask for category/quantity and a spending
+  ceiling, plus a specific or explicitly-any color/size. Optional soft conditions
+  remain welcome. `ready` enables review, never automatic signing/payment. Core
+  still validates the formal mandate; existing clients' nullable category/size
+  semantics are not retrospectively changed. Model/provider failure remains an
+  error, never a fabricated successful draft or invented budget.
+
+**Freeze/rollout.** Core-to-LLM shapes are not frozen by D39, but still need team
+agreement here. Do not widen an existing frontend-facing field or remove required
+response fields without review. If approved, add optional feature advertisement
+on `/catalog/options`, e.g. `features.intent_collection`, and enable the new UI
+only once the chosen production interface works. The isolated local preview is
+explicitly labeled and disables purchase/signing; it is not a production endpoint.
+
+**Acceptance examples.**
+- With test options White / Off White / Light Blue, "light colors, SGD 50 total"
+  stores the concrete colors and 5000 cents, leaves category/size/qty unanswered,
+  and asks for them. "One dress, size M" completes that same draft, retaining
+  colors and budget. No quantity/budget is invented.
+- A book request stays outside the brief; a later dress request has no book title
+  in its structured conditions or creation text. Changing categories asks keep/reset.
+- Explicit any differs from unanswered through chat, manual edits, save/reload and
+  review. Every explicitly requested budget survives creation without conversion.
+- Existing `/intents/parse` clients, mandate states, signed shapes and error
+  envelopes keep their current meaning. Exact new-route/error mappings require
+  Core review before rollout.
+
+**Affects.** contracts §§1, 5 (frontend/Core and Core/LLM), optional catalog feature
+metadata, collection validation, reviewed creation, frontend adapters and tests.
+No new DB/provider credentials or LLM-to-Core access.
+
+## C35. Alternative sizes for one chosen variant per slot [draft]
+
+**Submitted.** 2026-10-27, frontend/LLM owner; pending Core owner and team review.
+Multi-size authorization is NOT implemented or enabled by this proposal. The
+unsigned collection prototype now records accepted alternatives without forcing
+a single choice: its chat-only `hard.size_allowlist` holds two or more sizes with
+scalar `size: null`. The frontend maps this to local `preview_sizes`, can save it
+and continue chatting, but blocks formal review/signing. `missing_fields` includes
+`size_support` while purchasing support is pending. The local adapter relays this
+experimental DTO; no production Core route, mandate field, matching or signature
+has changed. Legacy `/parse` and formal mandates still reject the new key. This
+prototype is not approval of the signed-field proposal below.
+
+**Gap.** `hard.size` is one XS/S/M/L/XL string or null. "S or M is fine" cannot be
+represented faithfully; choosing one silently loses a valid alternative, while
+null incorrectly authorizes every size. `/catalog/options.sizes` already listing
+five values only describes vocabulary, not support for a size-list constraint.
+
+**Proposal.**
+- Add optional `hard.size_allowlist: string[] | null`; keep `hard.size`'s existing
+  type and meaning. If the new key is absent, use legacy `hard.size` exactly as
+  today. When it is present, require `hard.size: null` to avoid contradictory
+  constraints. A non-empty list is OR membership; present null means any size.
+  Reject an empty list, unknown size, wrong type or conflicting scalar/list with
+  422 using the agreed existing error envelopes. Do not silently drop new fields.
+- For new feature-enabled mandates, "S or M is fine" becomes this hard fragment:
+  `{"size": null, "size_allowlist": ["M", "S"], "qty": 1}`. Core deduplicates/sorts
+  the list in code-point order, as a set under Conventions. The shopper sees both
+  acceptable sizes before signing; it is not a preference ranking.
+- One slot still picks ONE variant. With qty 2, this means two units of S OR two
+  units of M. "S and M, one each" is mixed-variant allocation and stays out of
+  scope; clarify instead of treating it as OR or creating extra slots. This does
+  not add a multi-product UI or change the existing slot/cart limits.
+- LLM/collection preserve a size list across turns and changes; unanswered versus
+  explicit any still uses confirmation metadata. Frontend shows clickable size
+  alternatives plus explicit Any; no height/weight inference. One selected size
+  also works. Choosing Any clears the list deliberately, not because nothing is
+  selected. Proposed confirmation path: `<slot>.hard.size_allowlist` for new drafts.
+- Keep `/catalog/search` and agent search filters single-size string/null. The
+  agent may search accepted sizes separately or search broadly and inspect the
+  returned variants. Do not send a list to existing `filters.size`, increase the
+  12-step cap implicitly, or assume every color/size combination is in stock.
+- Core must enforce `variant.size in size_allowlist` in the rule engine, checkout
+  and rechecks, and use the same predicate for price-watch matching. New-list
+  verdict rows should identify `<slot>.hard.size_allowlist` with the actual scalar
+  `variant.size`; legacy `.hard.size` rows remain unchanged. Soft judging is unchanged.
+- Include the new field in the canonical signed payload when present; normalize
+  it BEFORE hashing/signing. Changing the accepted list after signing is not an
+  editable permission. Do not insert the new key (even null) into old stored/signed
+  records on read or change old hash vectors. New reference vectors must cover
+  duplicate/reordered size lists and tampering with an approved allowlist.
+
+**Rollout/open decisions.** This adds a signed field, not a cosmetic checkbox.
+Core/LLM/frontend validators, views, storage serialization, signing, matching and
+agent behavior need coordinated review. Advertise an optional capability such as
+`features.size_allowlist` only when the whole feature is supported; older Core
+must not silently ignore it while receiving scalar `size: null`. The team must
+also settle how older frontends are prevented from presenting/signing a new-list
+mandate as "Any size". Keep multi-size API/signing disabled until this is accepted
+and implemented; an unsigned collection preview does not enable the feature. Replacing
+`hard.size` directly with a list is a breaking alternative
+and would require a separately approved freeze exception.
+
+**Acceptance examples.** S/M accepts an S or M variant and rejects L; empty/unknown
+lists are refused; Any is explicit; two units do not split across sizes; searches
+keep their existing schema/step limit; price watches respect the allowlist; both
+budget limits remain independent; all legacy mandates/hash vectors are unchanged.
+
+**UI-only changes that need no contract change.** Removing the color search and
+"Not answered yet" button, displaying all existing color swatches, and hiding the
+per-unit price input do not change wire fields. Preserve unanswered-vs-any state
+internally and retain any explicit per-unit cap in serialization/checks and the
+signing summary. Hiding a control must not silently loosen an existing limit.
+
+**Affects.** contracts Conventions and §§1, 3, 5; mandate/parse/agent DTOs; Core
+validation, price watches and checkout; signing/hash vectors; frontend selection
+and review. Exact public validation/error mappings remain for Core owner review.

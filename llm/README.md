@@ -1,0 +1,258 @@
+# LLM service
+
+Independent FastAPI service called by Core. Groq configuration, strict JSON
+validation and stateless `/parse` are implemented. `/judge` and `/agent/step`
+remain unimplemented and return 501.
+
+## Configure and check Groq
+
+From the repository root, run `make env`. Put your own values in the ignored
+`llm/.env` (not root `.env`, Core or frontend configuration):
+
+```dotenv
+GROQ_API_KEY=your-own-key
+GROQ_MODEL=qwen/qwen3.8-27b
+GROQ_TIMEOUT_SECONDS=12
+```
+
+Create a key at https://console.groq.com/keys. Compose reads this file only for
+the LLM service. Keys are excluded from Git and the image build context. Normal
+startup, health checks and automated tests do not spend Groq quota.
+
+```sh
+make llm-check           # Fake HTTP transport; no live provider requests
+make llm-provider-check  # One live request using synthetic data; consumes API quota
+make llm-parse-check     # Two live endpoint calls: initial draft and follow-up edit
+make llm-demo-parse-check # Four live D40 request extractions; no agent/checkout
+make llm-collect-check   # Three opt-in collection calls; proposed Core interface
+make llm                # Recreate the running LLM service with the configuration
+```
+
+The live checks require a model that supports strict JSON Schema. The provider check
+sends a synthetic connection probe and reports the actual response model. The parse
+check calls the running service with two synthetic shopping messages. Neither prints
+keys, headers, prompts or raw error bodies. These checks establish the stated cases
+only; they do not establish general model accuracy or complete shopping/checkout.
+
+Common safe error reasons:
+
+| Reason | Action |
+|---|---|
+| `not_configured` | Set your Groq key in `llm/.env` |
+| `authentication_failed` | Check the key and its permissions in Groq Console |
+| `rate_limited` | Check the account's request/token limits and wait before retrying |
+| `request_rejected` | Check model availability and strict-output support |
+| `timeout` / `connection_failed` | Check provider availability and network access |
+| `invalid_response` / `incomplete_response` / `refused` | Treat as unavailable; never as a passing check |
+
+`GROQ_TIMEOUT_SECONDS` must be greater than 0 and below Core's 20-second timeout.
+It bounds each HTTP network operation, not an absolute end-to-end deadline. The
+client does not retry or follow redirects. Changes to `.env` need container
+recreation (`make llm`); source reload alone does not reload container environment.
+
+For native development, with Python 3.13 and uv:
+
+```sh
+cd llm
+uv sync --locked
+uv run --env-file .env --frozen python -m llm_service.check_provider
+uv run --env-file .env --frozen uvicorn llm_service.app:app --reload --port 8001
+```
+
+## Stateless parsing
+
+`POST /parse` receives `{raw_request, current?}`, where `current` is the complete
+`{slots, max_total}` draft or null. It returns a complete `{slots, max_total, reply}`,
+never a patch. No draft, conversation, catalog or credentials are stored in this call.
+Core calls it for both `/intents/parse` and mandate creation; the latter omits current.
+
+- Each of 1-3 slots has an id, all hard fields, and its soft conditions. The frontend
+  currently edits one slot. Do not change the protocol to a flat hard/soft object.
+- Amounts are integer SGD cents. Per-unit `hard.max_price` and whole-cart `max_total`
+  remain independent, including null. An unspecified single-unit budget is assigned
+  to the unit cap, matching the contract example. For a new ambiguous multi-unit
+  budget, the prompt uses a conservative total ceiling and explains it in reply.
+- Quantity defaults to 1 for a new slot. Missing other conditions stay null/empty.
+  No budget is invented. Core requires a spending ceiling before registration.
+- Follow-ups preserve untouched conditions, ids, quantity and both caps; explicit
+  removals remove only the stated condition. Full text with ordered `Update:` lines
+  must also parse without current, since Core re-parses it at mandate creation.
+- Hard category/size values, positive safe integers, slot counts, non-empty color
+  sets and unique ids are validated locally. Core checks exact catalog vocabulary
+  (including colors), normalizes sets and remains the final mandate authority.
+- Model output is untrusted. An invalid generated draft or unavailable provider
+  returns 503 `llm_unavailable`, never a fabricated/empty success. Invalid request
+  shapes return 422 before a provider call. Missing a key also returns 503.
+- The prompt is versioned in `parser.py`. Unstructured claims, qualifications and
+  negations are kept as soft requirements; no product attributes are verified here.
+  The shopper still reviews the extracted draft. Strict schema does not guarantee
+  the model interpreted every natural-language request correctly.
+
+Ordinary tests use fake Groq responses and establish API validation and transport
+behavior. `make llm-parse-check` checks two actual model outputs: two cotton tees,
+M, $25 each and $45 total; then changing only color while preserving the rest.
+Core's stateless `/intents/parse` can separately verify the proxy path without
+creating a mandate. These checks make real calls and consume provider quota.
+
+Both parse modes share `soft_requirements.py`: independently checkable features
+are separate soft entries with unique IDs. "Lace on top and dangling details at
+the bottom" produces two conditions, retaining each location. Alternatives such
+as "cotton or linen" and one qualified condition such as "100% cotton" stay
+together. Untouched IDs/text survive later edits. No punctuation-based splitter
+or new contract fields are used; actual model interpretation still needs review.
+
+`make llm-demo-parse-check` validates the four exact D40 requests from
+`demo/README.md`: plain tee, joggers trap request, washable tee and joggers price
+watch. It checks each extracted category/color/size/quantity, independent budget
+fields and soft conditions. This tests parsing only; it does not demonstrate trap
+detection, agent selection, price triggers, signing or payment. It stops on failure
+without retrying or creating a mandate.
+
+Native live parse check (with the native LLM server running):
+
+```sh
+cd llm
+uv run --frozen python -m llm_service.check_parse
+```
+
+## Proposed collection mode (Core/frontend alignment pending)
+
+See [the Core proposal and deferred frontend checklist](../docs/llm-core-handoff.md).
+This is implemented only in LLM, not an agreed replacement for the shared contract.
+Existing callers keep the legacy parse shape. They do not automatically receive
+collection metadata or nullable quantity.
+
+Opt in to `POST /parse` with `mode: "collect"`. Supply `catalog_options` from Core,
+the returned nullable chat draft as `current`, its `confirmed_fields`, and
+`pending_switch: true` when resolving a category switch. The response is a separate
+`{draft, status, confirmed_fields, missing_fields, reply}` object. Missing quantity
+is null only in this draft. Formal mandates and legacy parse results still require
+a positive integer quantity. `ready` means allow review, not payment or signing.
+
+Field confirmations distinguish unanswered null from explicit any-color/any-size.
+Even when the shopper supplies only colors and budget, collection keeps one
+pending slot with those values and asks for category/size/quantity. It does not
+discard known colors because the category is missing; an in-scope empty-slot
+model response is rejected rather than silently losing the collected conditions.
+Unconfirmed prefills are cleared. Missing decisions and sufficient spending caps
+are checked in code. Model interpretation remains untrusted and reviewable.
+Out-of-scope requests redirect to supported clothing. Possible new purchases ask
+whether to keep the old conditions or reset; they cannot be ready until resolved.
+
+The unsigned collection prototype also records accepted size alternatives: "S or M"
+returns scalar `size: null` plus optional `size_allowlist: ["M", "S"]`. The list is
+omitted when unused and is retained across follow-ups. It uses its own confirmation
+path; it never means any size or S and M one each. The shopper can keep chatting
+and save the brief. `size_support` blocks readiness/signing even when every other
+decision is complete, pending Core/team approval of C35 and formal implementation.
+Legacy `/parse` and formal mandate types remain single-size and reject this field.
+
+Both parsing modes instruct replies to match the latest user's language, including
+the Chinese writing system, with explicit language requests taking precedence.
+English enum values or old draft text must not force English/Chinese responses.
+
+Explicit live checks, each using only synthetic data and Groq quota:
+
+```sh
+make llm-collect-check  # English missing qty/budget, completion, book refusal
+docker compose exec -T llm uv run --frozen python -m llm_service.check_collection --case language
+docker compose exec -T llm uv run --frozen python -m llm_service.check_collection --case switch
+docker compose exec -T llm uv run --frozen python -m llm_service.check_collection --case soft-details
+docker compose exec -T llm uv run --frozen python -m llm_service.check_collection --case soft-edit
+```
+
+Those checks use an intentionally small **three-color synthetic fixture**, not
+the production catalog. To check the actual CSV vocabulary, export only the option
+names locally (no product text, images or database writes):
+
+```sh
+python3 scripts/export_catalog_options.py --catalog-dir /path/to/catalog_data --out llm/catalog-options.local.json
+docker compose exec -T llm uv run --frozen python -m llm_service.check_collection --case colors --catalog-options /workspace/llm/catalog-options.local.json
+docker compose exec -T llm uv run --frozen python -m llm_service.check_collection --case review --catalog-options /workspace/llm/catalog-options.local.json
+```
+
+The snapshot is gitignored and excluded from the image build; the development
+source mount makes it available for this explicit check. The exporter refuses to
+overwrite files. The colors case makes two live calls: normalize available shades,
+then ask for another choice when Gold is unavailable. Production requests must get
+`catalog_options` from Core's catalog source; LLM does not read this local file or
+query the database. Options describe vocabulary, not stock availability.
+
+The review case makes three live calls: expand the complete dark-color selection
+and invite review/signing plus optional requirements, ask the user to pick one
+size for M-or-L, and ignore a rejected earlier book request when the shopper moves
+to a dress. Multiple size alternatives are not supported by the current signed
+schema. Original per-unit/total limits are preserved, not derived into replacements.
+The frontend still appends chat into its visible request field; its summary and
+collection integration are deferred in the handoff checklist.
+
+## Shared color policy
+
+[`src/llm_service/color_groups.py`](src/llm_service/color_groups.py) is the source
+of truth for color grouping (`colors-v1`). Both parse modes receive the same
+catalog-intersected group lists. The model emits a single instruction in each
+slot's internal `hard.color` field (null means unchanged/unanswered), rather than
+duplicating a public color array and an auxiliary directive list. Exact navy uses
+`colors: ["Dark Blue"]`; families use `groups`. Slot ownership comes from the
+containing slot, not a second model-generated ID. Explicit any uses `base: "any"`.
+Python performs union, replacement, current-selection edits and exclusions before
+returning the existing public `hard.color` list. No new frontend/Core fields are
+required for this internal extraction. The model still interprets the shopper's
+language, updates and which slot a request belongs to.
+
+| Group | Name-based default, always intersected with supplied colors |
+|---|---|
+| Dark | Black plus every `Dark …` name |
+| Light | White, Off White plus every `Light …` name |
+| Hue families | Black, white, grey, beige, brown, blue, green, orange, pink, purple, red, turquoise, yellow, literal Other |
+| Bright | Plain Blue, Green, Orange, Pink, Purple, Red, Turquoise, Yellow |
+| Pastel | `Light …` members of those chromatic families |
+| Neutral | Black, white, grey, beige, brown families |
+| Warm / cool | Red/orange/yellow/pink families / blue/green/purple/turquoise families |
+| Earth | Beige/brown families plus Greenish Khaki |
+
+All 42 delivered color names are classified. Explicit exceptions place Off White
+in white, Greyish Beige in beige, Yellowish Brown in brown, Greenish Khaki in green.
+Bright/pastel/neutral/warm/cool/earth are reviewable product defaults, not measured
+appearance. Groups can overlap. Future unknown names are not guessed into a hue
+family; exact colors remain usable. Unlisted subjective requests (such as neon or
+jewel tones) require clarification, not an invented default.
+
+Bare Blue stays Blue; "all blues" expands the family. Explicit White exclusion
+keeps Off White, while excluding the white family removes both. Alternatives are
+unions; "dark blues" is a tone/hue intersection expressed as exact colors. Any
+color differs from literal Other. Empty/excluded-away/unavailable groups cannot
+become any-color permission: collection mode returns `needs_input`; legacy mode
+fails safely with the existing 503 because its DTO cannot represent pending color.
+Without catalog options, complete group membership is unknown; ask for concrete
+shades. A model-generated invalid/duplicate slot selection also becomes safe 503.
+
+To exercise a color-group case (one provider call, no mandate or DB writes):
+
+```sh
+docker compose exec -T llm uv run --frozen python -m llm_service.check_collection --case group-light --catalog-options /workspace/llm/catalog-options.local.json
+```
+
+Other single-call cases are `group-edit`, `group-blue` and `group-bright` (exact-color
+edit, all blues, bright suggestion). Run them separately within the provider's rate
+limits; the CLI does not retry. No need to repeat already-passed cases after a 429.
+
+Normal `make llm-check` uses fake HTTP responses and makes no model calls. The live
+examples test the named cases only and do not establish general model accuracy.
+
+## Health and remaining work
+
+`GET /health` reports liveness, `provider: "groq"`, `provider_configured`, the
+configured model (or `not_configured`), and `capabilities: ["parse"]`. Capabilities
+list implemented endpoints, not provider readiness. It never calls Groq. Configured
+means the key is present, not that the key is valid. `make smoke` tests malformed
+parse input (422) and unimplemented operations (501) without spending provider quota.
+
+Next: `/judge`, then `/agent/step`, each with endpoint tests and live examples.
+Core still needs an HTTP agent adapter in place of
+`ScriptedAgent`. Keep the loop, search execution, verdict combination, cache and
+payment decisions in Core. No DB, Core or wallet credentials belong in this service.
+
+References: [shared contract](../docs/contracts.md#core--llm-service),
+[Groq structured outputs](https://console.groq.com/docs/structured-outputs),
+[Groq HTTP API](https://console.groq.com/docs/api-reference).

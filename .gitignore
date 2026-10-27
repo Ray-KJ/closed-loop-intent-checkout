@@ -14,6 +14,7 @@ __pycache__/
 .coverage
 htmlcov/
 tmp/
+llm/catalog-options.local.json
 
 # Dataset: H&M files are downloaded locally, never committed (D18 licence).
 data/*
