@@ -37,21 +37,19 @@ def reply():
 
 
 def provider_response(data):
-    if "color_selections" not in data:
-        data = {
-            **data,
-            "color_selections": [
-                {
-                    "slot_id": slot["id"],
-                    "base": "any" if slot["hard"]["color"] is None else "selection",
-                    "groups": [],
-                    "colors": slot["hard"]["color"] or [],
-                    "exclude_groups": [],
-                    "exclude_colors": [],
-                }
-                for slot in data.get("slots", [])
-            ],
-        }
+    data = copy.deepcopy(data)
+    for slot in data.get("slots", []):
+        colors = slot["hard"]["color"]
+        if colors is None or (
+            isinstance(colors, list) and colors and all(isinstance(c, str) for c in colors)
+        ):
+            slot["hard"]["color"] = {
+                "base": "any" if colors is None else "selection",
+                "groups": [],
+                "colors": colors or [],
+                "exclude_groups": [],
+                "exclude_colors": [],
+            }
     return httpx.Response(
         200,
         json={

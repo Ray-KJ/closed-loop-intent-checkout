@@ -61,23 +61,35 @@ def answer(**changes):
     }
 
 
-def client_for(data, inspect=None):
-    if "color_selections" not in data:
-        slots = data.get("draft", data).get("slots", [])
-        data = {
-            **data,
-            "color_selections": [
-                {
-                    "slot_id": slot["id"],
-                    "base": "any" if slot["hard"]["color"] is None else "selection",
+def client_for(data, inspect=None, *, model_output=False):
+    data = copy.deepcopy(data)
+    if not model_output:
+        # Public-shaped scenario fixtures are converted to the internal model's
+        # single color field. Policy cases supply explicit instructions below.
+        selections = data.pop("color_selections", None)
+        for slot in data.get("draft", data).get("slots", []):
+            colors = slot["hard"]["color"]
+            if selections is not None:
+                selection = next(
+                    (item for item in selections if item["slot_id"] == slot["id"]), None
+                )
+                slot["hard"]["color"] = (
+                    {key: value for key, value in selection.items() if key != "slot_id"}
+                    if selection is not None
+                    else None
+                )
+            elif (
+                colors is not None
+                or f"{slot['id']}.hard.color" in data.get("confirmed_fields", [])
+                or "action" not in data
+            ):
+                slot["hard"]["color"] = {
+                    "base": "any" if colors is None else "selection",
                     "groups": [],
-                    "colors": slot["hard"]["color"] or [],
+                    "colors": colors or [],
                     "exclude_groups": [],
                     "exclude_colors": [],
                 }
-                for slot in slots
-            ],
-        }
 
     def handler(request):
         if inspect:
@@ -122,6 +134,47 @@ def test_opt_in_response_is_separate_from_a_formal_mandate_and_ready_is_computed
         result = post(client).json()
     assert result["status"] == "ready" and result["missing_fields"] == []
     assert "draft" in result and "slots" not in result
+    assert "signature" not in result and "order_id" not in result
+
+
+@pytest.mark.parametrize("collect", [False, True])
+def test_independent_soft_conditions_keep_their_ids_when_only_one_is_removed(collect):
+    current = draft()
+    current["slots"][0]["soft"] = [
+        {"id": "lace_top", "text": "lace on top"},
+        {"id": "hem_detail", "text": "dangling details at the bottom"},
+    ]
+    first = answer() if collect else {**draft(), "reply": "Recorded both details."}
+    source = first["draft"] if collect else first
+    source["slots"][0]["soft"] = copy.deepcopy(current["slots"][0]["soft"])
+    request = {"raw_request": "lace on top and dangling thing at the bottom"}
+    if collect:
+        request["mode"] = "collect"
+    with client_for(first) as client:
+        response = client.post("/parse", json=request)
+    assert response.status_code == 200
+    result = response.json()["draft"] if collect else response.json()
+    assert result["slots"][0]["soft"] == current["slots"][0]["soft"]
+
+    second = copy.deepcopy(first)
+    (second["draft"] if collect else second)["slots"][0]["soft"] = [current["slots"][0]["soft"][1]]
+
+    def inspect(body):
+        envelope = json.loads(body["messages"][1]["content"])
+        assert envelope["current"]["slots"][0]["soft"] == current["slots"][0]["soft"]
+
+    request.update(raw_request="Remove only the lace requirement", current=current)
+    if collect:
+        request["confirmed_fields"] = all_fields()
+    with client_for(second, inspect) as client:
+        response = client.post("/parse", json=request)
+    assert response.status_code == 200
+    result = response.json()["draft"] if collect else response.json()
+    assert result["slots"][0]["soft"] == [
+        {"id": "hem_detail", "text": "dangling details at the bottom"}
+    ]
+    assert result["slots"][0]["hard"] == current["slots"][0]["hard"]
+    assert result["max_total"] == current["max_total"]
     assert "signature" not in result and "order_id" not in result
 
 
@@ -173,15 +226,34 @@ def test_unanswered_null_and_explicit_any_are_distinct():
     assert result["status"] == "needs_input"
 
 
-def test_unresolved_size_alternatives_block_review_until_one_size_is_confirmed():
-    data = answer(reply="This purchase supports one size. Should I use M or L?")
-    data["draft"]["slots"][0]["hard"]["size"] = None
+def test_size_alternatives_are_recorded_and_chat_continues_without_authorizing_purchase():
+    data = answer(reply="M or L is accepted. You can save this multi-size brief.")
+    data["draft"]["slots"][0]["hard"]["size"] = ["M", "L"]
     data["confirmed_fields"].remove("slot1.hard.size")
     with client_for(data) as client:
         unresolved = post(client, raw_request="size M or L").json()
     assert unresolved["status"] == "needs_input"
-    assert unresolved["missing_fields"] == ["slot1.hard.size"]
+    assert unresolved["missing_fields"] == ["size_support"]
     assert unresolved["draft"]["slots"][0]["hard"]["size"] is None
+    assert unresolved["draft"]["slots"][0]["hard"]["size_allowlist"] == ["L", "M"]
+    assert "slot1.hard.size_allowlist" in unresolved["confirmed_fields"]
+    assert "slot1.hard.size" not in unresolved["confirmed_fields"]
+    data["draft"]["max_total"] = 5000
+
+    def inspect(body):
+        envelope = json.loads(body["messages"][1]["content"])
+        assert envelope["current"]["slots"][0]["hard"]["size_allowlist"] == ["L", "M"]
+
+    with client_for(data, inspect) as client:
+        edited = post(
+            client,
+            raw_request="SGD 50 total",
+            current=unresolved["draft"],
+            confirmed_fields=unresolved["confirmed_fields"],
+        ).json()
+    assert edited["draft"]["max_total"] == 5000
+    assert edited["draft"]["slots"][0]["hard"]["size_allowlist"] == ["L", "M"]
+    assert edited["missing_fields"] == ["size_support"]
     with client_for(answer()) as client:
         chosen = post(
             client,
@@ -191,6 +263,25 @@ def test_unresolved_size_alternatives_block_review_until_one_size_is_confirmed()
         ).json()
     assert chosen["status"] == "ready"
     assert chosen["draft"]["slots"][0]["hard"]["size"] == "M"
+    assert "size_allowlist" not in chosen["draft"]["slots"][0]["hard"]
+
+
+@pytest.mark.parametrize("sizes", [[], ["XXL"], [True], "S or M"])
+def test_invalid_model_size_alternatives_are_not_treated_as_any(sizes):
+    data = answer()
+    data["draft"]["slots"][0]["hard"]["size"] = sizes
+    with client_for(data) as client:
+        assert post(client, raw_request="S or M").status_code == 503
+
+
+def test_formal_parse_cannot_accept_a_chat_only_size_allowlist():
+    current = draft()
+    current["slots"][0]["hard"].update(size=None, size_allowlist=["S", "M"])
+    with client_for(answer()) as client:
+        response = client.post(
+            "/parse", json={"raw_request": "keep my choices", "current": current}
+        )
+    assert response.status_code == 422
 
 
 @pytest.mark.parametrize("unit,total", [(2500, None), (None, 4500), (2500, 4500)])
@@ -341,45 +432,95 @@ def test_empty_group_never_returns_a_ready_or_unrestricted_purchase(collect):
 
 
 @pytest.mark.parametrize(
-    "selections",
+    "instruction",
     [
-        [
-            {
-                "slot_id": "missing",
-                "base": "any",
-                "groups": [],
-                "colors": [],
-                "exclude_groups": [],
-                "exclude_colors": [],
-            }
-        ],
-        [
-            {
-                "slot_id": "slot1",
-                "base": "any",
-                "groups": [],
-                "colors": [],
-                "exclude_groups": [],
-                "exclude_colors": [],
-            }
-        ]
-        * 2,
-        [
-            {
-                "slot_id": "slot1",
-                "base": "selection",
-                "groups": [],
-                "colors": [" "],
-                "exclude_groups": [],
-                "exclude_colors": [],
-            }
-        ],
-        [],
+        ["Dark Blue"],  # the internal schema no longer has a redundant color array
+        {
+            "base": "selection",
+            "groups": [],
+            "colors": [" "],
+            "exclude_groups": [],
+            "exclude_colors": [],
+        },
+        {
+            "base": "any",
+            "groups": ["blue"],
+            "colors": [],
+            "exclude_groups": [],
+            "exclude_colors": [],
+        },
+        {
+            "base": "selection",
+            "groups": ["invented"],
+            "colors": [],
+            "exclude_groups": [],
+            "exclude_colors": [],
+        },
+        {
+            "slot_id": "another-slot",
+            "base": "any",
+            "groups": [],
+            "colors": [],
+            "exclude_groups": [],
+            "exclude_colors": [],
+        },
+        None,  # a new confirmation cannot turn an absent instruction into ANY
     ],
 )
-def test_invalid_or_missing_color_directives_cannot_bypass_resolution(selections):
-    with client_for(answer(color_selections=selections)) as client:
+def test_invalid_or_missing_color_instructions_cannot_bypass_resolution(instruction):
+    data = answer()
+    data["draft"]["slots"][0]["hard"]["color"] = instruction
+    with client_for(data, model_output=True) as client:
         assert post(client).status_code == 503
+
+
+@pytest.mark.parametrize("collect", [False, True])
+def test_navy_needs_only_one_color_instruction_and_keeps_both_price_caps(collect):
+    data = answer() if collect else {**draft(), "reply": "Review your navy joggers."}
+    source = data["draft"] if collect else data
+    source["slots"][0]["hard"]["color"] = {
+        "base": "selection",
+        "groups": [],
+        "colors": ["Dark Blue"],
+        "exclude_groups": [],
+        "exclude_colors": [],
+    }
+    # This is the actual provider shape: no fixture conversion or second directive.
+    with client_for(data, model_output=True) as client:
+        request = {"raw_request": "two navy cotton joggers, size M, $25 each, $45 total"}
+        if collect:
+            request["mode"] = "collect"
+        response = client.post("/parse", json=request)
+    assert response.status_code == 200
+    result = response.json()["draft"] if collect else response.json()
+    assert result["slots"][0]["hard"] == draft()["slots"][0]["hard"]
+    assert result["max_total"] == 4500
+    assert "color_selections" not in response.json()
+
+
+def test_missing_color_field_in_provider_output_is_not_treated_as_any():
+    data = answer()
+    del data["draft"]["slots"][0]["hard"]["color"]
+    with client_for(data, model_output=True) as client:
+        assert post(client).status_code == 503
+
+
+@pytest.mark.parametrize("collect", [False, True])
+def test_null_internal_color_keeps_the_existing_selection_instead_of_granting_any(collect):
+    current = draft()
+    current["slots"][0]["hard"]["color"] = ["Black", "Dark Blue"]
+    data = answer() if collect else {**draft(), "reply": "Kept your existing colors."}
+    source = data["draft"] if collect else data
+    source["slots"][0]["hard"]["color"] = None
+    request = {"raw_request": "keep everything", "current": current}
+    if collect:
+        request.update(mode="collect", confirmed_fields=all_fields())
+    with client_for(data, model_output=True) as client:
+        response = client.post("/parse", json=request)
+    assert response.status_code == 200
+    result = response.json()["draft"] if collect else response.json()
+    assert result["slots"][0]["hard"]["color"] == ["Black", "Dark Blue"]
+    assert result["max_total"] == current["max_total"]
 
 
 def test_a_new_any_color_confirmation_also_needs_an_explicit_selection():
@@ -546,3 +687,94 @@ def test_optional_catalog_vocabulary_also_preserves_the_legacy_response_shape():
         )
     assert result.status_code == 200
     assert result.json() == legacy
+
+
+def test_resolved_color_operation_keeps_colors_when_model_omits_redundant_confirmation():
+    data = answer(
+        confirmed_fields=["max_total"],
+        color_selections=[
+            {
+                "slot_id": "slot1",
+                "base": "selection",
+                "groups": ["light"],
+                "colors": [],
+                "exclude_groups": [],
+                "exclude_colors": [],
+            }
+        ],
+    )
+    data["draft"]["slots"][0]["hard"].update(
+        category=None, color=["White"], size=None, qty=None, max_price=None
+    )
+    with client_for(data) as client:
+        result = post(
+            client, current=draft(), confirmed_fields=[], raw_request="light colors, SGD 45 total"
+        ).json()
+    assert result["draft"]["slots"][0]["hard"]["color"] == ["White"]
+    assert "slot1.hard.color" in result["confirmed_fields"]
+    assert set(result["missing_fields"]) == {
+        "slot1.hard.category",
+        "slot1.hard.size",
+        "slot1.hard.qty",
+    }
+
+
+def test_editing_an_unanswered_color_cannot_treat_it_as_previously_confirmed_any():
+    data = answer(
+        color_selections=[
+            {
+                "slot_id": "slot1",
+                "base": "current",
+                "groups": [],
+                "colors": ["White"],
+                "exclude_groups": [],
+                "exclude_colors": [],
+            }
+        ]
+    )
+    with client_for(data) as client:
+        assert post(client, current=draft(), confirmed_fields=[]).status_code == 503
+
+
+def test_answering_the_first_category_completes_existing_color_budget_draft():
+    current = draft()
+    current["slots"][0]["hard"].update(
+        category=None, color=["White"], size=None, qty=None, max_price=None
+    )
+    current["slots"][0]["soft"] = []
+    current["max_total"] = 5000
+    data = answer(color_selections=[])
+    data["draft"]["slots"][0]["hard"].update(
+        category="Dress", color=["White"], size="M", qty=1, max_price=None
+    )
+    data["draft"]["slots"][0]["soft"] = []
+    data["draft"]["max_total"] = 5000
+
+    def inspect(body):
+        envelope = json.loads(body["messages"][1]["content"])
+        assert envelope["has_established_category"] is False
+        assert envelope["current"]["slots"][0]["hard"]["color"] == ["White"]
+
+    with client_for(data, inspect) as client:
+        response = post(
+            client,
+            raw_request="One dress, size M.",
+            current=current,
+            confirmed_fields=["slot1.hard.color", "max_total"],
+        )
+    assert response.status_code == 200
+    assert response.json()["status"] == "ready"
+    assert response.json()["draft"] == data["draft"]
+
+
+def test_a_placeholder_category_cannot_trigger_a_purchase_switch_question():
+    current = draft()
+    current["slots"][0]["hard"]["category"] = None
+    with client_for(answer(action="confirm_switch")) as client:
+        response = post(
+            client,
+            raw_request="one dress",
+            current=current,
+            confirmed_fields=["slot1.hard.color", "max_total"],
+        )
+    assert response.status_code == 503

@@ -69,6 +69,102 @@ def language(client: httpx.Client, options: dict) -> None:
     assert result.draft.max_total is None, "budget_invented"
 
 
+def soft_details(client: httpx.Client, options: dict) -> None:
+    current = {
+        "slots": [
+            {
+                "id": "slot1",
+                "hard": {
+                    "category": "Dress",
+                    "color": ["White"],
+                    "size": None,
+                    "size_allowlist": ["L", "M"],
+                    "qty": 2,
+                    "max_price": None,
+                },
+                "soft": [],
+            }
+        ],
+        "max_total": 4000,
+    }
+    confirmations = [
+        f"slot1.hard.{field}"
+        for field in (
+            "category",
+            "color",
+            "size_allowlist",
+            "qty",
+        )
+    ] + ["max_total"]
+    result = ask(
+        client,
+        options,
+        "please add for additional requirement, i want them to have lace on top "
+        "and dangling thing at the bottom",
+        current=current,
+        confirmed_fields=confirmations,
+    )
+    slot = result.draft.slots[0]
+    assert slot.hard.model_dump() == current["slots"][0]["hard"], "soft_edit_changed_hard"
+    assert result.draft.max_total == 4000, "soft_edit_changed_budget"
+    assert len(slot.soft) == 2, "independent_soft_requirements_not_separated"
+    lace, hem = slot.soft
+    assert lace.id != hem.id, "soft_ids_not_independent"
+    assert "lace" in lace.text.lower() and "top" in lace.text.lower(), "lace_location_lost"
+    assert "dangling" in hem.text.lower() and "bottom" in hem.text.lower(), "hem_location_lost"
+    assert "dangling" not in lace.text.lower() and "lace" not in hem.text.lower(), (
+        "independent_soft_requirements_merged"
+    )
+    assert not any(term in hem.text.lower() for term in ("tassel", "bead", "fringe")), (
+        "unspecified_decoration_invented"
+    )
+
+
+def soft_edit(client: httpx.Client, options: dict) -> None:
+    current = {
+        "slots": [
+            {
+                "id": "slot1",
+                "hard": {
+                    "category": "Dress",
+                    "color": ["White"],
+                    "size": "M",
+                    "qty": 2,
+                    "max_price": None,
+                },
+                "soft": [
+                    {"id": "lace_top", "text": "lace on top"},
+                    {"id": "hem_detail", "text": "dangling details at the bottom"},
+                ],
+            }
+        ],
+        "max_total": 4000,
+    }
+    result = ask(
+        client,
+        options,
+        "Remove only the lace requirement. Keep everything else.",
+        current=current,
+        confirmed_fields=[
+            f"slot1.hard.{field}"
+            for field in (
+                "category",
+                "color",
+                "size",
+                "qty",
+            )
+        ]
+        + ["max_total"],
+    )
+    assert result.draft.slots[0].hard.model_dump() == current["slots"][0]["hard"], (
+        "soft_removal_changed_hard"
+    )
+    assert result.draft.max_total == 4000, "soft_removal_changed_budget"
+    assert [item.model_dump() for item in result.draft.slots[0].soft] == [
+        current["slots"][0]["soft"][1]
+    ], "soft_removal_changed_other_condition_or_id"
+
+
 def colors(client: httpx.Client, options: dict) -> None:
     result = ask(
         client,
@@ -154,11 +250,10 @@ def review(client: httpx.Client, options: dict) -> None:
         "optional_requirements_invitation_missing"
     )
     sizes = ask(client, options, "One black dress, size M or L, SGD 30 total.")
-    assert sizes.status == "needs_input", "size_alternatives_silently_accepted"
+    assert sizes.status == "needs_input", "multi_size_purchase_not_blocked"
     assert sizes.draft.slots[0].hard.size is None, "one_alternative_silently_selected"
-    assert any(path.endswith(".hard.size") for path in sizes.missing_fields), (
-        "unresolved_size_not_reported"
-    )
+    assert sizes.draft.slots[0].hard.size_allowlist == ["L", "M"], "size_alternatives_lost"
+    assert sizes.missing_fields == ["size_support"], "multi_size_rollout_not_reported"
     history = ask(
         client,
         options,
@@ -259,6 +354,8 @@ def main() -> int:
         choices=(
             "basics",
             "language",
+            "soft-details",
+            "soft-edit",
             "switch",
             "colors",
             "review",
@@ -305,6 +402,8 @@ def main() -> int:
             {
                 "basics": basics,
                 "language": language,
+                "soft-details": soft_details,
+                "soft-edit": soft_edit,
                 "switch": switch,
                 "colors": colors,
                 "review": review,

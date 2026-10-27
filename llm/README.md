@@ -23,6 +23,7 @@ startup, health checks and automated tests do not spend Groq quota.
 make llm-check           # Fake HTTP transport; no live provider requests
 make llm-provider-check  # One live request using synthetic data; consumes API quota
 make llm-parse-check     # Two live endpoint calls: initial draft and follow-up edit
+make llm-demo-parse-check # Four live D40 request extractions; no agent/checkout
 make llm-collect-check   # Three opt-in collection calls; proposed Core interface
 make llm                # Recreate the running LLM service with the configuration
 ```
@@ -93,6 +94,20 @@ M, $25 each and $45 total; then changing only color while preserving the rest.
 Core's stateless `/intents/parse` can separately verify the proxy path without
 creating a mandate. These checks make real calls and consume provider quota.
 
+Both parse modes share `soft_requirements.py`: independently checkable features
+are separate soft entries with unique IDs. "Lace on top and dangling details at
+the bottom" produces two conditions, retaining each location. Alternatives such
+as "cotton or linen" and one qualified condition such as "100% cotton" stay
+together. Untouched IDs/text survive later edits. No punctuation-based splitter
+or new contract fields are used; actual model interpretation still needs review.
+
+`make llm-demo-parse-check` validates the four exact D40 requests from
+`demo/README.md`: plain tee, joggers trap request, washable tee and joggers price
+watch. It checks each extracted category/color/size/quantity, independent budget
+fields and soft conditions. This tests parsing only; it does not demonstrate trap
+detection, agent selection, price triggers, signing or payment. It stops on failure
+without retrying or creating a mandate.
+
 Native live parse check (with the native LLM server running):
 
 ```sh
@@ -124,6 +139,14 @@ are checked in code. Model interpretation remains untrusted and reviewable.
 Out-of-scope requests redirect to supported clothing. Possible new purchases ask
 whether to keep the old conditions or reset; they cannot be ready until resolved.
 
+The unsigned collection prototype also records accepted size alternatives: "S or M"
+returns scalar `size: null` plus optional `size_allowlist: ["M", "S"]`. The list is
+omitted when unused and is retained across follow-ups. It uses its own confirmation
+path; it never means any size or S and M one each. The shopper can keep chatting
+and save the brief. `size_support` blocks readiness/signing even when every other
+decision is complete, pending Core/team approval of C35 and formal implementation.
+Legacy `/parse` and formal mandate types remain single-size and reject this field.
+
 Both parsing modes instruct replies to match the latest user's language, including
 the Chinese writing system, with explicit language requests taking precedence.
 English enum values or old draft text must not force English/Chinese responses.
@@ -134,6 +157,8 @@ Explicit live checks, each using only synthetic data and Groq quota:
 make llm-collect-check  # English missing qty/budget, completion, book refusal
 docker compose exec -T llm uv run --frozen python -m llm_service.check_collection --case language
 docker compose exec -T llm uv run --frozen python -m llm_service.check_collection --case switch
+docker compose exec -T llm uv run --frozen python -m llm_service.check_collection --case soft-details
+docker compose exec -T llm uv run --frozen python -m llm_service.check_collection --case soft-edit
 ```
 
 Those checks use an intentionally small **three-color synthetic fixture**, not
@@ -165,7 +190,11 @@ collection integration are deferred in the handoff checklist.
 
 [`src/llm_service/color_groups.py`](src/llm_service/color_groups.py) is the source
 of truth for color grouping (`colors-v1`). Both parse modes receive the same
-catalog-intersected group lists. The model emits internal per-slot selections;
+catalog-intersected group lists. The model emits a single instruction in each
+slot's internal `hard.color` field (null means unchanged/unanswered), rather than
+duplicating a public color array and an auxiliary directive list. Exact navy uses
+`colors: ["Dark Blue"]`; families use `groups`. Slot ownership comes from the
+containing slot, not a second model-generated ID. Explicit any uses `base: "any"`.
 Python performs union, replacement, current-selection edits and exclusions before
 returning the existing public `hard.color` list. No new frontend/Core fields are
 required for this internal extraction. The model still interprets the shopper's

@@ -174,19 +174,21 @@ def prompt_policy(colors: list[str]) -> dict:
 
 
 COLOR_INSTRUCTIONS = """
-Color selections are resolved in Python using the supplied color_policy. Return
-color_selections, one entry per slot ONLY when the user changes/sets its colors.
-This includes EXACT colors, not just groups, even WITHOUT catalog_options or a
-color_policy. A new hard.color=["Black"] MUST have a selection entry; returning
-color_selections=[] for it is invalid and the service will reject the response.
-Each entry contains slot_id, base, groups, colors, exclude_groups, exclude_colors.
+Colors are resolved in Python using the supplied color_policy. In YOUR model
+output, each slot's hard.color is ONE instruction object, or null when unanswered
+or unchanged. NEVER output a color array or an auxiliary color_selections field.
+The caller's current draft uses the public color list/null format; your OUTPUT
+instead uses this instruction object. Python turns it into the public color list.
+This applies to EXACT colors as well as groups, even WITHOUT catalog_options.
+Each instruction contains base, groups, colors, exclude_groups, exclude_colors.
+It belongs to the containing slot; never put slot_id inside it.
 base=selection replaces colors with the union of groups + exact colors;
 base=current edits the current colors (for example remove Black/add White);
 use it only if current actually contains that slot. For a full-text reparse with
 current=null, reconstruct the final selection from ordered updates instead.
 base=any means explicitly any color; exclusions restrict it to remaining supplied
 colors. Populate unused lists as []. Do not infer any color from an unanswered
-field. Preserve current slot colors when there is no color edit, with no entry.
+field. Preserve current slot colors when there is no color edit using hard.color=null.
 Use groups only for requested families (all blues, dark colors, 深色系); bare Blue
 is colors=["Blue"], navy is colors=["Dark Blue"]. Any color is base=any, NOT
 group=other or colors=["Other"]. Use exact colors for exact exclusions: not White
@@ -211,22 +213,26 @@ unconfirmed. Color selections must not change budgets, qty, other fields or slot
 For unlisted subjective families (neon, metallic, jewel tones, etc), ask for exact
 colors rather than inventing a group mapping; leave collection color unconfirmed.
 
-Examples (internal color_selections field):
+Examples (internal hard.color field, NOT the public array):
 New black T-shirt, even without catalog options:
-[{"slot_id":"slot1","base":"selection","groups":[],"colors":["Black"],
-  "exclude_groups":[],"exclude_colors":[]}]
+{"base":"selection","groups":[],"colors":["Black"],
+ "exclude_groups":[],"exclude_colors":[]}
+Navy cotton joggers, size M, under $60, relaxed fit:
+{"base":"selection","groups":[],"colors":["Dark Blue"],
+ "exclude_groups":[],"exclude_colors":[]}
 Change only color to White:
-[{"slot_id":"slot1","base":"selection","groups":[],"colors":["White"],
-  "exclude_groups":[],"exclude_colors":[]}]
+{"base":"selection","groups":[],"colors":["White"],
+ "exclude_groups":[],"exclude_colors":[]}
 All blues except Dark Blue, with supplied policy:
-[{"slot_id":"slot1","base":"selection","groups":["blue"],"colors":[],
-  "exclude_groups":[],"exclude_colors":["Dark Blue"]}]
-Only change quantity, preserving current colors: []
+{"base":"selection","groups":["blue"],"colors":[],
+ "exclude_groups":[],"exclude_colors":["Dark Blue"]}
+Explicit any color: {"base":"any","groups":[],"colors":[],
+ "exclude_groups":[],"exclude_colors":[]}
+Only change quantity, preserving current colors: null
 """
 
 
-class ColorSelection(StrictModel):
-    slot_id: str = Field(min_length=1)
+class ColorInstruction(StrictModel):
     base: Literal["selection", "current", "any"]
     groups: list[ColorGroup]
     colors: list[str]
@@ -239,6 +245,11 @@ class ColorSelection(StrictModel):
         if any(not value.strip() for value in values):
             raise ValueError("Concrete color labels must not be blank")
         return values
+
+
+class ColorSelection(ColorInstruction):
+    # Assigned by Python, never generated as a second copy of the slot identity.
+    slot_id: str = Field(min_length=1)
 
 
 @dataclass(frozen=True)

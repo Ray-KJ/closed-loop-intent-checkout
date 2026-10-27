@@ -1,8 +1,8 @@
 # LLM collection proposal and frontend follow-up
 
 **Status: proposed interface for Core review, not an accepted contract change.**
-The LLM branch implements it behind an explicit opt-in. Core and frontend have
-not been changed to use it. `docs/contracts.md` remains the agreed protocol.
+The LLM branch implements it behind an explicit opt-in. The frontend integration
+branch implements the proposed wrapper; Core has not yet been changed to accept it. `docs/contracts.md` remains the agreed protocol.
 
 ## Catalog vocabulary — selected approach, Core integration pending
 
@@ -129,9 +129,10 @@ valid cap is required even if the shopper explicitly says 'unlimited'.
    collection result is not the old `{slots, max_total, reply}` result.
 2. Supply `catalog_options` from Core, forward confirmed fields/pending switch
    statelessly, and return all collection metadata to the frontend.
-3. Agree the public API wrapper with the frontend owner. Prefer a new optional
-   `collection` object rather than changing the type/meaning of existing public
-   `slots[].hard.qty`. Frontend-facing freeze rules still apply.
+3. Agree the public API with the frontend owner. C34 now prefers a dedicated
+   opt-in `/intents/collect`, preserving existing `/intents/parse` types. The
+   prototype `collection` wrapper changes nullable-quantity/response types and
+   needs an explicit team freeze decision if retained.
 4. Do not create/register/sign a formal mandate from `needs_input`, `out_of_scope`
    or `confirm_switch`. Recheck the formal mandate with existing validators and
    spending-ceiling rules once ready. Do not coerce an unknown quantity into 1.
@@ -144,22 +145,24 @@ The nullable quantity belongs ONLY to the new conversation draft. No change to
 mandate storage, signed payloads, or formal positive-integer quantity is proposed.
 There are no new LLM credentials, DB access or callbacks to Core.
 
-## Frontend backlog — intentionally deferred
+## Frontend implementation — Core integration pending
 
-- [ ] Blank purchase defaults: remove automatic qty 1 / total budget SGD 60.
-- [ ] Three field states: unanswered, specific value, explicitly any. Show pending
+Implemented on `feat/frontend-llm`. See the [exact proposed public wrapper and test limits](frontend-collection-integration.md). These checks describe frontend code; Core collection/creation alignment is still pending.
+
+- [x] Blank purchase defaults: remove automatic qty 1 / total budget SGD 60.
+- [x] Three field states: unanswered, specific value, explicitly any. Show pending
   values as pending; do not render an unknown quantity as a confirmed 1.
-- [ ] Consume the collection response, never the old `singleFields` mapping for a
+- [x] Consume the collection response, never the old `singleFields` mapping for a
   nullable chat draft; preserve it when saving/restoring an unfinished brief.
-- [ ] Pass manual answers as confirmed fields. Chat edits update the same draft;
+- [x] Pass manual answers as confirmed fields. Chat edits update the same draft;
   completed fields are not repeatedly asked. Clear confirmations on explicit reset.
-- [ ] Render `missing_fields` as readable labels; group related questions and offer
+- [x] Render `missing_fields` as readable labels; group related questions and offer
   explicit any-color/any-size controls. A blank input alone does not mean any.
-- [ ] Save unfinished drafts; enable review only for `ready`. Explain what is
+- [x] Save unfinished drafts; enable review only for `ready`. Explain what is
   missing beside the action instead of disabling it without an explanation.
-- [ ] Offer keep-conditions/start-fresh for `confirm_switch`, plus a new-brief action.
-- [ ] Explain out-of-scope items and offer the three supported clothing categories.
-- [ ] Stop using `updatedRequest(previous, message)` to append every chat turn into
+- [x] Offer keep-conditions/start-fresh for `confirm_switch`, plus a new-brief action.
+- [x] Explain out-of-scope items and offer the three supported clothing categories.
+- [x] Stop using `updatedRequest(previous, message)` to append every chat turn into
   the visible "Your request". Keep the transcript in chat; show a readable current
   supported-purchase summary generated from the reviewed draft separately. Rejected
   requests/replies (for example, a book title/refusal) must not enter that summary
@@ -167,44 +170,57 @@ There are no new LLM credentials, DB access or callbacks to Core.
   supported brief unchanged; a subsequent supported purchase replaces it after
   resolving keep/reset when needed. Agree how Core receives this summary/reviewed
   draft before replacing the raw text currently needed by `POST /intents`.
-- [ ] Get category/color/size options from Core. Replace remaining duplicated size
+- [x] Get category/color/size options from Core. Replace duplicated size
   lists in agent/edit forms. Never treat options as proof every combination exists.
-- [ ] Replace full-width color checkbox rows with a searchable, responsive multi-select
-  swatch grid. Keep canonical color names visible, show selected colors as removable
+- [x] Replace full-width color checkbox rows with an always-visible, responsive
+  multi-select swatch grid; no search input or unanswered-state button. Keep canonical color names visible, show selected colors as removable
   chips, and offer explicit any-color selection separately from unanswered.
-  Group/collapse color families or use a picker so all 42 colors do not expand the
-  main form. A family heading must not silently select every shade in that family.
+  Display every supplied catalog color in the grid; no typing or expansion is
+  required. The source of eligibility remains Core, not a local hardcoded list.
   Use labels, focus states and checkmarks; color alone must not communicate selection.
   CSVs provide color names, not verified RGB/hex values: swatches are illustrative,
   with a labeled neutral/hatched fallback for ambiguous Other colors. Product photos
   remain the reference. Visual swatch mappings do not define catalog eligibility.
-- [ ] Product starting points may suggest category/color/size, but a listing price
+- [x] Product starting points may suggest category/color/size, but a listing price
   is not a budget and a default quantity is not a user answer; require confirmation.
-- [ ] Show the LLM's user-language reply without translating it to fixed Chinese;
+- [x] Show the LLM's user-language reply without translating it to fixed Chinese;
   display human wording instead of slot ids. Canonical machine values stay English.
-- [ ] Preserve independent per-item/total caps, ids and explicit removals across
+- [x] Preserve independent per-item/total caps, ids and explicit removals across
   follow-ups, manual edits, saving, review and final Core mandate creation.
-- [ ] Keep the main budget control simple; put an explicitly supplied per-unit cap
-  in expandable advanced details rather than dropping it. Label each versus total.
+- [x] Keep the main budget control simple; hide the per-unit input while retaining any
+  explicit per-unit cap in state, wire data and purchase/signing summaries.
   For a single slot with one chosen variant, total / qty (rounded down to cents)
-  can be shown as a derived affordable unit price, and unit cap * qty as a derived
-  cart ceiling. These are display calculations, not replacements for the original
+  could be shown as a derived affordable unit price, and unit cap * qty as a derived
+  cart ceiling; the current simplified form omits this display. These would not replace the original
   signed limits. Quantity edits must not silently change either explicit ceiling.
-- [ ] At `ready`, invite review/signing and optional material/fit/care messages.
+- [x] At `ready`, invite review/signing and optional material/fit/care messages.
   Readiness does not mean a match exists or a purchase/signature already happened.
-- [ ] Cover English/Chinese, missing qty/budget, explicit any, books, category
+- [x] Cover English/Chinese, missing qty/budget, explicit any, books, category
   switches and old saved drafts in frontend regression tests.
 
 No separate scenario gallery, multi-product UI or new auth flow is part of this work.
 
-## Size alternatives — separate contract discussion
+## Size alternatives — C35 collection prototype; formal implementation pending
 
-The current signed `hard.size` is one enum value or null. Keep this shape for now.
-When the user asks for M or L, explain the current one-size restriction and ask
-which one; do not silently choose one or turn it into confirmed any-size. A future
-list could mean acceptable alternatives (M OR L), whereas buying M AND L requires
-separate quantities/variants and a cart change. Both need Core agreement, signed
-payload/check/search changes and frontend controls before implementation.
+The current signed `hard.size` and legacy `/parse` remain one enum value or null.
+The opt-in unsigned collection prototype can now record "S or M" as accepted
+alternatives. Internally the model uses one `hard.size` array; Python returns
+`hard: {..., size: null, size_allowlist: ["M", "S"]}` in the collection DTO only.
+The optional list is omitted when unused; no list is inserted into old drafts.
+Confirmations use `<slot>.hard.size_allowlist`. Unrelated edits preserve it.
+
+The frontend stores alternatives in local `preview_sizes` and sends them back only
+for collection. It keeps chatting/saving, displays both size buttons and blocks
+formal creation/review before any server write. Collection reports `needs_input`
+and `missing_fields: ["size_support"]` when all other decisions are complete; its
+reply acknowledges the choices without forcing one or inviting signing. Changing
+to one size or explicit Any removes the list and resumes the scalar flow.
+
+"S and M, one each" is mixed-variant allocation: clarify it instead of treating it
+as OR or creating extra slots. Formal multi-size validation, matching, price
+watches, signing and rollout still require Core/team agreement under draft C35.
+The experimental local adapter understands this DTO; production Core integration
+is pending. Never send this chat-only field to a legacy formal mandate endpoint.
 
 Color families follow the existing contract: with supplied vocabulary, expand
 "dark colors" into Black plus all `Dark ` values and show the whole proposed list
@@ -215,9 +231,17 @@ The policy is now centralized in
 [`llm_service/color_groups.py`](../llm/src/llm_service/color_groups.py), shared by
 both LLM modes. Light also includes White and Off White. Hue families and explicit
 reviewable defaults for bright/pastel/neutral/warm/cool/earth are documented in
-the [LLM README](../llm/README.md#shared-color-policy). LLM-only extraction fields
-(`color_selections`) never appear in Core/frontend responses or signed payloads.
-Python resolves them using supplied catalog options. New group names/aliases or
+the [LLM README](../llm/README.md#shared-color-policy). The model now emits one
+instruction in each internal `hard.color`, instead of a redundant array plus
+`color_selections`. Python resolves it into the existing public color list/null;
+Core/frontend responses and signed payloads keep their current format. New group names/aliases or
 membership changes should be made there with policy tests, not in two prompts.
 No change to Core storage or the signed color-list type is required. Core still
 must supply current vocabulary; these lists are not inventory guarantees.
+
+Production interface and size-list decisions are now draft C34/C35 in
+[the contract proposal log](../core/contract-proposals.md). No formal contract was
+changed. The prototype collection wrapper is not assumed freeze-compatible: C34
+asks Core/team to choose a separate production collection route or an explicitly
+approved version/exception. C35 proposes a new optional signed size allowlist,
+never a silent type replacement of the current scalar `hard.size`.
