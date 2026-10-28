@@ -324,3 +324,16 @@ The trap changes "cotton" mid-sentence rather than the first word: the agent rea
 - A restock watch ("buy when my size is back"): the watch reacts only to price drops, and a new trigger cannot land before the freeze.
 
 **Revisit if.** The price-trigger build is not working by Nov 7: drop scenario 4, and scenario 2 carries the trap.
+
+## D41. A new opt-in route counts as an addition under the freeze [proposed 2026-10-29, for team review in this PR; refines D39]
+
+**Decision.** A new route that changes no existing route's request, response or meaning counts as an addition under the freeze (D39), like a new optional field. `POST /intents/collect` is the first such route: the frontend's chat sends its unsigned draft there, with a `null` quantity meaning "not answered yet", and `POST /intents/parse` keeps its request and response types. Widening a field on an existing route, such as letting `/intents/parse`'s `current.slots[].hard.qty` be `null`, still needs a team decision and a new entry. Contracts section 5; proposal C34 (c).
+
+**Why.** The freeze exists so that no page built against the contract breaks. A route no existing page calls cannot break one: a page that never sends to it sees nothing change, and a page that does sees a 404 or 405 from an older Core, which reads as "chat not available". The chat needs a draft shape the mandate's types forbid (a `null` quantity), and putting it on its own route keeps the mandate's shape, which is signed, out of reach of the chat.
+
+**Rejected.**
+- A `collection` wrapper on `/intents/parse`: it widens an existing field's type and returns a different top-level result, which is a change of meaning, not an addition.
+- A `[done]` line in the contract with no entry: the next route added under the freeze would have no reasoning to follow.
+- A `features.intent_collection` flag on `/catalog/options`: Core and the frontend ship together for the demo, and a flag that is always `true` switches nothing off.
+
+**Revisit if.** A new route makes an existing route's answer change, or a page relies on a route being absent: then it is not an addition, and it needs a team decision.
