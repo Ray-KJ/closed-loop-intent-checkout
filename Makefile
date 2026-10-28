@@ -6,7 +6,7 @@ SETUP_CHECK = $(COMPOSE) run --build --rm --no-deps -v "$(CURDIR)/scripts:/check
         check setup-check frontend-check core-check llm-check smoke db-password \
         native-up native-core native-down migrate local-frontend-setup local-frontend-check \
         llm-provider-check llm-parse-check llm-demo-parse-check llm-collect-check \
-        llm-demo-judge-check import-catalog
+        llm-demo-judge-check import-catalog demo-trap
 
 help:
 	@echo "make up      Build and start Frontend, Core, LLM and PostgreSQL"
@@ -17,6 +17,7 @@ help:
 	@echo "make native-core  Also run Core with its localhost port"
 	@echo "make db-password  Rotate an existing DB password without deleting data"
 	@echo "make import-catalog  Load the prepared H&M catalog from data/catalog (run after make migrate)"
+	@echo "make demo-trap  Plant the D40 demo trap (run after make import-catalog)"
 
 env:
 	@sh scripts/setup-env.sh
@@ -70,6 +71,10 @@ migrate: env
 import-catalog: env
 	$(COMPOSE) up -d --wait db
 	$(COMPOSE) run --build --rm --no-deps -v "$(CURDIR)/data/catalog:/catalog:ro" core uv run --frozen python -m core.catalog_import /catalog
+
+demo-trap: env
+	$(COMPOSE) up -d --wait db
+	$(COMPOSE) run --build --rm --no-deps core uv run --frozen python -m core.demo_trap
 
 check: setup-check frontend-check core-check llm-check
 
