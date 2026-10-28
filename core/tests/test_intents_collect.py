@@ -301,3 +301,20 @@ def test_collect_refuses_zero_max_price(api, fake_llm, fresh_user):
 def test_collect_refuses_unsafe_max_total(api, fake_llm, fresh_user):
     current = _current(_slot(), max_total=9007199254740992)
     _assert_refused(api, fake_llm, fresh_user, _body(current=current))
+
+
+def test_collect_accepts_every_confirmable_field(api, fake_llm, fresh_user):
+    fake_llm.body = _result()
+    assert fake_llm.requests == []
+    confirmed = [
+        "max_total",
+        "slot1.hard.max_price",
+        "slot1.hard.qty",
+        "slot1.hard.size",
+        "slot1.hard.color",
+        "slot1.hard.category",
+    ]
+    body = _body(current=_current(_slot(), max_total=12000), confirmed_fields=confirmed)
+    r = _post(api, fresh_user(), body)
+    assert r.status_code == 200, r.text
+    assert _sent(fake_llm)["confirmed_fields"] == confirmed

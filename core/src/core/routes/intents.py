@@ -101,7 +101,7 @@ _BODY_CONFIG = ConfigDict(extra="forbid", strict=True)
 _MAX_SAFE = 2**53 - 1
 _MAX_SLOTS = 3
 _CATEGORIES = get_args(Category)
-_HARD_FIELDS = ("category", "color", "size", "qty", "max_price")
+_HARD_FIELDS = ("category", "color", "size", "qty", "max_price")  # rule: confirmable_fields
 
 
 class CreateIntent(BaseModel):
