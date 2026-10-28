@@ -151,9 +151,12 @@ or PostgreSQL is required for the full Docker stack.
 ```sh
 make up
 make migrate
+make import-catalog
 make check
 make smoke
 ```
+
+`make import-catalog` loads SY's catalog from `data/catalog/` (not in Git; the folder comes from SY's prepare step) and is refused on a database that already holds catalog rows.
 
 `make up` generates missing local configuration, builds locked images and waits for
 service readiness. `make migrate` explicitly applies Core's versioned database
@@ -222,6 +225,7 @@ PostgreSQL 17 scaffold on port 5433 and its data are not removed or reused.
 | `make setup` | Build images without starting services |
 | `make up` / `make down` | Start / stop the complete stack; retain volumes |
 | `make migrate` | Apply Core's database migrations explicitly |
+| `make import-catalog` | Load the prepared H&M catalog from data/catalog (once per fresh database) |
 | `make db-password` | Upgrade an existing database password and matching local config |
 | `make native-up` / `make native-core` | Opt in to localhost backend ports for native work |
 | `make native-down` | Stop the native-port stack; retain volumes |
