@@ -155,9 +155,11 @@ Moved into contracts section 4 (2026-10-19).
 - Slot fit is checked on the unlocked read only, not again on the locked rows. Accepted (Core owner, 2026-10-24): a DRAFT candidate would have to be edited, registered, signed and run to `no_match` between two adjacent statements of the drop, and a drop waiting on an edit's lock sees a DRAFT row and skips it.
 **Affects.** `price_trigger.py` only. Frontend: nothing.
 
-## C28. What the walking skeleton had to choose [draft]
+## C28. What the walking skeleton had to choose [accepted]
 
-(f), (g) and (h) accepted and moved into contracts §5 ("Core ↔ LLM service") (2026-10-23), with (g) widened to malformed picks (`invalid_pick`); the other points are still draft.
+(f), (g) and (h) accepted and moved into contracts §5 ("Core ↔ LLM service") (2026-10-23), with (g) widened to malformed picks (`invalid_pick`).
+
+(a) to (e) accepted as built and moved into contracts §3, and (j) into contracts §5 ("Events stream") (2026-10-29). (i) answered for now by C32 (f), in contracts §4 ("Runs and watching").
 
 (g) and (h) built in Core (core/c28-rejections): a bad search or a malformed pick is a rejected step, and every history entry carries its step's `rejections`. What the build had to choose is C33.
 
@@ -175,7 +177,9 @@ Moved into contracts section 4 (2026-10-19).
 - (j) When `run.started` is written. Core writes it when the run starts executing, not when the run row is stored. A `price_drop` run waiting for the worker therefore has no events yet, and the stream shows nothing for it until the worker picks it up.
 **Affects.** contracts.md section 3 (a to e), section 5 `/judge` (f), section 5 agent steps (g, h), section 4 outcomes (i), section 5 "Events stream" (j). Frontend: nothing changes in shapes it reads.
 
-## C29. The events stream sends `Cache-Control: no-cache` [draft]
+## C29. The events stream sends `Cache-Control: no-cache` [accepted]
+
+Accepted as built and moved into contracts §5 ("Events stream") (2026-10-29).
 
 **Gap.** Contracts section 5 ("Events stream") fixes the media type, the event lines, keep-alive and closing, but no caching header. Without one, a browser or the Vite dev proxy may cache or hold back a `text/event-stream` response.
 **Proposal.**
@@ -183,7 +187,9 @@ Moved into contracts section 4 (2026-10-19).
 - An addition the frontend sees, which the freeze allows: no page has to change for it. `X-Accel-Buffering` is left out, as there is no nginx in the setup.
 **Affects.** contracts.md section 5 ("Events stream"). Frontend: nothing to change; the header only stops caching of the stream.
 
-## C30. Demo funds hands the ledger a per-caller key [draft]
+## C30. Demo funds hands the ledger a per-caller key [accepted]
+
+Accepted as built and moved into contracts §5 ("Idempotency") and §6 (2026-10-29).
 
 **Gap.** Contracts section 5 ("Idempotency") scopes an `Idempotency-Key` to the caller, while section 6 says a ledger key replayed with a different wallet is refused, and the ledger's key column is unique across all users. Passed through unchanged, another user's first use of a key on `/wallet/demo-funds` would be refused (`idempotency_key_reused`), which also reveals that the key exists.
 **Proposal.**
@@ -202,7 +208,9 @@ Moved into contracts section 4 (2026-10-19).
 - Until then, nothing may change the isolation level.
 **Affects.** `core/db.py` (a later task), `docs/setup.md` if the server default is documented there. Frontend: nothing.
 
-## C32. What agent wiring had to choose [draft]
+## C32. What agent wiring had to choose [accepted]
+
+(a) to (d) and (f) accepted as built and moved into contracts §4 ("Runs and watching"), and (e) into contracts §5 ("Core ↔ LLM service") (2026-10-29). (d) and (f) are accepted for now, fix queued before the demo.
 
 **Gap.** Contracts section 4 ("Runs and watching") lists a run's outcomes and reasons but not which checkout refusal maps to which, when a run checks its mandate, or what a confirm run whose check fails ends as. The agent-wiring task had to choose each.
 **Proposal.**
@@ -228,6 +236,8 @@ Moved into contracts section 4 (2026-10-19).
 
 ## C34. Catalog-aware requirement collection before a formal mandate [draft]
 
+(b) and (c) accepted and moved into contracts §5 (`POST /intents/collect`, the Collection result and its input rules, the collect form of `/parse`) (2026-10-29). (a) accepted for the collect call only: the `/parse` calls behind `POST /intents` and `POST /intents/parse` send no `catalog_options`. (d) and (f) still [draft]; (d)'s path format (`<slot>.hard.<field>`, `max_total`) is in the contract as the confirmation paths Core checks. (e) deferred. No `features.intent_collection` flag: a 404 or 405 from the route means chat is not available. The new route is proposed as an addition under the freeze in D41.
+
 **Submitted.** 2026-10-27, frontend/LLM owner; pending Core owner and team review.
 No production contract or Core route has been changed. The existing frontend/LLM
 branch and optional local preview are prototypes of the behavior, not approval of
@@ -243,19 +253,19 @@ rejected book request or lose reviewed/manual conditions.
 
 **Proposal.** Review these parts separately:
 
-- **(a) Core-to-LLM vocabulary.** Core supplies optional `catalog_options:
+- **(a) Core-to-LLM vocabulary.** [accepted, collect call only, contracts §5] Core supplies optional `catalog_options:
   {categories, colors, sizes}` on LLM `/parse`, from the same internal source as
   `GET /catalog/options`. Send it on both conversation calls and any creation-time
   re-parse. LLM never calls Core/DB. This is vocabulary, not stock or proof that
   every combination exists. Legacy calls without options remain supported.
-- **(b) Separate collection DTO.** LLM `/parse` opts in with `mode: "collect"` and
+- **(b) Separate collection DTO.** [accepted, contracts §5] LLM `/parse` opts in with `mode: "collect"` and
   receives `{raw_request, current, confirmed_fields, pending_switch, catalog_options}`.
   Its result is `{draft, status, confirmed_fields, missing_fields, reply}`. Only this
   unsigned chat draft permits `qty: null`. `status` is `needs_input`, `ready`,
   `out_of_scope` or `confirm_switch`; these are dialogue states, never new mandate
   lifecycle states. Replies follow the user's language. IDs and independent
   `hard.max_price` / `max_total` survive edits.
-- **(c) Public interface decision.** Prefer adding a dedicated opt-in
+- **(c) Public interface decision.** [accepted, contracts §5] Prefer adding a dedicated opt-in
   `POST /intents/collect`, taking `{raw_request, current, confirmed_fields,
   pending_switch}` and returning the collection result above. Keep existing
   `/intents/parse` request/response types unchanged. The chat draft's nullable
@@ -266,7 +276,7 @@ rejected book request or lose reviewed/manual conditions.
   freeze-compatible optional-field addition. A negotiated version/explicit freeze
   exception would be needed to keep that wrapper. Core owner/team must choose the
   production interface, including whether a new route is allowed under D39.
-- **(d) Confirmation semantics.** Record paths such as `slot1.hard.color`,
+- **(d) Confirmation semantics.** [draft; path format in contracts §5] Record paths such as `slot1.hard.color`,
   `slot1.hard.qty`, `max_total`. Null plus no confirmation means unanswered;
   confirmed null color/size means explicitly any. Missing quantity stays null,
   not 1. Resolved color-family selections are concrete, reviewable suggestions,
@@ -274,7 +284,7 @@ rejected book request or lose reviewed/manual conditions.
   its transcript/refusal never becomes the active request. A pending null category
   is not an established purchase, so a later category answer completes that slot
   without a keep/reset question. A real purchase switch waits for keep/reset.
-- **(e) Reviewed creation.** Consider an optional `reviewed_draft: {slots, max_total}`
+- **(e) Reviewed creation.** [deferred] Consider an optional `reviewed_draft: {slots, max_total}`
   on existing `POST /intents`, alongside its unchanged `raw_request` and `mode`.
   When present, Core validates it as a FORMAL draft (positive quantity, spending
   ceiling, exact vocabulary, unique IDs), canonicalizes it and uses those exact
@@ -283,7 +293,7 @@ rejected book request or lose reviewed/manual conditions.
   permissions, registration/signing and payment checks remain Core-owned. Legacy
   creation without the field remains unchanged. This field is a proposal only;
   the current frontend still sends a reconstructed request followed by exact PATCH.
-- **(f) Readiness.** New collection clients ask for category/quantity and a spending
+- **(f) Readiness.** [draft] New collection clients ask for category/quantity and a spending
   ceiling, plus a specific or explicitly-any color/size. Optional soft conditions
   remain welcome. `ready` enables review, never automatic signing/payment. Core
   still validates the formal mandate; existing clients' nullable category/size
@@ -315,6 +325,8 @@ metadata, collection validation, reviewed creation, frontend adapters and tests.
 No new DB/provider credentials or LLM-to-Core access.
 
 ## C35. Alternative sizes for one chosen variant per slot [draft]
+
+Deferred (2026-10-29). For the LLM owner: Core's `POST /intents/collect` refuses `size_allowlist` (a request with it is a validation 422, an answer with it is 503 `llm_unavailable`), so collect mode should stop emitting it until C35 lands.
 
 **Submitted.** 2026-10-27, frontend/LLM owner; pending Core owner and team review.
 Multi-size authorization is NOT implemented or enabled by this proposal. The

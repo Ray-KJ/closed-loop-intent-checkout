@@ -138,6 +138,11 @@ The result of checking one cart against one mandate.
 - **Quote guard (enforced in Core):** a judge verdict whose `quote` is not an exact substring of the named product field is downgraded to `exception`. The judge cannot pass or fail anything on evidence that is not in the listing.
 - **Fail closed:** if the LLM service errors or times out, the affected soft constraints are `exception`, never `pass`.
 - Such a row's `evidence` is still an object, `{"quote": null, "source_field": null}`: no quote was read, so both are `null`. It is never `null` itself, so a reader can always test `evidence.quote`. Its `model` is `null`, not left out: no model answered.
+- Evidence field names: the category row's `field` is `product.category` and the colour row's is `variant.color`, beside `variant.size` and `item.unit_price` above (C28 a).
+- A hard field that is `null` (`category`, `color`, `size`, `max_price`) has no row, as for `max_total` (C28 b).
+- Row order: for each slot in mandate order, its hard rows (category, colour, size, `max_price`), then its soft rows in the slot's order; then `max_total`, then `seller_allowlist` (C28 c).
+- A row the quote guard downgrades to `exception` has evidence `{"quote": null, "source_field": null}`, since no quote is backed by the listing, and keeps the judge's `model`, since a model did answer (C28 d).
+- A constraint the judge left out of its answer is `exception` with that null evidence and `model` `null`, as for an LLM failure. On a duplicate `constraint_id` the first row wins; rows for ids not asked about are ignored (C28 e).
 - `actor` values: `user` | `agent` | `rule_engine` | `llm_judge` | `platform_ops`. The same set is used in the lifecycle log.
 
 ## 4. Lifecycle
@@ -161,6 +166,11 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
 - After shipment, revocation is rejected; the order goes to the delivery check or a dispute.
 - **One cart is one order**, however many items it holds: one checkout, one escrow hold, one delivery, one dispute. Delivery and disputes are all-or-nothing for the order; there is no partial release or refund.
 - **Runs and watching.** A run is one pass of the orchestrator: agent loop, pricing, check, then checkout (autonomous, verdict `pass`) or waiting for `/approve-cart` (confirm). `POST /intents/{id}/run` starts one (trigger `user`); a price drop starts one (trigger `price_drop`). A run never moves the mandate except through checkout, so an `APPROVED` mandate stays `APPROVED` whatever the run finds. A run ends with one outcome: `checked_out`, `awaiting_approval`, `blocked` (autonomous, verdict not `pass`), `no_match` (12 steps with no accepted pick), `checkout_failed` (reason `insufficient_funds` or `cart_changed`), or `stopped` (reason `expired` or `revoked`). Or it fails on an error (reason `llm_unavailable` or `internal_error`).
+  - Checkout's `out_of_stock` and `cart_hash_mismatch` (the price changed since the check) both end the run `checkout_failed` with reason `cart_changed`, as `/approve-cart`'s 409 `cart_changed` does (C32 a).
+  - The stop check reads the mandate, unlocked, before each agent step, after the loop, and before ending `blocked` or `awaiting_approval`; on the autonomous path with verdict `pass`, checkout's own lock decides instead. So a revoke that lands after the last check of a confirm or blocked run still records that outcome on a `REVOKED` mandate, and `/approve-cart` then refuses the terminal mandate. An autonomous run revoked during the judge call still records its passing cart and `checkout_hash`; checkout then refuses the terminal mandate under its lock before any money moves, and the run ends `stopped`/`revoked` (C32 b).
+  - Expiry noticed between steps stops the run `stopped`/`expired` without writing `EXPIRED` (a run never moves the mandate except through checkout); expiry noticed by checkout writes `EXPIRED`, because checkout commits the move (D16). The read side reports `expired` either way (C32 c).
+  - Accepted for now; fix queued before the demo: a run that finds its mandate in another non-`APPROVED` status (such as `FULFILLING`, moved by `/approve-cart` of an earlier run's cart) fails with reason `internal_error` (C32 d).
+  - Accepted for now; fix queued before the demo: a confirm run whose check fails (verdict `fail`) ends `awaiting_approval`, with `cart_approval_options` `null` and no watch, so the page shows no approve button; `/approve-cart` would refuse that cart with `verdict_fail`. This answers C28 (i) for now (C32 f).
 - **Watching.** A mandate is watching while it is `APPROVED`, not expired, and its latest run ended `no_match` or `blocked`. It does not fail. A blocked run keeps watching so that a cheaper look-alike crossing the price line first does not end the watch (D40). The next run leaves the look-alike out of the agent's search results when the look-alike failed a row about the product itself (C23, section 5 "Core ↔ LLM service"). When a variant's price goes down, Core starts a run for every watching mandate, of any user, that has a slot whose `category` is the variant's product's category and whose `max_price` is `null` or at least the new price. A slot whose `category` is `null` never fits a price drop (C24). A mandate with a run in progress is skipped. A price rise starts nothing. In the demo, the only thing that changes a price is the demo control (`POST /demo/variants/{variant_id}/price`, section 5). A watching mandate still expires at `expires_at` (D16, D22), and then no run starts. The check is unchanged: `max_price` and `max_total` are hard constraints, so a cart above them fails before money moves.
 - **Checkout is one database transaction:** the cart hash equals `checkout_hash`, then the verdict check (autonomous: a verdict with `overall = pass` whose `intent_id` matches the mandate and whose `cart_hash` matches the cart being paid for; confirm: a stored approval record whose `intent_id` matches the mandate and whose `cart_hash` matches the cart being paid for), then the mandate moves APPROVED → FULFILLING, then the wallet is debited into escrow. All of it happens or none of it does.
 - **Approval record** (confirm mode), read by the confirm branch above:
@@ -189,6 +199,7 @@ States: `DRAFT → REGISTERED → APPROVED → FULFILLING → COMPLETED | COMPLE
 |---|---|---|
 | POST | `/intents` | `{raw_request, mode}` → 201, the mandate view in `DRAFT` (Core calls `/parse`; Core sets `user_id` from the header and the default `expires_at` = `created_at` + 24 h) |
 | POST | `/intents/parse` | `{raw_request: string, current: {slots, max_total} \| null}` → `{slots, max_total: int \| null, reply: string \| null}`. Stateless: Core calls `/parse` and writes nothing. `current` is the draft being edited, or `null`; `reply` is text for the chat, or `null` when the LLM service gives none. The frontend uses it for its multi-turn brief, then creates the mandate with `POST /intents` and sets the fields with `PATCH` |
+| POST | `/intents/collect` | `{raw_request: string, current: chat draft \| null = null, confirmed_fields: [string] = [], pending_switch: bool = false}` → the **Collection result** (below). Stateless: Core reads its catalog options, calls `/parse` in collect mode, and writes nothing. A chat draft is `{slots: [{id, hard: {category, color, size, max_price, qty: int \| null}, soft}], max_total}`: the frontend's unsigned chat draft, where a `null` `qty` means not answered yet. It is not a mandate and is never signed; the frontend creates the mandate with `POST /intents` and sets its fields with `PATCH`. `POST /intents/parse` is unchanged (C34 c, D41) |
 | PATCH | `/intents/{id}` | edit `slots` / `max_total` / `seller_allowlist` / `expires_at` while `DRAFT` (1 to 3 slots; `seller_allowlist` is `null` for any seller or a non-empty set, and `[]` is a 422, section 1; Core sorts and dedupes set-valued fields, see Conventions). `expires_at` input, rendering and range as in section 1; out of range is a 422 with `expires_too_soon` or `expires_too_late`. Returns the mandate view as stored. The frontend sends one slot; Core accepts 1 to 3 |
 | POST | `/intents/{id}/register` | → `REGISTERED`; returns the request options (below): `challenge` is the raw 32-byte digest of section 1, base64url, and `allowCredentials` lists the user's passkeys. Rejects with every failing reason, in this order: `unbounded` (no spending ceiling), then `expires_too_soon` or `expires_too_late` (section 1); the mandate stays `DRAFT`. An `expires_at` already passed moves it to `EXPIRED` (section 4) |
 | POST | `/intents/{id}/sign` | passkey assertion `{credential_id, authenticator_data, client_data_json, signature}` → `APPROVED`. Core recomputes the challenge from the stored mandate and runs the checks in section 8 ("Verification"); `credential_id` must belong to the mandate's `user_id`. Returns the mandate view, `APPROVED` |
@@ -341,13 +352,34 @@ Binary values (`challenge`, `user.id`, credential `id`) are base64url. `transpor
 
 `GET /orders/{id}` adds `"verdict": verdict` and `"log": [log entry]`.
 
+**Collection result** (`POST /intents/collect`, C34 b):
+
+```
+{ "draft": chat draft, "status": "ready" | "needs_input" | "out_of_scope" | "confirm_switch",
+  "confirmed_fields": [string], "missing_fields": [string], "reply": string }
+```
+
+`draft` has the chat draft's shape (the `/intents/collect` row), with `qty: int | null`. `status` is a dialogue state, never a mandate status. Core checks the answer's shape only and passes it on as the LLM service gave it; an answer of another shape, or with another `status`, is 503 `llm_unavailable`.
+
+The chat draft's input rules are Core's, and the LLM service conforms to them (C34 b). Core refuses a body that breaks one with FastAPI's validation 422 and does not call the LLM service:
+
+- `raw_request` is not blank;
+- `current` has 0 to 3 slots, with unique, non-blank ids;
+- each soft entry's `id` and `text` are not blank, and soft ids are unique within a slot;
+- `color` is `null` or a non-empty list of non-blank names;
+- `category`, when not `null`, is one of `Trousers`, `T-shirt`, `Dress`, and `size`, when not `null`, one of `XS`–`XL`;
+- `qty`, `max_price` and `max_total` are `null` or 1 to 2^53 − 1;
+- `confirmed_fields` has no repeats, and each path names a field of `current`: `max_total`, or `<slot id>.hard.<field>` for a slot of `current` and a field among `category`, `color`, `size`, `qty`, `max_price` (C34 d's path format).
+
+Catalog colours, readiness and `missing_fields` are the LLM service's, since they depend on the catalog or the dialogue. A colour outside the catalog is not refused; the LLM service reports it in `missing_fields`.
+
 #### Errors
 
 Every route except `/health` and `/webhooks/stripe` can answer 401 `unknown_user`. Every route can answer FastAPI's validation 422. Every `{id}` route and `/catalog/products/{id}` can answer 404 `not_found`. On top of those:
 
 | Route | Status: reasons |
 |---|---|
-| `POST /intents`, `POST /intents/parse` | 503: `llm_unavailable` |
+| `POST /intents`, `POST /intents/parse`, `POST /intents/collect` | 503: `llm_unavailable` |
 | `POST /intents` | 422: `unknown_value`, when the parse gives a `color` or `size` outside the catalog, with `field` and `allowed` as for `PATCH`; `parse_invalid`, when the LLM service's parse breaks a mandate rule (section 1) other than the catalog vocabulary. `field` is the path of the first broken rule, keys joined by dots and list positions in brackets (`slots`, `slots[0].hard.max_price`), and `value` is the parsed value found there (`0`, or the whole `slots` list). Nothing is stored |
 | `PATCH /intents/{id}` | 409: `not_draft`, `expired`. 422: `expires_too_soon`, `expires_too_late`, `unknown_value` (a `color` or `size` outside the catalog) |
 | `POST /intents/{id}/register` | 409: `not_allowed`, `terminal_state`, `expired`. 422: every failing one of `unbounded`, `expires_too_soon`, `expires_too_late`, in that order |
@@ -364,11 +396,13 @@ Every route except `/health` and `/webhooks/stripe` can answer 401 `unknown_user
 | `POST /passkeys/register/begin` | 409: `already_enrolled` |
 | `POST /passkeys/register/finish` | 409: `already_enrolled`, `credential_exists`. 422: `challenge_expired`, `verification_failed`, `uv_required` |
 
+`POST /intents/collect` answers 401 `unknown_user` and FastAPI's validation 422 like any route; its 422 covers the chat draft's input rules (the Collection result, above).
+
 409 `expired` means the request found `expires_at` passed and Core has moved the mandate to `EXPIRED` (D16); `/revoke` is the exception and returns 200 (above). `not_held` means the order's escrow is already released or refunded.
 
 #### Idempotency
 
-`/approve-cart` and `/wallet/demo-funds` take an `Idempotency-Key` header: 1 to 255 printable ASCII characters, scoped to the caller. The frontend sends a fresh UUID per user action, and the same one on a retry. A repeat with the same key and the same request returns the first response (status and body) and does nothing again; the same key with a different request is 409 `idempotency_key_reused`. Without the header Core makes a fresh key, so a retry runs again: `/approve-cart` then fails on state (409 `not_allowed`), and `/wallet/demo-funds` credits twice. `/run` takes no key (see its row).
+`/approve-cart` and `/wallet/demo-funds` take an `Idempotency-Key` header: 1 to 255 printable ASCII characters, scoped to the caller. The frontend sends a fresh UUID per user action, and the same one on a retry. A repeat with the same key and the same request returns the first response (status and body) and does nothing again; the same key with a different request is 409 `idempotency_key_reused`. Without the header Core makes a fresh key, so a retry runs again: `/approve-cart` then fails on state (409 `not_allowed`), and `/wallet/demo-funds` credits twice. `/run` takes no key (see its row). One key space per caller covers both routes, so a key used on `/approve-cart` is spent for `/wallet/demo-funds` too. Demo funds hands the ledger a one-to-one key made from (user_id, key), so two users' keys never meet in the ledger and section 6's different-wallet refusal cannot arise for demo funds; the caller's own key space is unchanged (C30).
 
 #### Events stream
 
@@ -384,6 +418,8 @@ Every route except `/health` and `/webhooks/stripe` can answer 401 `unknown_user
 
 - **On connect**, Core sends every stored event of the mandate whose `id` is greater than the `Last-Event-ID` header. Without that header, or with one that is not a decimal integer, it sends every event of the latest run. Then it sends new events as they happen. Events are stored with the run (D15), so a dropped connection loses nothing.
 - **Closing.** The stream stays open while a run is in progress or the mandate is watching, with a comment line `: keep-alive` every 15 s. Core closes it once neither holds: after a run's `run.completed` or `run.failed`, unless the mandate is left watching. A watching mandate's stream carries the next run's events when a price drop starts one.
+- **`run.started`** is written when the run starts executing, not when the run is stored. A `price_drop` run waiting for the worker therefore has no events yet, and the stream shows nothing for it until the worker picks it up (C28 j).
+- **Caching.** The stream answers with `Cache-Control: no-cache`, so neither the browser nor the dev proxy caches or holds it back (C29).
 - **After a drop**, the page reconnects with `Last-Event-ID`, or reads `GET /intents/{id}`, whose `latest_run` and `run_events` hold the same facts. A dropped stream never means a failed payment, and the page never re-sends `/run` or `/approve-cart` because of one.
 
 The OpenAPI spec FastAPI generates is the source of truth once code exists; this table is the plan it must match. The frontend generates its TypeScript types from it.
@@ -395,6 +431,7 @@ Calls go one way: Core → LLM service. The LLM service holds no data and no cre
 | Method | Path | In | Out |
 |---|---|---|---|
 | POST | `/parse` | `{raw_request, current?}` | `{slots, max_total, reply?}` |
+| POST | `/parse` (collect mode) | `{mode: "collect", raw_request, current, confirmed_fields, pending_switch, catalog_options: {categories, colors, sizes}}` | the Collection result (section 5) |
 | POST | `/agent/step` | `{slots, max_total, seller_allowlist, history: [{proposal, results, rejections}]}` | one proposal (below) |
 | POST | `/judge` | `{soft: [...], product: {product_id, prod_name, detail_desc, ...text fields}}` | `[{constraint_id, result, quote, source_field, model}]` |
 
@@ -403,6 +440,8 @@ Core calls `/judge` once per cart item, with the `soft` list of that item's slot
 - Each `/judge` row carries `model`, a string: the model that answered that row (C28 f). It is per row, not per response, so a fallback model on one constraint is recorded right. A row without a string `model` fails Core's shape check; the call then counts as an LLM failure, and every soft row of that item is `exception` (section 3, "Fail closed").
 
 `/parse` (C19): `current` is `{slots, max_total}` in the mandate's shape, the draft being edited. Core sends it exactly as `POST /intents/parse` received it, and leaves the key out otherwise; `POST /intents` never sends it. `reply` is a string for the chat, or `null` or left out when the service has none; Core passes it on as `null`.
+
+`/parse` in collect mode (C34 a, b): `POST /intents/collect` sends `mode: "collect"`, its own validated body as received (`current` may be `null`), and `catalog_options`, read from the same source as `GET /catalog/options`. The options are vocabulary, not stock: the LLM service uses them to turn a vague colour into catalog colours, and never calls Core for them. Only the collect call sends them; the `/parse` calls behind `POST /intents` and `POST /intents/parse` send none. A non-2xx status, a body that is not JSON, or one that does not fit the Collection result makes `POST /intents/collect` answer 503 `llm_unavailable`; Core never retries and never fabricates a draft.
 
 An agent-step proposal is one of exactly two kinds:
 
@@ -424,6 +463,7 @@ An agent-step proposal is one of exactly two kinds:
   Entries are `{"code": ..., "item": <position in the pick, from 0>}`, `{"code": ..., "slot": "slot2"}` or `{"code": "mixed_sellers", "sellers": [...]}`. Within one code, item entries follow the item's position in the pick and slot entries follow the slot's position in the mandate.
 - A `search` whose `filters` fail Core's checks is not executed (C28 g): an unknown filter key, a `category` outside the vocabulary, a `color` no variant has, a `max_price` that is not an integer of 0 or more, a `q`, `size` or `color` that is not a string or `null` (C33 b). `max_price` must be a JSON integer: `"6000"`, `6000.0` and `true` all fail, though GET `/catalog/search` reads its query string as text and takes `max_price=6000` (C33 c). Core logs it as rejected with one `{"code": "invalid_filters", "field": <filter key>}` entry per failing key, with `"field": "filters"` when no key applies (`filters` missing or not an object), and asks again, as for `unknown_kind`. Several entries come by key in code-point order (`alpha`, `category`, `max_price`, `zeta`), not in the order received (C33 a). Core checks `color` only once the other keys pass, so a corrected search can still be rejected for its colour. A `size` is not checked: as in GET `/catalog/search`, one outside `XS`–`XL` (`"XXL"`, `"m"`) matches nothing, so the search is accepted with `results: []` and counts as a step; the agent should search with its slot's `hard.size` (C33 d).
 - A `pick` whose shape is malformed is not executed (C28 g): `items` missing or not a list, or an item that is not `{slot, variant_id, qty}` with strings and an integer and no other keys. Core logs it as rejected and asks again, as for `unknown_kind`, without running the checks above. The entries are `{"code": "invalid_pick", "item": <position in the pick, from 0>}`, one per malformed item in item order, or one `{"code": "invalid_pick"}` when `items` itself is missing or not a list. An empty `items` list is not malformed: it gets one `unfilled_slot` entry per slot.
+- The agent picks only from products whose `seller_id` is in the mandate's `seller_allowlist` (when it is not `null`): `/catalog/search` has no seller filter, so a pick from another store would end the run `blocked` on the seller row (C32 e).
 - Any other `kind` is not executed; Core logs it as rejected with `{"code": "unknown_kind"}` and asks again.
 - At most 12 steps. Rejected picks, rejected searches and rejected kinds count as steps. If no accepted `pick` arrives, the run ends with outcome `no_match` and the mandate stays `APPROVED` and watches for a price drop (section 4). Core logs the last rejection reasons so the user sees why.
 
@@ -447,7 +487,7 @@ An agent-step proposal is one of exactly two kinds:
                "image_url": null } ] }
 ```
 
-- The ledger is append-only. Each entry is `{entry_id, account, amount, ref, at}`, and balances are sums. `ref` is the transfer the entry belongs to; each transfer has a `kind` (`credit` for a Stripe top-up, `seed`, `hold`, `release`, `refund`) and, for the last three, an `order_id`. `GET /wallet` returns both with each entry (section 5). Accounts: `wallet:<usr>`, `escrow`, `seller:<sel>`, `stripe_in`, `seed`. A Stripe top-up is `stripe_in → wallet`; a demo top-up (`/wallet/demo-funds`) is `seed → wallet`; checkout is `wallet → escrow`; release is `escrow → seller`; refund is `escrow → wallet`. Stripe top-ups and demo top-ups share one idempotency-key space: replaying a key with a different kind, wallet or amount is refused (`idempotency_key_reused`). Every transfer's two entries sum to 0, so all entries sum to 0, with `stripe_in` and `seed` carrying the negative side.
+- The ledger is append-only. Each entry is `{entry_id, account, amount, ref, at}`, and balances are sums. `ref` is the transfer the entry belongs to; each transfer has a `kind` (`credit` for a Stripe top-up, `seed`, `hold`, `release`, `refund`) and, for the last three, an `order_id`. `GET /wallet` returns both with each entry (section 5). Accounts: `wallet:<usr>`, `escrow`, `seller:<sel>`, `stripe_in`, `seed`. A Stripe top-up is `stripe_in → wallet`; a demo top-up (`/wallet/demo-funds`) is `seed → wallet`; checkout is `wallet → escrow`; release is `escrow → seller`; refund is `escrow → wallet`. Stripe top-ups and demo top-ups share one idempotency-key space: replaying a key with a different kind, wallet or amount is refused (`idempotency_key_reused`). Demo funds writes its ledger key as a one-to-one key made from (user_id, the caller's key), so the different-wallet case never arises for it (C30). Every transfer's two entries sum to 0, so all entries sum to 0, with `stripe_in` and `seed` carrying the negative side.
 
 ## 7. Traps and eval cases
 
@@ -517,4 +557,5 @@ What Core stores for each registered passkey. Only Core sees this record; the fr
 - [done] Confirm mode cannot approve a cart whose check failed (section 4, D39).
 - [done] Catalog search results, from the catalog search proposal (C15; section 5, D39).
 - [done] A ceiling below 1 and an `expires_at` outside the years 1000–9999 are 422s on write (C17, C18; section 1, D39).
+- [done] `POST /intents/collect` for the frontend's chat: the unsigned chat draft with a nullable quantity, on a new opt-in route, leaving `POST /intents/parse` unchanged (section 5, C34 c). A new opt-in route counts as an addition under the freeze (D41, proposed for team review).
 - [done] Setup host route fixed and verified 2026-10-19: `make env` generates a private database password; `compose.yaml` has no password fallback and publishes only the frontend. Live LLM probes cannot reach `db:5432`, `host.docker.internal:5434` or `host.docker.internal:8000`. Backend host ports require the explicit `compose.native.yaml` override, for native development only. Core and LLM still share their HTTP network; this closes the tested host-port route, not a one-way Core/LLM firewall. Existing volumes upgrade through `make db-password` without deleting data. See [setup](setup.md) (D34).

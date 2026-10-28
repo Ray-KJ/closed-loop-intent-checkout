@@ -22,12 +22,16 @@ parse that breaks a mandate rule is Core's refusal, never FastAPI's validation l
 catalog is `unknown_value`; any other broken rule is `parse_invalid`, naming the first
 error's path and value. POST /intents/parse relays the LLM's parse and stores nothing.
 
+POST /intents/collect relays the LLM's collection result for the chat's unsigned draft, sent
+with Core's catalog options, and stores nothing. The draft's fixed input rules are Core's
+(contracts §5, C34); catalog colours, readiness and `missing_fields` are the LLM's.
+
 Lines marked `# rule:` are each guarded by a deletion test.
 """
 
 import re
 from datetime import datetime
-from typing import Annotated, Literal, NotRequired, TypedDict
+from typing import Annotated, Literal, NotRequired, TypedDict, get_args
 from uuid import uuid4
 
 import httpx
@@ -35,9 +39,10 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from psycopg import Connection
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from core import checkout, fulfilment, intents, llm, orchestrator, passkeys, payment
+from core.catalog import SIZES, Category, catalog_options
 from core.checkout_gate import CheckoutRejected
 from core.checkout_gate import Reason as GateReason
 from core.db import get_conn
@@ -91,6 +96,13 @@ _CART_CHANGED = frozenset(
 # Request bodies refuse unknown keys at every level and never coerce a value.
 _BODY_CONFIG = ConfigDict(extra="forbid", strict=True)
 
+# The chat draft's fixed input rules (POST /intents/collect): amounts up to the largest safe
+# integer, at most three slots, D24's categories, D29's sizes, and the confirmable fields.
+_MAX_SAFE = 2**53 - 1
+_MAX_SLOTS = 3
+_CATEGORIES = get_args(Category)
+_HARD_FIELDS = ("category", "color", "size", "qty", "max_price")
+
 
 class CreateIntent(BaseModel):
     model_config = ConfigDict(extra="forbid")  # rule: intent_body_forbids_extra
@@ -138,6 +150,111 @@ class ParseRequest(BaseModel):
 
     raw_request: str
     current: ParseCurrent | None = None
+
+
+def _check_amount(value: int | None) -> None:
+    """A chat amount is null or 1 to 2**53 - 1."""
+    if value is not None and value < 1:  # rule: chat_amount_min
+        raise ValueError("an amount must be at least 1")
+    if value is not None and value > _MAX_SAFE:  # rule: chat_amount_max
+        raise ValueError("an amount must be at most 2**53 - 1")
+
+
+class ChatSoftIn(BaseModel):
+    model_config = _BODY_CONFIG
+
+    id: str
+    text: str
+
+    @model_validator(mode="after")
+    def _rules(self) -> "ChatSoftIn":
+        if not self.id.strip():  # rule: chat_soft_id_nonblank
+            raise ValueError("a soft id must not be blank")
+        if not self.text.strip():  # rule: chat_soft_text_nonblank
+            raise ValueError("a soft text must not be blank")
+        return self
+
+
+class ChatHardIn(BaseModel):
+    """`qty` may be null: not answered yet. Catalog colours are the LLM's to check."""
+
+    model_config = _BODY_CONFIG  # rule: chat_hard_forbids_extra
+
+    category: str | None
+    color: list[str] | None
+    size: str | None
+    max_price: int | None
+    qty: int | None  # rule: chat_qty_nullable
+
+    @model_validator(mode="after")
+    def _rules(self) -> "ChatHardIn":
+        if self.category not in (None, *_CATEGORIES):  # rule: chat_category_vocab
+            raise ValueError("category must be null or one of the catalog categories")
+        if self.color == []:  # rule: chat_color_nonempty
+            raise ValueError("color must be null or a non-empty list")
+        if any(not c.strip() for c in self.color or []):  # rule: chat_color_names_nonblank
+            raise ValueError("a colour name must not be blank")
+        if self.size not in (None, *SIZES):  # rule: chat_size_vocab
+            raise ValueError("size must be null or one of the catalog sizes")
+        _check_amount(self.qty)  # rule: chat_qty_amount_checked
+        _check_amount(self.max_price)  # rule: chat_max_price_amount_checked
+        return self
+
+
+class ChatSlotIn(BaseModel):
+    model_config = _BODY_CONFIG
+
+    id: str
+    hard: ChatHardIn
+    soft: list[ChatSoftIn]
+
+    @model_validator(mode="after")
+    def _rules(self) -> "ChatSlotIn":
+        if not self.id.strip():  # rule: chat_slot_id_nonblank
+            raise ValueError("a slot id must not be blank")
+        if len({s.id for s in self.soft}) != len(self.soft):  # rule: chat_soft_ids_unique
+            raise ValueError("soft ids must be unique within a slot")
+        return self
+
+
+class ChatDraftIn(BaseModel):
+    """Zero slots are allowed: an out-of-scope first turn has none."""
+
+    model_config = _BODY_CONFIG
+
+    slots: list[ChatSlotIn]
+    max_total: int | None
+
+    @model_validator(mode="after")
+    def _rules(self) -> "ChatDraftIn":
+        if len(self.slots) > _MAX_SLOTS:  # rule: chat_slots_cap
+            raise ValueError("a draft has at most 3 slots")
+        if len({s.id for s in self.slots}) != len(self.slots):  # rule: chat_slot_ids_unique
+            raise ValueError("slot ids must be unique")
+        _check_amount(self.max_total)  # rule: chat_max_total_amount_checked
+        return self
+
+
+class CollectRequest(BaseModel):
+    model_config = _BODY_CONFIG  # rule: collect_body_forbids_extra
+
+    raw_request: str
+    current: ChatDraftIn | None = None
+    confirmed_fields: list[str] = []
+    pending_switch: bool = False
+
+    @model_validator(mode="after")
+    def _rules(self) -> "CollectRequest":
+        if not self.raw_request.strip():  # rule: collect_request_nonblank
+            raise ValueError("raw_request must not be blank")
+        fields = self.confirmed_fields
+        slots = self.current.slots if self.current is not None else []
+        known = {"max_total"} | {f"{s.id}.hard.{f}" for s in slots for f in _HARD_FIELDS}
+        if len(set(fields)) != len(fields):  # rule: confirmations_unique
+            raise ValueError("confirmed_fields must not repeat a path")
+        if not set(fields) <= known:  # rule: confirmations_known
+            raise ValueError("confirmed_fields must name fields of current")
+        return self
 
 
 class IntentEdit(BaseModel):
@@ -259,6 +376,33 @@ class ParseOut(TypedDict):
     reply: str | None
 
 
+class ChatHardOut(TypedDict):
+    category: str | None
+    color: list[str] | None
+    size: str | None
+    max_price: int | None
+    qty: int | None
+
+
+class ChatSlotOut(TypedDict):
+    id: str
+    hard: ChatHardOut
+    soft: list[SoftOut]
+
+
+class ChatDraftOut(TypedDict):
+    slots: list[ChatSlotOut]
+    max_total: int | None
+
+
+class CollectOut(TypedDict):
+    draft: ChatDraftOut
+    status: llm.CollectStatus
+    confirmed_fields: list[str]
+    missing_fields: list[str]
+    reply: str
+
+
 def _path(loc: tuple) -> str:
     """A pydantic `loc` as a path: keys joined by dots, list positions in brackets."""
     path = ""
@@ -332,6 +476,19 @@ def parse_intent(body: ParseRequest, user_id: Caller, client: LLMClient) -> dict
     current = body.current.model_dump() if body.current is not None else None
     try:
         return llm.parse(client, body.raw_request, current).model_dump()
+    except llm.LLMUnavailable as e:
+        raise refusal(503, "llm_unavailable") from e
+
+
+@router.post(
+    "/intents/collect",
+    response_model=CollectOut,
+    dependencies=[Depends(caller)],  # rule: collect_caller
+)
+def collect_intent(body: CollectRequest, conn: Conn, client: LLMClient) -> dict:
+    options = catalog_options(conn).model_dump()
+    try:
+        return llm.collect(client, body.model_dump(), options).model_dump()
     except llm.LLMUnavailable as e:
         raise refusal(503, "llm_unavailable") from e
 
