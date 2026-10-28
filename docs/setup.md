@@ -12,9 +12,12 @@ Install Git, Docker Desktop/Engine with Compose v2, and Make. Use a POSIX shell
 ```sh
 make up
 make migrate
+make import-catalog
 make check
 make smoke
 ```
+
+`make import-catalog` loads SY's catalog from `data/catalog/` (not in Git; the folder comes from SY's prepare step) and is refused on a database that already holds catalog rows.
 
 Open http://localhost:5173. Only the frontend has a host port. Vite forwards `/api`
 to Core inside Docker; Core calls LLM at `http://llm:8001` and Postgres at `db:5432`.
