@@ -6,7 +6,7 @@ SETUP_CHECK = $(COMPOSE) run --build --rm --no-deps -v "$(CURDIR)/scripts:/check
         check setup-check frontend-check core-check llm-check smoke db-password \
         native-up native-core native-down migrate local-frontend-setup local-frontend-check \
         llm-provider-check llm-parse-check llm-demo-parse-check llm-collect-check \
-        llm-demo-judge-check import-catalog demo-trap
+        llm-demo-judge-check llm-agent-check import-catalog demo-trap
 
 help:
 	@echo "make up      Build and start Frontend, Core, LLM and PostgreSQL"
@@ -108,6 +108,10 @@ llm-demo-parse-check: llm
 # Four synthetic D40 soft checks only; consumes Groq quota, never creates a cart.
 llm-demo-judge-check: llm
 	$(COMPOSE) exec -T llm uv run --frozen python -m llm_service.check_demo_judge
+
+# Four live action proposals against synthetic history; no Core actions or purchases.
+llm-agent-check: llm
+	$(COMPOSE) exec -T llm uv run --frozen python -m llm_service.check_agent
 
 # Proposed opt-in chat draft examples; consumes Groq quota, never creates mandates.
 llm-collect-check: llm

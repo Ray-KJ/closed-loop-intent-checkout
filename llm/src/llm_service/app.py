@@ -1,10 +1,11 @@
-"""Core-facing stateless parsing and judging; agent step is still pending."""
+"""Core-facing stateless parsing, soft judgement and single-step agent proposals."""
 
 import logging
 from collections.abc import Callable
 
 from fastapi import FastAPI, HTTPException
 
+from llm_service.agent import AgentProposal, AgentRequest, agent_step
 from llm_service.collection import collect_request
 from llm_service.judge import JudgeRequest, JudgeResult, judge_request
 from llm_service.parser import parse_request
@@ -32,7 +33,7 @@ def create_app(
             "provider": "groq",
             "model": settings.model if settings.configured else "not_configured",
             "provider_configured": settings.configured,
-            "capabilities": ["parse", "judge"],
+            "capabilities": ["parse", "judge", "agent_step"],
         }
 
     @app.post("/parse", response_model=ParseResult | CollectionResult)
@@ -61,15 +62,19 @@ def create_app(
                 detail={"reasons": ["llm_unavailable"]},
             ) from None
 
-    app.add_api_route("/agent/step", unavailable, methods=["POST"], status_code=501)
+    @app.post("/agent/step", response_model=AgentProposal)
+    def step(body: AgentRequest) -> AgentProposal:
+        try:
+            with provider_factory(settings) as client:
+                return agent_step(body, client)
+        except ProviderUnavailable as error:
+            logger.warning("Agent step unavailable: %s", error.reason)
+            raise HTTPException(
+                status_code=503,
+                detail={"reasons": ["llm_unavailable"]},
+            ) from None
+
     return app
-
-
-def unavailable() -> None:
-    raise HTTPException(
-        status_code=501,
-        detail="This LLM operation is not implemented. Core must treat this as unavailable.",
-    )
 
 
 app = create_app()
