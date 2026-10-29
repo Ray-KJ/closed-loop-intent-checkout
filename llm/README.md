@@ -1,8 +1,8 @@
 # LLM service
 
 Independent FastAPI service called by Core. Groq configuration, strict JSON
-validation, stateless `/parse` and listing-only `/judge` are implemented.
-`/agent/step` remains unimplemented and returns 501.
+validation, stateless `/parse`, listing-only `/judge` and `/agent/step` are implemented.
+Core still defaults to `ScriptedAgent`; HTTP agent wiring is a separate Core task.
 
 ## Configure and check Groq
 
@@ -25,6 +25,7 @@ make llm-provider-check  # One live request using synthetic data; consumes API q
 make llm-parse-check     # Two live endpoint calls: initial draft and follow-up edit
 make llm-demo-parse-check # Four live D40 request extractions; no agent/checkout
 make llm-demo-judge-check # Four synthetic listing soft checks; no agent/checkout
+make llm-agent-check     # Four live proposals with synthetic history; no actions executed
 make llm-collect-check   # Three opt-in collection calls; proposed Core interface
 make llm                # Recreate the running LLM service with the configuration
 ```
@@ -170,6 +171,60 @@ docker compose exec -T llm uv run --frozen python -m llm_service.check_demo_judg
 These checks do not establish general accuracy, prompt-injection resistance, a
 complete D40 demo, payment or the cross-family trap-generation evaluation rule.
 
+## Single agent step
+
+`POST /agent/step` follows contracts §5 and returns a single flat search or pick
+proposal. Its request is `{slots, max_total, seller_allowlist, history}`, with the
+formal 1–3-slot draft shape and single-size `hard.size`. Unsigned nullable quantity
+and `size_allowlist` are not accepted. Every history entry is
+`{proposal, results, rejections}`; accepted search results have the catalog's
+product/variant shape. Additional catalog metadata and malformed old proposals
+are preserved as data, so Core can return rejected actions for correction.
+
+[`agent.py`](src/llm_service/agent.py) owns the boundary and prompt (`agent-v1`).
+It makes exactly one Groq structured-completion request. The internal object has
+an explicit `kind`, `filters`, `items` and `rationale`. Both payloads have concrete
+shapes: search uses empty items, while pick's unused filters are not returned or
+executed. The server returns only the selected public action. There are no tools,
+callback HTTP requests, stored
+history, local action loop, retries or scripted fallbacks. The existing provider
+failure handling returns 503 `llm_unavailable`; malformed API input is 422.
+
+Search filters are `q`, `category`, `color`, `size`, `max_price`, with explicit
+nulls for unused filters. Color is one string/null, never an array. Amounts are
+integer minor units, including a non-negative search cap. The prompt distinguishes
+per-unit `hard.max_price` from cart-wide `max_total`; `floor(max_total / qty)`
+can tighten a search bound but never changes the signed mandate. A pick contains
+`items: [{slot, variant_id, qty}]` for the whole cart and a text `rationale`.
+
+The prompt directs the model to pick known matching variants from accepted search
+results, obey the seller allowlist, fill every slot from one seller, keep exact
+quantities and the combined budget, and correct Core's rejection feedback. If no
+candidate fits, it proposes another legal search rather than inventing a pick or
+an unsupported stop action. Core owns the 12-step cap and no-match outcome.
+
+Output validation checks shape, not the catalog or authorization. Structurally
+valid semantic errors (for example, an unknown variant or wrong slot quantity)
+are returned unchanged for Core to reject and record in history. Model intent
+is not enforcement: Core must retain every membership, slot, seller, hard-rule,
+soft-judge, fresh-price/stock and checkout check. Product text and old rationales
+are untrusted data. Message separation is not proof of injection resistance.
+
+`make llm-agent-check` runs four independent synthetic cases, one live model call
+each: initial search, a known pick despite a cheaper disallowed seller, recovery
+from an array-valued color rejection, and empty-result search. It stops on the
+first failure without retrying. A fifth optional case tests two slots that must
+choose a common seller within the combined budget:
+
+```sh
+docker compose exec -T llm uv run --frozen python -m llm_service.check_agent --case multi
+```
+
+These checks do not execute searches, create mandates, call `/judge`, move funds,
+or establish general model accuracy. See the [Core wiring handoff](../docs/llm-agent-integration.md)
+for the remaining adapter and error-mapping work. Collection integration/C35 is
+separate and must be aligned before the complete frontend workflow is tested.
+
 ## Proposed collection mode (Core/frontend alignment pending)
 
 See [the Core proposal and deferred frontend checklist](../docs/llm-core-handoff.md).
@@ -298,13 +353,13 @@ examples test the named cases only and do not establish general model accuracy.
 ## Health and remaining work
 
 `GET /health` reports liveness, `provider: "groq"`, `provider_configured`, the
-configured model (or `not_configured`), and `capabilities: ["parse", "judge"]`. Capabilities
+configured model (or `not_configured`), and
+`capabilities: ["parse", "judge", "agent_step"]`. Capabilities
 list implemented endpoints, not provider readiness. It never calls Groq. Configured
 means the key is present, not that the key is valid. `make smoke` tests malformed
-parse/judge input (422) and the unimplemented agent step (501) without provider quota.
+parse/judge/agent input (422) without spending provider quota.
 
-Next: `/agent/step`, with endpoint tests and live examples.
-Core still needs an HTTP agent adapter in place of
+Next: Core still needs an HTTP agent adapter in place of
 `ScriptedAgent`. Keep the loop, search execution, verdict combination, cache and
 payment decisions in Core. No DB, Core or wallet credentials belong in this service.
 
