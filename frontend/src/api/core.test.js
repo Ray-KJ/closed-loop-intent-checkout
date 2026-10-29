@@ -56,6 +56,17 @@ test('one-product UI always sends one slot and maps total budget without a unit-
   expect(fetch.mock.calls.every(([, options]) => options.headers['X-Demo-User'] === 'usr_01')).toBe(true)
 })
 
+test('order requirement labels use the existing intent read without fetching current catalog data or verdict', async () => {
+  detail.verdict = { overall: 'fail', constraints: [] }
+  fetch.mockClear()
+  const value = await api.getOrderRequirements('int_core')
+  expect(fetch.mock.calls).toHaveLength(1)
+  expect(fetch.mock.calls[0][0]).toBe('/api/intents/int_core')
+  expect(value.hard.max_price).toBe(6000)
+  expect(value.slots).toEqual(mandate.slots)
+  expect(value).not.toHaveProperty('verdict')
+})
+
 test('partial edits preserve untouched requirements and the stored slot id', async () => {
   mandate.slots[0].id = 'top'
   mandate.slots[0].hard.color = ['Dark Blue']

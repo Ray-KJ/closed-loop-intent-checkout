@@ -173,6 +173,10 @@ export async function revokeAuthorization(id) {
 }
 export const getOrders = async () => (await call('/orders')).orders.map(orderView)
 export const getOrder = async (id) => orderView(await call(orderPath(id)))
+export async function getOrderRequirements(id) {
+  const { mandate } = await call(intentPath(id))
+  return { ...mandate, ...singleFields(mandate) }
+}
 export async function markShipped(id) { return orderView(await call(`${orderPath(id)}/ship`, { method: 'POST' })) }
 export async function markDelivered(id, body) { return orderView(await call(`${orderPath(id)}/deliver`, { method: 'POST', body })) }
 export const getWallet = async () => walletView(await call('/wallet'))

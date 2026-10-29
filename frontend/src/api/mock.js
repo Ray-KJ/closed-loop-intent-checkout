@@ -332,6 +332,7 @@ export const revokeAuthorization = (id) => request((state) => {
 
 export const getOrders = () => request((state) => state.user ? state.orders.filter((order) => state.authorizations.find((mandate) => mandate.intent_id === order.intent_id)?.user_id === state.user.user_id).map((order) => orderView(state, order)) : [], { readOnly: true })
 export const getOrder = (id) => request((state) => orderView(state, find(state.orders, 'order_id', id, 'Order')), { readOnly: true })
+export const getOrderRequirements = (id) => getAuthorization(id)
 export const markShipped = (id) => request((state) => {
   requireUser(state)
   const order = find(state.orders, 'order_id', id, 'Order')
