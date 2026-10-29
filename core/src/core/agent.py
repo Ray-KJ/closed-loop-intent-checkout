@@ -6,13 +6,14 @@ An Agent answers one `/agent/step` request, `{slots, max_total, seller_allowlist
 runs it. Each history entry's `rejections` is why Core did not run that step (`[]` when it
 ran): a rejected search, pick or kind is a step the agent can correct.
 
-ScriptedAgent stands in for the LLM service's `/agent/step` until it is built. It is
-deterministic and does no I/O: one search per slot, in slot order, filtered exactly by the
-slot's hard constraints; then a pick of each slot's cheapest variant from its own search,
-ties by variant_id. If any slot's search found nothing, it repeats slot 0's search, so a
-run with nothing to pick reaches the step cap. It picks only from products whose
-`seller_id` is in `seller_allowlist` (every product when it is null), since
-`/catalog/search` has no seller filter; the rule engine still checks the seller.
+A run's agent is the LLM service's `/agent/step` (llm.LLMAgent). ScriptedAgent is the test
+stand-in: tests pass it, and no production path selects it. It is deterministic and does
+no I/O: one search per slot, in slot order, filtered exactly by the slot's hard
+constraints; then a pick of each slot's cheapest variant from its own search, ties by
+variant_id. If any slot's search found nothing, it repeats slot 0's search, so a run with
+nothing to pick reaches the step cap. It picks only from products whose `seller_id` is in
+`seller_allowlist` (every product when it is null), since `/catalog/search` has no seller
+filter; the rule engine still checks the seller.
 
 Lines marked `# rule:` are each guarded by a deletion test.
 """

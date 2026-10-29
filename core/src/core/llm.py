@@ -1,5 +1,5 @@
-"""The Core -> LLM service client: `/parse` and `/judge` (D5, D6, contracts §5 "Core <-> LLM
-service").
+"""The Core -> LLM service client: `/parse`, `/judge` and `/agent/step` (D5, D6, contracts §5
+"Core <-> LLM service").
 
 Calls go one way, Core to the LLM service, which holds no data. Any failure of the call is
 LLMUnavailable, which the routes answer with a contained 503 `llm_unavailable`: an error
@@ -9,6 +9,12 @@ not JSON, or JSON that does not fit ParseResult (or, for `/judge`, a list of Jud
 and fails in the same four ways, the last being JSON that does not fit CollectionResult.
 Never retries. Each JudgeRow names the `model` that judged it, and a row without one is a
 shape failure (Q4).
+
+LLMAgent is `/agent/step` as the run's Agent: it posts the step request and returns the
+proposal unchanged. It fails in four ways, each LLMUnavailable, which fails the run as
+`llm_unavailable`: an error from httpx (timeouts and refused connections included), a
+non-2xx status, a body that is not JSON, or JSON that is not an object. It never judges a
+proposal: an unknown kind, bad filters or a malformed pick is the orchestrator's step check.
 
 The result models check types only: no vocabulary, count or minimum rules, which are the
 mandate's (mandates.py). They are strict, so a float or a string where an int belongs is
@@ -175,6 +181,29 @@ def judge(client: httpx.Client, soft: list[dict], product: dict) -> list[JudgeRo
         return _JUDGE_ROWS.validate_python(data)
     except ValidationError as e:
         raise LLMUnavailable("/judge answered a body that is not a list of JudgeRow") from e
+
+
+class LLMAgent:
+    """The LLM service's `/agent/step` as an Agent, on the app's client and its timeout."""
+
+    def __init__(self, client: httpx.Client) -> None:
+        self.client = client
+
+    def step(self, request: dict) -> dict:
+        """POST /agent/step with the step request; the proposal as the service gave it."""
+        try:
+            response = self.client.post("/agent/step", json=request)
+        except httpx.HTTPError as e:
+            raise LLMUnavailable(f"/agent/step failed: {e!r}") from e
+        if not response.is_success:  # rule: agent_error_status
+            raise LLMUnavailable(f"/agent/step answered {response.status_code}")
+        try:
+            data = response.json()
+        except ValueError as e:
+            raise LLMUnavailable("/agent/step answered a body that is not JSON") from e
+        if not isinstance(data, dict):  # rule: agent_proposal_object
+            raise LLMUnavailable("/agent/step answered JSON that is not an object")
+        return data
 
 
 def client(request: Request) -> httpx.Client:
