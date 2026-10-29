@@ -6,7 +6,7 @@ SETUP_CHECK = $(COMPOSE) run --build --rm --no-deps -v "$(CURDIR)/scripts:/check
         check setup-check frontend-check core-check llm-check smoke db-password \
         native-up native-core native-down migrate local-frontend-setup local-frontend-check \
         llm-provider-check llm-parse-check llm-demo-parse-check llm-collect-check \
-        llm-demo-judge-check llm-agent-check import-catalog demo-trap
+        llm-demo-judge-check llm-agent-check import-catalog demo-trap demo-funds demo-reset
 
 help:
 	@echo "make up      Build and start Frontend, Core, LLM and PostgreSQL"
@@ -18,6 +18,8 @@ help:
 	@echo "make db-password  Rotate an existing DB password without deleting data"
 	@echo "make import-catalog  Load the prepared H&M catalog from data/catalog (run after make migrate)"
 	@echo "make demo-trap  Plant the D40 demo trap (run after make import-catalog)"
+	@echo "make demo-funds  Credit each demo user SGD 200 once from the seed account (run after make migrate)"
+	@echo "make demo-reset  Empty the dev database and rebuild it ready for the demo (deletes passkeys)"
 
 env:
 	@sh scripts/setup-env.sh
@@ -76,6 +78,17 @@ demo-trap: env
 	$(COMPOSE) up -d --wait db
 	$(COMPOSE) run --build --rm --no-deps core uv run --frozen python -m core.demo_trap
 
+demo-funds: env
+	$(COMPOSE) up -d --wait db
+	$(COMPOSE) run --build --rm --no-deps core uv run --frozen python -m core.demo_seed
+
+demo-reset: env
+	$(COMPOSE) stop frontend core
+	$(COMPOSE) up -d --wait db
+	$(COMPOSE) run --build --rm --no-deps core uv run --frozen python -m core.demo_reset
+	$(MAKE) migrate import-catalog demo-trap demo-funds
+	$(COMPOSE) up -d --build --wait
+
 check: setup-check frontend-check core-check llm-check
 
 setup-check: env
@@ -88,7 +101,7 @@ frontend-check: env
 
 core-check: env
 	$(COMPOSE) up -d --wait db
-	$(COMPOSE) run --build --rm --no-deps -e TEST_BRANCH=ci core sh -c 'uv sync --locked && uv run --frozen ruff check . && uv run --frozen ruff format --check . && uv run --frozen pytest'
+	$(COMPOSE) run --build --rm --no-deps -v "$(CURDIR)/README.md:/workspace/README.md:ro" -v "$(CURDIR)/demo/README.md:/workspace/demo/README.md:ro" -v "$(CURDIR)/Makefile:/workspace/Makefile:ro" -e TEST_BRANCH=ci core sh -c 'uv sync --locked && uv run --frozen ruff check . && uv run --frozen ruff format --check . && uv run --frozen pytest'
 
 llm-check: env
 	$(COMPOSE) run --build --rm --no-deps llm sh -c 'uv sync --locked && uv run --frozen ruff check . && uv run --frozen pytest'

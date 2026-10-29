@@ -148,15 +148,21 @@ Install Git, Docker with Compose v2 and Make. Docker Desktop must be running.
 Windows users can use WSL2 with Docker Desktop integration. No host Python, Node
 or PostgreSQL is required for the full Docker stack.
 
+With a `.env` from before the generated password (the old `dev` password), run `make db-password` first, since `make up` refuses that file.
+
 ```sh
 make up
 make migrate
 make import-catalog
+make demo-trap
+make demo-funds
 make check
 make smoke
 ```
 
 `make import-catalog` loads SY's catalog from `data/catalog/` (not in Git; the folder comes from SY's prepare step) and is refused on a database that already holds catalog rows.
+`make demo-trap` plants the trap listing that scenarios 2 and 4 use; it needs the catalog.
+`make demo-funds` credits each demo user SGD 200 once from the ledger's `seed` account; a second run credits nothing.
 
 `make up` generates missing local configuration, builds locked images and waits for
 service readiness. `make migrate` explicitly applies Core's versioned database
@@ -178,6 +184,18 @@ Core internally, and Core reaches the independent LLM service and database.
 not by removing volumes. Full instructions, the password upgrade and native CLI
 examples are in [the setup guide](docs/setup.md).
 Groq configuration and the explicit live parsing checks are in [the LLM guide](llm/README.md).
+
+### Before the demo
+
+Run `make demo-reset`, then open `http://localhost:5173` on the demo laptop and enrol the
+passkey again for the demo user. The reset deletes every request, run and passkey, then
+rebuilds the database with the catalog, the trap and the demo funds. Leftovers matter: a
+price drop starts a run for every watching request of every user, so a request left from a
+rehearsal could buy on stage in scenario 4. The passkey must be enrolled again because the
+reset deleted the server's copy of it.
+
+The reset deletes everything in the database the stack uses. It is for the demo laptop,
+not for a database with work you want to keep.
 
 ## Structure and boundaries
 
@@ -226,6 +244,9 @@ PostgreSQL 17 scaffold on port 5433 and its data are not removed or reused.
 | `make up` / `make down` | Start / stop the complete stack; retain volumes |
 | `make migrate` | Apply Core's database migrations explicitly |
 | `make import-catalog` | Load the prepared H&M catalog from data/catalog (once per fresh database) |
+| `make demo-trap` | Plant the scenario 2 and 4 trap listing (after the catalog import) |
+| `make demo-funds` | Credit each demo user SGD 200 once from the `seed` account |
+| `make demo-reset` | Empty the stack's database and rebuild it ready for the demo; deletes passkeys |
 | `make db-password` | Upgrade an existing database password and matching local config |
 | `make native-up` / `make native-core` | Opt in to localhost backend ports for native work |
 | `make native-down` | Stop the native-port stack; retain volumes |
