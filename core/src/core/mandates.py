@@ -3,7 +3,9 @@
 A mandate holds 1 to 3 slots, each with its own `hard` and `soft`, plus a mandate-level
 `max_total` (D25, contracts §1). The models validate every client-shaped input and sort
 and dedupe the set-valued lists (`hard.color`, `seller_allowlist`) in code-point order on
-every write, so two lists with the same members sign the same (D26). A bad input raises
+every write, so two lists with the same members sign the same (D26). A mandate's
+`category` is one of the three or `null`, and slot ids, soft ids, soft texts and seller
+names are never blank, matching the LLM service's agent request (C36). A bad input raises
 pydantic.ValidationError before anything is written.
 
 create_mandate stores a DRAFT whose `expires_at` Core sets to `created_at` + 24 h; a draft
@@ -29,7 +31,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Annotated, Literal, TypedDict
+from typing import Annotated, Literal, TypedDict, get_args
 
 from psycopg import Connection
 from psycopg.rows import dict_row
@@ -54,6 +56,9 @@ _MODEL_CONFIG = ConfigDict(extra="forbid", strict=True)
 
 # One size set for every category (D29).
 _SIZES = frozenset(SIZES)
+
+# The three categories (D24).
+_CATEGORIES = frozenset(get_args(catalog.Category))
 
 # The passkey challenge covers these and nothing else (contracts §1 "What gets signed").
 _SIGNED_FIELDS = (
@@ -90,6 +95,20 @@ class Soft(BaseModel):
     id: str
     text: str
 
+    @field_validator("id")
+    @classmethod
+    def _id(cls, soft_id: str) -> str:
+        if not soft_id.strip():  # rule: soft_id_not_blank
+            raise ValueError("soft id must not be blank")
+        return soft_id
+
+    @field_validator("text")
+    @classmethod
+    def _text(cls, text: str) -> str:
+        if not text.strip():  # rule: soft_text_not_blank
+            raise ValueError("soft text must not be blank")
+        return text
+
 
 class Hard(BaseModel):
     """Every field is required; all but `qty` may be null (no constraint)."""
@@ -101,6 +120,13 @@ class Hard(BaseModel):
     size: str | None
     max_price: int | None
     qty: int
+
+    @field_validator("category")
+    @classmethod
+    def _category(cls, category: str | None) -> str | None:
+        if category is not None and category not in _CATEGORIES:  # rule: category_in_set
+            raise ValueError("category must be one of Trousers, T-shirt, Dress")
+        return category
 
     @field_validator("qty")
     @classmethod
@@ -139,6 +165,13 @@ class Slot(BaseModel):
     hard: Hard
     soft: list[Soft]
 
+    @field_validator("id")
+    @classmethod
+    def _id(cls, slot_id: str) -> str:
+        if not slot_id.strip():  # rule: slot_id_not_blank
+            raise ValueError("slot id must not be blank")
+        return slot_id
+
     @field_validator("soft")
     @classmethod
     def _soft(cls, soft: list[Soft]) -> list[Soft]:
@@ -159,6 +192,8 @@ def _allowlist(sellers: list[str] | None) -> list[str] | None:
     """`null` means any seller; a list is a non-empty set (D31). Shared by create and edit."""
     if sellers == []:  # rule: allowlist_not_empty
         raise ValueError("seller_allowlist must not be empty")
+    if sellers and any(not s.strip() for s in sellers):  # rule: allowlist_names_not_blank
+        raise ValueError("seller names must not be blank")
     sellers = sorted(set(sellers)) if sellers is not None else None  # rule: allowlist_set
     return sellers
 
