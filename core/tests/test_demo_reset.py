@@ -132,7 +132,7 @@ def test_reset_then_rebuild_is_ready(scratch):
 
         users = [row[0] for row in conn.execute("SELECT user_id FROM users ORDER BY user_id")]
         assert users == ["usr_01", "usr_02", "usr_03"]
-        for table in ("mandates", "runs", "passkeys", "orders"):
+        for table in ("mandates", "runs", "passkey_credentials", "orders"):
             assert _count(conn, f"SELECT count(*) FROM {table}") == 0, f"{table} not empty"
         balances = [
             _count(
