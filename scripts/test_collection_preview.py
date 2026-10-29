@@ -16,7 +16,8 @@ OPTIONS = {
 PAYLOAD = {
     "raw_request": "light colors, SGD 50 total",
     "current": None,
-    "collection": {"confirmed_fields": [], "pending_switch": False},
+    "confirmed_fields": [],
+    "pending_switch": False,
 }
 RESULT = {
     "draft": {
@@ -71,9 +72,9 @@ def test_authenticates_through_core_then_supplies_current_catalog_to_llm():
         return httpx.Response(200, json=RESULT)
 
     with client(handler) as app:
-        response = app.post("/intents/parse", headers={"X-Demo-User": "usr_01"}, json=PAYLOAD)
+        response = app.post("/intents/collect", headers={"X-Demo-User": "usr_01"}, json=PAYLOAD)
     assert response.status_code == 200
-    assert response.json() == {"collection": RESULT}
+    assert response.json() == RESULT
     assert calls == [("GET", "http://core:8000/catalog/options"), ("POST", "http://llm:8001/parse")]
 
 
@@ -83,7 +84,7 @@ def test_unknown_identity_never_calls_llm():
         return httpx.Response(401)
 
     with client(handler) as app:
-        response = app.post("/intents/parse", headers={"X-Demo-User": "unknown"}, json=PAYLOAD)
+        response = app.post("/intents/collect", headers={"X-Demo-User": "unknown"}, json=PAYLOAD)
     assert response.status_code == 401
 
 
@@ -107,7 +108,7 @@ def test_upstream_failure_is_not_a_fake_success_or_raw_error_leak(host, status):
         return httpx.Response(200, json=OPTIONS)
 
     with client(handler) as app:
-        response = app.post("/intents/parse", headers={"X-Demo-User": "usr_01"}, json=PAYLOAD)
+        response = app.post("/intents/collect", headers={"X-Demo-User": "usr_01"}, json=PAYLOAD)
     assert response.status_code == 503
     assert "private provider" not in response.text
 
@@ -119,11 +120,11 @@ def test_invalid_confirmations_never_call_llm():
 
     with client(handler) as app:
         response = app.post(
-            "/intents/parse",
+            "/intents/collect",
             headers={"X-Demo-User": "usr_01"},
             json={
                 **PAYLOAD,
-                "collection": {"confirmed_fields": ["missing.hard.qty"]},
+                "confirmed_fields": ["missing.hard.qty"],
             },
         )
     assert response.status_code == 422
@@ -136,32 +137,35 @@ def test_no_synthetic_result_is_returned_for_a_malformed_model_response():
         )
 
     with client(handler) as app:
-        response = app.post("/intents/parse", headers={"X-Demo-User": "usr_01"}, json=PAYLOAD)
+        response = app.post("/intents/collect", headers={"X-Demo-User": "usr_01"}, json=PAYLOAD)
     assert response.status_code == 503
 
 
-def test_unsigned_size_alternatives_round_trip_through_the_preview():
+def test_deferred_size_alternatives_are_refused_before_any_upstream_call():
     result = copy.deepcopy(RESULT)
     result["draft"]["slots"][0]["hard"]["size_allowlist"] = ["M", "S"]
     result["confirmed_fields"].append("slot1.hard.size_allowlist")
     result["missing_fields"] = ["slot1.hard.category", "slot1.hard.qty", "size_support"]
 
     def handler(request):
-        if request.url.host == "core":
-            return httpx.Response(200, json=OPTIONS)
-        sent = json.loads(request.content)
-        assert sent["current"]["slots"][0]["hard"]["size_allowlist"] == ["M", "S"]
-        return httpx.Response(200, json=result)
+        pytest.fail("Unsupported sizes must not reach Core or LLM")
 
     with client(handler) as app:
         response = app.post(
-            "/intents/parse",
+            "/intents/collect",
             headers={"X-Demo-User": "usr_01"},
             json={
                 **PAYLOAD,
                 "current": result["draft"],
-                "collection": {"confirmed_fields": result["confirmed_fields"]},
+                "confirmed_fields": result["confirmed_fields"],
             },
         )
-    assert response.status_code == 200
-    assert response.json() == {"collection": result}
+    assert response.status_code == 422
+
+
+def test_old_wrapper_route_is_not_available():
+    with client(lambda request: pytest.fail("Unexpected upstream request")) as app:
+        assert (
+            app.post("/intents/parse", headers={"X-Demo-User": "usr_01"}, json=PAYLOAD).status_code
+            == 404
+        )

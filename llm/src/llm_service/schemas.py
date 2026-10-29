@@ -7,7 +7,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 MAX_SAFE_INTEGER = 2**53 - 1
 PositiveInteger = Annotated[int, Field(gt=0, le=MAX_SAFE_INTEGER)]
 Size = Literal["XS", "S", "M", "L", "XL"]
-SizeChoices = Annotated[list[Size], Field(min_length=1, max_length=5)]
 
 
 class StrictModel(BaseModel):
@@ -96,22 +95,10 @@ class ParseResult(Draft):
     reply: str | None
 
 
-# Proposed opt-in collection interface. Nullable quantity exists ONLY in a chat
+# Opt-in collection interface (C34). Nullable quantity exists ONLY in a chat
 # draft, never in the legacy parse result or a formal Core mandate.
 class CollectionHard(Hard):
     qty: PositiveInteger | None
-    # Experimental unsigned collection only. Formal Hard still rejects this key.
-    size_allowlist: Annotated[list[Size], Field(min_length=2, max_length=5)] | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
-
-    @model_validator(mode="after")
-    def valid_size_alternatives(self) -> Self:
-        if self.size_allowlist is not None:
-            if self.size is not None or len(set(self.size_allowlist)) < 2:
-                raise ValueError("Use distinct alternative sizes with scalar size null")
-            self.size_allowlist = sorted(set(self.size_allowlist))
-        return self
 
 
 class CollectionSlot(Slot):
@@ -139,15 +126,10 @@ class CollectRequest(ParseRequest):
 
 
 def confirmation_paths(draft: CollectionDraft | None) -> set[str]:
-    paths = {"max_total"} | {
+    return {"max_total"} | {
         f"{slot.id}.hard.{field}"
         for slot in (draft.slots if draft else [])
         for field in ("category", "color", "size", "qty", "max_price")
-    }
-    return paths | {
-        f"{slot.id}.hard.size_allowlist"
-        for slot in (draft.slots if draft else [])
-        if hasattr(slot.hard, "size_allowlist") or isinstance(slot.hard.size, list)
     }
 
 

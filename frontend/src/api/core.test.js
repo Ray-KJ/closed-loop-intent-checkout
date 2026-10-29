@@ -1,5 +1,5 @@
 import { readyPurchase } from '../test/purchases'
-import { briefRequest, updateBriefSizes } from '../lib/brief'
+import { briefRequest } from '../lib/brief'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { makeDraft } from '../mocks/agent'
 
@@ -28,7 +28,7 @@ beforeEach(async () => {
     else if (url === '/api/catalog/products/prd_0525500') body = { product_id: 'prd_0525500', prod_name: 'Mike jogger', category: 'Trousers', detail_desc: 'Synthetic listing.', seller_id: 'sel_03', variants: [] }
     else if (url === '/api/intents' && options.method === 'POST') body = mandate
     else if (url === '/api/intents') body = [mandate]
-    else if (url === '/api/intents/parse') body = { collection: { draft: { slots: parseResult.slots, max_total: parseResult.max_total }, status: 'ready', confirmed_fields: ['max_total', ...['category', 'color', 'size', 'qty', 'max_price'].map((field) => `slot1.hard.${field}`)], missing_fields: [], reply: parseResult.reply } }
+    else if (url === '/api/intents/collect') body = { draft: { slots: parseResult.slots, max_total: parseResult.max_total }, status: 'ready', confirmed_fields: ['max_total', ...['category', 'color', 'size', 'qty', 'max_price'].map((field) => `slot1.hard.${field}`)], missing_fields: [], reply: parseResult.reply }
     else if (url === '/api/intents/int_core' && options.method === 'PATCH') { patched = JSON.parse(options.body); Object.assign(mandate, patched); body = mandate }
     else if (url === '/api/intents/int_core/sign') { mandate.status = 'APPROVED'; body = mandate }
     else if (url === '/api/intents/int_core/run') body = { intent_id: 'int_core', run_id: 'run_1' }
@@ -67,7 +67,7 @@ test('partial edits preserve untouched requirements and the stored slot id', asy
 test('chat sends current slots and replaces the complete returned draft while retaining request context', async () => {
   const draft = readyPurchase(makeDraft())
   const result = await api.sendAgentMessage('black, under $40', draft)
-  const request = fetch.mock.calls.find(([url]) => url === '/api/intents/parse')
+  const request = fetch.mock.calls.find(([url]) => url === '/api/intents/collect')
   expect(JSON.parse(request[1].body).current).toMatchObject({ slots: [{ id: 'slot1' }], max_total: 6000 })
   expect(result.patch).toMatchObject({ hard: { category: 'Trousers', color: ['Black'], max_price: 4000 }, soft: [], raw_request: expect.stringContaining('Black') })
 })
@@ -82,7 +82,7 @@ test.each([
   const draft = { ...makeDraft(), raw_request: 'two black tees', ...(await api.sendAgentMessage('two black tees', makeDraft())).patch }
   expect(draft).toMatchObject({ unit_max_price: unit, hard: { max_price: total, qty: 2 } })
   await api.sendAgentMessage('keep those limits', draft)
-  const followUp = fetch.mock.calls.filter(([url]) => url === '/api/intents/parse').at(-1)
+  const followUp = fetch.mock.calls.filter(([url]) => url === '/api/intents/collect').at(-1)
   expect(JSON.parse(followUp[1].body).current).toMatchObject({ slots: [{ hard: { max_price: unit, qty: 2 } }], max_total: total })
   await api.saveAgentDraft(draft, [])
   const saved = (await api.getAgentSetup()).draft
@@ -205,22 +205,63 @@ test('unfinished confirmed answers and conversation survive a module reload in C
 
 test('collection mode sends null unanswered values and confirmation metadata without fabricating permissions', async () => {
   await api.sendAgentMessage('I want light colors', makeDraft())
-  const [, call] = fetch.mock.calls.find(([url]) => url.endsWith('/intents/parse'))
+  const [, call] = fetch.mock.calls.find(([url]) => url.endsWith('/intents/collect'))
   const data = JSON.parse(call.body)
   expect(data.current).toMatchObject({ slots: [{ hard: { qty: null, category: null, color: null, size: null, max_price: null } }], max_total: null })
-  expect(data.collection).toEqual({ confirmed_fields: [], pending_switch: false })
+  expect(data.confirmed_fields).toEqual([])
+  expect(data.pending_switch).toBe(false)
+  expect(data).not.toHaveProperty('collection')
+  expect(Object.keys(data).sort()).toEqual(['confirmed_fields', 'current', 'pending_switch', 'raw_request'])
 })
 
-test('size alternatives are sent only to collection and block authorization creation before any write', async () => {
-  const draft = updateBriefSizes(readyPurchase(makeDraft()), ['S', 'M'])
-  await api.sendAgentMessage('keep these sizes, lower the budget', draft)
-  const [, request] = fetch.mock.calls.find(([url]) => url.endsWith('/intents/parse'))
+test('old size alternatives are cleared before collection and block creation before any write', async () => {
+  const draft = { ...readyPurchase(makeDraft()), preview_sizes: ['S', 'M'] }
+  await api.sendAgentMessage('lower the budget', draft)
+  const [, request] = fetch.mock.calls.find(([url]) => url.endsWith('/intents/collect'))
   const body = JSON.parse(request.body)
-  expect(body.current.slots[0].hard).toMatchObject({ size: null, size_allowlist: ['M', 'S'] })
-  expect(body.collection.confirmed_fields).toContain('slot1.hard.size_allowlist')
+  expect(body.current.slots[0].hard.size).toBeNull()
+  expect(body.current.slots[0].hard).not.toHaveProperty('size_allowlist')
+  expect(body.confirmed_fields).not.toContain('slot1.hard.size')
+  expect(body.confirmed_fields).not.toContain('slot1.hard.size_allowlist')
   const writes = fetch.mock.calls.filter(([url, options]) => url === '/api/intents' && options.method === 'POST').length
-  await expect(api.createAuthorization(draft)).rejects.toThrow('purchasing support')
+  await expect(api.createAuthorization(draft)).rejects.toThrow('one size')
   expect(fetch.mock.calls.filter(([url, options]) => url === '/api/intents' && options.method === 'POST')).toHaveLength(writes)
+})
+
+test('an old saved multi-size brief survives load/save/reload with choices intact and size pending', async () => {
+  const original = readyPurchase(makeDraft())
+  original.hard.size = ['S', 'M']
+  original.collection.confirmed_fields.push('slot1.hard.size_allowlist')
+  original.unit_max_price = 2500
+  original.soft = [{ id: 'material', text: 'cotton' }]
+  const messages = [{ role: 'user', text: 'S or M would work' }]
+  storage.set('relay.core.brief.v1.usr_01', JSON.stringify({ user_id: 'usr_01', draft: original, messages }))
+  const loaded = await api.getAgentSetup()
+  expect(loaded.draft.needs_size_selection).toBe(true)
+  expect(loaded.draft.hard).toMatchObject({ ...original.hard, size: null })
+  expect(loaded.draft.soft).toEqual(original.soft)
+  expect(loaded.draft.unit_max_price).toBe(2500)
+  expect(loaded.messages).toEqual(messages)
+  await api.saveAgentDraft(loaded.draft, messages)
+  vi.resetModules()
+  api = await import('./index')
+  const restored = await api.getAgentSetup()
+  expect(restored.draft).toEqual(loaded.draft)
+  expect(restored.messages).toEqual(messages)
+  expect(restored.draft.collection.confirmed_fields).not.toContain('slot1.hard.size')
+  expect(restored.draft.collection.confirmed_fields).not.toContain('slot1.hard.size_allowlist')
+})
+
+test.each([404, 405])('a Core without the collect route (%s) shows chat unavailable without fallback', async (status) => {
+  fetch.mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'Not available' }), { status }))
+  await expect(api.sendAgentMessage('size M', makeDraft())).rejects.toThrow('not enabled requirement collection')
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('/intents/parse'))).toBe(false)
+  expect(storage.has('relay.demo.v2')).toBe(false)
+})
+
+test('a real collect validation 422 is not misreported as an unavailable feature', async () => {
+  fetch.mockResolvedValueOnce(new Response(JSON.stringify({ detail: [{ loc: ['body', 'current'], msg: 'Invalid draft' }] }), { status: 422 }))
+  await expect(api.sendAgentMessage('size M', makeDraft())).rejects.not.toThrow('not enabled requirement collection')
 })
 
 test('live preview allows chat but blocks Core mutations and keeps a separate saved brief', async () => {

@@ -1,6 +1,6 @@
 # Frontend alignment and integration gaps
 
-Reviewed against main `b25690d` on 2026-10-25 and the teammate's frontend handoff.
+Updated against main `a2d296c` and C34/C35 decisions on 2026-10-29.
 [Contracts](../docs/contracts.md) define the shared protocol. The UI handles **one
 product per purchase** using exactly one wire slot. Its existing quantity and total
 budget controls remain. Core mode also preserves and edits the independent per-unit
@@ -12,7 +12,8 @@ There is no flat-schema switch or multi-product editor.
 
 | Area | Current behavior | Integration dependency |
 |---|---|---|
-| Brief | Parse sends current slots/total and consumes the complete response; partial edits preserve untouched conditions | Core calls the configured LLM parser |
+| Brief | Collect sends current draft and flat confirmation metadata to `/intents/collect`; consumes the bare complete result | Core supplies catalog options and calls LLM collect mode |
+| Size | One selected size or explicit Any; old multi-size drafts keep other choices and request size re-selection | C35 is deferred; no size_allowlist in Core requests/results |
 | Colors and dates | Alternative exact colors; date-only expiry through the selected Singapore day, with 1h–30d validation | Core validates catalog values and authoritative time |
 | Identity | Seeded demo switcher configured with VITE_DEMO_USERS_JSON; X-Demo-User on Core requests | IDs must match seeded Core users |
 | Passkeys | Browser enrollment/assertions; reload obtains signing/cart options from fresh detail; enrollment race rereads registered credentials | Real passkey/browser integration needs a running Core and migrated DB |
@@ -27,10 +28,12 @@ There is no flat-schema switch or multi-product editor.
 ## Backend availability at this revision
 
 Main includes health, catalog search/detail/sellers/options, passkey begin/finish/list,
-intent create/parse/patch/register/sign/list/detail, run/events, cart approval/revoke,
+intent create/parse/collect/patch/register/sign/list/detail, run/events, cart approval/revoke,
 wallet/demo-funds, order list/detail/ship/deliver, and the demo price-change route.
 Core also includes the run orchestrator and price-watch execution. The LLM model
-endpoints still return 501, so live model-driven flows remain incomplete.
+endpoints parse, judge and agent step are implemented, while Core agent HTTP wiring
+is still pending. Collection uses the real Core route; complete purchase demos
+still need integrated verification.
 
 The frontend adapter follows the documented target API; missing routes remain visible
 errors. A successful frontend build or mock test does not establish end-to-end Core,

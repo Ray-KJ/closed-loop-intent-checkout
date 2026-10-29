@@ -26,7 +26,7 @@ make llm-parse-check     # Two live endpoint calls: initial draft and follow-up 
 make llm-demo-parse-check # Four live D40 request extractions; no agent/checkout
 make llm-demo-judge-check # Four synthetic listing soft checks; no agent/checkout
 make llm-agent-check     # Four live proposals with synthetic history; no actions executed
-make llm-collect-check   # Three opt-in collection calls; proposed Core interface
+make llm-collect-check   # Three LLM collection calls with synthetic vocabulary
 make llm                # Recreate the running LLM service with the configuration
 ```
 
@@ -222,15 +222,15 @@ docker compose exec -T llm uv run --frozen python -m llm_service.check_agent --c
 
 These checks do not execute searches, create mandates, call `/judge`, move funds,
 or establish general model accuracy. See the [Core wiring handoff](../docs/llm-agent-integration.md)
-for the remaining adapter and error-mapping work. Collection integration/C35 is
-separate and must be aligned before the complete frontend workflow is tested.
+for the remaining adapter and error-mapping work. Collection uses the separate
+Core `/intents/collect` route and single-size DTO; C35 remains deferred.
 
-## Proposed collection mode (Core/frontend alignment pending)
+## Collection mode (C34; single size while C35 is deferred)
 
-See [the Core proposal and deferred frontend checklist](../docs/llm-core-handoff.md).
-This is implemented only in LLM, not an agreed replacement for the shared contract.
-Existing callers keep the legacy parse shape. They do not automatically receive
-collection metadata or nullable quantity.
+Core implements `POST /intents/collect` and calls this collect mode with its catalog
+options. The frontend sends a flat body and receives the bare collection result.
+See [the alignment handoff](../docs/llm-core-handoff.md). Legacy `/intents/parse`
+and creation parsing keep their existing shapes and do not send catalog options.
 
 Opt in to `POST /parse` with `mode: "collect"`. Supply `catalog_options` from Core,
 the returned nullable chat draft as `current`, its `confirmed_fields`, and
@@ -249,13 +249,24 @@ are checked in code. Model interpretation remains untrusted and reviewable.
 Out-of-scope requests redirect to supported clothing. Possible new purchases ask
 whether to keep the old conditions or reset; they cannot be ready until resolved.
 
-The unsigned collection prototype also records accepted size alternatives: "S or M"
-returns scalar `size: null` plus optional `size_allowlist: ["M", "S"]`. The list is
-omitted when unused and is retained across follow-ups. It uses its own confirmation
-path; it never means any size or S and M one each. The shopper can keep chatting
-and save the brief. `size_support` blocks readiness/signing even when every other
-decision is complete, pending Core/team approval of C35 and formal implementation.
-Legacy `/parse` and formal mandate types remain single-size and reject this field.
+C35 is deferred: public collection uses one scalar size or explicit Any, never
+`size_allowlist`. "S or M" is an internal ambiguity signal, returned publicly as
+unconfirmed `size: null` with `slot1.hard.size` missing. The reply asks for one size
+in the user's language; it must not invite signing yet or select one silently.
+Other confirmed choices, both caps and soft ids survive. A later "M" confirms M;
+explicit Any confirms null. Core rejects a size_allowlist request with 422 and a
+size_allowlist result with 503, so LLM rejects that public field as well. The
+frontend migrates old local multi-size drafts to pending size before calling Core.
+
+Size extraction uses an internal `{quote, values}` instruction in
+`size_requirements.py`, not a nullable enum that can default to the first catalog
+option. New size values need an exact user-message quote supporting the canonical
+size or a recognized size name. No quote/no values preserves a previously
+confirmed size only; otherwise size remains unanswered. Explicit Any needs a
+size-specific statement. A model-invented XS without user evidence is rejected
+as `llm_unavailable`, never published or added to the brief. This guards permissions;
+it does not prove every natural-language interpretation correct. Normal missing-size
+replies ask for size, quantity and budget as needed, in the user's language.
 
 Both parsing modes instruct replies to match the latest user's language, including
 the Chinese writing system, with explicit language requests taking precedence.
@@ -293,8 +304,8 @@ and invite review/signing plus optional requirements, ask the user to pick one
 size for M-or-L, and ignore a rejected earlier book request when the shopper moves
 to a dress. Multiple size alternatives are not supported by the current signed
 schema. Original per-unit/total limits are preserved, not derived into replacements.
-The frontend still appends chat into its visible request field; its summary and
-collection integration are deferred in the handoff checklist.
+The frontend reconstructs creation text from the current confirmed summary and
+PATCHes the exact reviewed choices. Reviewed-draft creation remains deferred.
 
 ## Shared color policy
 

@@ -1,4 +1,4 @@
-"""Opt-in local chat adapter while Core's collection wrapper is pending.
+"""Opt-in isolated chat adapter using the same public /intents/collect interface.
 
 Browser -> Vite -> preview adapter -> Core catalog options -> LLM -> Groq.
 No DB credentials, provider keys, mandate writes or proxying arbitrary routes.
@@ -16,18 +16,19 @@ from llm_service.schemas import (
     CollectRequest,
     StrictModel,
 )
-from pydantic import Field, ValidationError
-
-
-class CollectionContext(StrictModel):
-    confirmed_fields: list[str] = Field(default_factory=list)
-    pending_switch: bool = False
+from pydantic import Field, ValidationError, model_validator
 
 
 class PreviewRequest(StrictModel):
     raw_request: str = Field(min_length=1)
     current: CollectionDraft | None = None
-    collection: CollectionContext
+    confirmed_fields: list[str] = Field(default_factory=list)
+    pending_switch: bool = False
+
+    @model_validator(mode="after")
+    def validate_chat(self):
+        CollectRequest(mode="collect", **self.model_dump())
+        return self
 
 
 def unavailable(reason: str) -> HTTPException:
@@ -48,7 +49,7 @@ def create_app(
     def health():
         return {"status": "ok", "mode": "collection-preview", "purchases": False}
 
-    @app.post("/intents/parse")
+    @app.post("/intents/collect")
     def collect(body: PreviewRequest, user: str = Header(alias="X-Demo-User")):
         with client_factory() as client:
             try:
@@ -70,8 +71,8 @@ def create_app(
                     mode="collect",
                     raw_request=body.raw_request,
                     current=body.current,
-                    confirmed_fields=body.collection.confirmed_fields,
-                    pending_switch=body.collection.pending_switch,
+                    confirmed_fields=body.confirmed_fields,
+                    pending_switch=body.pending_switch,
                     catalog_options=options,
                 )
             except ValidationError:
@@ -88,7 +89,7 @@ def create_app(
                 result = CollectionResult.model_validate(response.json())
             except (ValueError, ValidationError):
                 raise unavailable("llm_unavailable") from None
-            return {"collection": result.model_dump()}
+            return result.model_dump()
 
     return app
 

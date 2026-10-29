@@ -92,8 +92,35 @@ def client_for(data, inspect=None, *, model_output=False):
                 }
 
     def handler(request):
+        body = json.loads(request.content)
         if inspect:
-            inspect(json.loads(request.content))
+            inspect(body)
+        generated = copy.deepcopy(data)
+        envelope = json.loads(body["messages"][1]["content"])
+        previous = {slot["id"]: slot for slot in (envelope.get("current") or {}).get("slots", [])}
+        for slot in generated.get("draft", {}).get("slots", []):
+            value = slot["hard"]["size"]
+            if isinstance(value, dict):
+                continue
+            path = f"{slot['id']}.hard.size"
+            old = previous.get(slot["id"])
+            preserved = (
+                old and path in envelope["confirmed_fields"] and old["hard"]["size"] == value
+            )
+            if preserved and path in generated.get("confirmed_fields", []):
+                instruction = {"values": [], "quote": ""}
+            elif value is None and path not in generated.get("confirmed_fields", []) and not old:
+                instruction = {"values": [], "quote": ""}
+            else:
+                instruction = {
+                    "values": []
+                    if value is None
+                    else value
+                    if isinstance(value, list)
+                    else [value],
+                    "quote": envelope["raw_request"],
+                }
+            slot["hard"]["size"] = instruction
         return httpx.Response(
             200,
             json={
@@ -101,7 +128,7 @@ def client_for(data, inspect=None, *, model_output=False):
                 "choices": [
                     {
                         "finish_reason": "stop",
-                        "message": {"content": json.dumps(data)},
+                        "message": {"content": json.dumps(generated)},
                     }
                 ],
             },
@@ -150,6 +177,8 @@ def test_independent_soft_conditions_keep_their_ids_when_only_one_is_removed(col
     request = {"raw_request": "lace on top and dangling thing at the bottom"}
     if collect:
         request["mode"] = "collect"
+        request["current"] = current
+        request["confirmed_fields"] = all_fields()
     with client_for(first) as client:
         response = client.post("/parse", json=request)
     assert response.status_code == 200
@@ -210,7 +239,7 @@ def test_unanswered_null_and_explicit_any_are_distinct():
     data = answer()
     data["draft"]["slots"][0]["hard"].update(color=None, size=None)
     with client_for(data) as client:
-        assert post(client).json()["status"] == "ready"
+        assert post(client, raw_request="any color and any size").json()["status"] == "ready"
     data["confirmed_fields"] = [
         field
         for field in all_fields()
@@ -226,23 +255,30 @@ def test_unanswered_null_and_explicit_any_are_distinct():
     assert result["status"] == "needs_input"
 
 
-def test_size_alternatives_are_recorded_and_chat_continues_without_authorizing_purchase():
-    data = answer(reply="M or L is accepted. You can save this multi-size brief.")
+def test_size_alternatives_require_one_size_and_preserve_other_confirmed_choices():
+    data = answer(reply="Please choose one size: M or L.")
     data["draft"]["slots"][0]["hard"]["size"] = ["M", "L"]
-    data["confirmed_fields"].remove("slot1.hard.size")
     with client_for(data) as client:
-        unresolved = post(client, raw_request="size M or L").json()
+        unresolved = post(
+            client, raw_request="size M or L", current=draft(), confirmed_fields=all_fields()
+        ).json()
     assert unresolved["status"] == "needs_input"
-    assert unresolved["missing_fields"] == ["size_support"]
+    assert unresolved["missing_fields"] == ["slot1.hard.size"]
     assert unresolved["draft"]["slots"][0]["hard"]["size"] is None
-    assert unresolved["draft"]["slots"][0]["hard"]["size_allowlist"] == ["L", "M"]
-    assert "slot1.hard.size_allowlist" in unresolved["confirmed_fields"]
+    assert "size_allowlist" not in unresolved["draft"]["slots"][0]["hard"]
     assert "slot1.hard.size" not in unresolved["confirmed_fields"]
+    expected = draft()
+    expected["slots"][0]["hard"]["size"] = None
+    assert unresolved["draft"] == expected
     data["draft"]["max_total"] = 5000
+    data["draft"]["slots"][0]["hard"]["size"] = None
+    data["confirmed_fields"].remove("slot1.hard.size")
 
     def inspect(body):
         envelope = json.loads(body["messages"][1]["content"])
-        assert envelope["current"]["slots"][0]["hard"]["size_allowlist"] == ["L", "M"]
+        assert envelope["current"]["slots"][0]["hard"]["size"] is None
+        assert "size_allowlist" not in envelope["current"]["slots"][0]["hard"]
+        assert "slot1.hard.size" not in envelope["confirmed_fields"]
 
     with client_for(data, inspect) as client:
         edited = post(
@@ -252,8 +288,8 @@ def test_size_alternatives_are_recorded_and_chat_continues_without_authorizing_p
             confirmed_fields=unresolved["confirmed_fields"],
         ).json()
     assert edited["draft"]["max_total"] == 5000
-    assert edited["draft"]["slots"][0]["hard"]["size_allowlist"] == ["L", "M"]
-    assert edited["missing_fields"] == ["size_support"]
+    assert edited["draft"]["slots"][0]["hard"]["size"] is None
+    assert edited["missing_fields"] == ["slot1.hard.size"]
     with client_for(answer()) as client:
         chosen = post(
             client,
@@ -266,7 +302,42 @@ def test_size_alternatives_are_recorded_and_chat_continues_without_authorizing_p
     assert "size_allowlist" not in chosen["draft"]["slots"][0]["hard"]
 
 
-@pytest.mark.parametrize("sizes", [[], ["XXL"], [True], "S or M"])
+@pytest.mark.parametrize("any_size", [False, True])
+def test_pending_size_can_be_resolved_by_one_size_or_explicit_any(any_size):
+    current = draft()
+    current["slots"][0]["hard"]["size"] = None
+    data = answer()
+    if any_size:
+        data["draft"]["slots"][0]["hard"]["size"] = None
+    with client_for(data) as client:
+        response = post(
+            client,
+            raw_request="any size" if any_size else "M",
+            current=current,
+            confirmed_fields=[p for p in all_fields() if p != "slot1.hard.size"],
+        )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == "ready"
+    assert "slot1.hard.size" in result["confirmed_fields"]
+    assert result["draft"]["slots"][0]["hard"]["size"] == (None if any_size else "M")
+
+
+@pytest.mark.parametrize("extra", ["draft", "confirmation"])
+def test_deferred_size_allowlist_is_rejected_before_provider_call(extra):
+    current = draft()
+    confirmed = all_fields()
+    if extra == "draft":
+        current["slots"][0]["hard"].update(size=None, size_allowlist=["S", "M"])
+    else:
+        confirmed.append("slot1.hard.size_allowlist")
+    with client_for(
+        answer(), lambda body: pytest.fail("Unsupported request reached model")
+    ) as client:
+        assert post(client, current=current, confirmed_fields=confirmed).status_code == 422
+
+
+@pytest.mark.parametrize("sizes", [["XXL"], [True], "S or M"])
 def test_invalid_model_size_alternatives_are_not_treated_as_any(sizes):
     data = answer()
     data["draft"]["slots"][0]["hard"]["size"] = sizes
@@ -282,6 +353,73 @@ def test_formal_parse_cannot_accept_a_chat_only_size_allowlist():
             "/parse", json={"raw_request": "keep my choices", "current": current}
         )
     assert response.status_code == 422
+
+
+def black_dress_answer(
+    size_instruction, *, reply="What size, quantity and total budget would you like?"
+):
+    data = answer(reply=reply)
+    data["draft"]["slots"][0].update(soft=[])
+    data["draft"]["slots"][0]["hard"].update(
+        category="Dress",
+        color=["Black"],
+        size=size_instruction,
+        qty=None,
+        max_price=None,
+    )
+    data["draft"]["max_total"] = None
+    data["confirmed_fields"] = ["slot1.hard.category", "slot1.hard.color"]
+    return data
+
+
+@pytest.mark.parametrize(
+    "instruction",
+    [
+        {"values": ["XS"], "quote": ""},
+        {"values": ["XS"], "quote": "XS"},
+        {"values": ["XS"], "quote": "black dress"},
+    ],
+)
+def test_a_black_dress_request_cannot_acquire_a_model_invented_xs(instruction):
+    data = black_dress_answer(instruction, reply="I noted a black dress in XS.")
+    data["confirmed_fields"].append("slot1.hard.size")
+    with client_for(data) as client:
+        response = post(client, raw_request="i want to buy a black dress")
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"reasons": ["llm_unavailable"]}}
+    assert "XS" not in response.text
+
+
+def test_an_unprovided_size_stays_pending_even_if_the_model_adds_an_any_confirmation():
+    data = black_dress_answer({"values": [], "quote": ""})
+    data["confirmed_fields"].append("slot1.hard.size")
+    with client_for(data) as client:
+        response = post(client, raw_request="i want to buy a black dress")
+    assert response.status_code == 200
+    result = response.json()
+    assert result["draft"]["slots"][0]["hard"]["size"] is None
+    assert "slot1.hard.size" not in result["confirmed_fields"]
+    assert result["missing_fields"] == ["slot1.hard.size", "slot1.hard.qty", "budget"]
+    assert result["status"] == "needs_input"
+    assert "What size" in result["reply"]
+
+
+def test_an_unconfirmed_product_size_is_not_carried_into_a_new_user_request():
+    current = draft()
+    current["slots"][0]["hard"]["size"] = "XS"
+    data = black_dress_answer({"values": [], "quote": ""})
+
+    def inspect(body):
+        envelope = json.loads(body["messages"][1]["content"])
+        assert envelope["current"]["slots"][0]["hard"]["size"] is None
+
+    with client_for(data, inspect) as client:
+        response = post(
+            client, raw_request="i want to buy a black dress", current=current, confirmed_fields=[]
+        )
+    assert response.status_code == 200
+    assert response.json()["draft"]["slots"][0]["hard"]["size"] is None
+    assert "slot1.hard.size" not in response.json()["confirmed_fields"]
 
 
 @pytest.mark.parametrize("unit,total", [(2500, None), (None, 4500), (2500, 4500)])
@@ -319,7 +457,11 @@ def test_readiness_checks_supplied_vocabulary_not_hallucinated_stock(field, valu
     options = copy.deepcopy(FIXTURE_OPTIONS)
     options.update(categories=["Trousers"], sizes=["M"])
     with client_for(data) as client:
-        result = post(client, catalog_options=options).json()
+        result = post(
+            client,
+            catalog_options=options,
+            **({"raw_request": "size XL"} if field == "size" else {}),
+        ).json()
     assert result["status"] == "needs_input" and path in result["missing_fields"]
 
 
@@ -418,7 +560,11 @@ def test_empty_group_never_returns_a_ready_or_unrestricted_purchase(collect):
             json={
                 "raw_request": "all blues",
                 "catalog_options": {**FIXTURE_OPTIONS, "colors": ["White"]},
-                **({"mode": "collect"} if collect else {}),
+                **(
+                    {"mode": "collect", "current": draft(), "confirmed_fields": all_fields()}
+                    if collect
+                    else {}
+                ),
             },
         )
     if collect:

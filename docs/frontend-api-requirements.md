@@ -34,9 +34,13 @@ Core 仍執行共同的數量、消費上限及狀態驗證。
 
 ## 聊天與日期
 
-保留 POST /intents/parse。每次送 raw_request（新訊息）與 current（目前完整 slots／max_total），
+聊天改用 POST /intents/collect，送平面 `{raw_request, current, confirmed_fields, pending_switch}`，
+讀取未包裝的 `{draft, status, confirmed_fields, missing_fields, reply}`。Core 取得目錄選項後呼叫 LLM collect 模式。
 回應必須是完整新草稿，不是 patch；可清空原來 soft 清單。LLM 必須保留使用者未修改的條件。
-前端保留初始 request 與後續更新文字，避免建立授權時只送「改成黑色」而丟失原本商品描述。
+聊天 qty 可為 null；尺寸只有單一值或明確 Any。「S 或 M」需追問一個尺寸，不能自行選一個或當成 Any。
+舊多尺寸草稿保留其他條件並要求重新選尺寸，不傳 size_allowlist。舊 POST /intents/parse 保持原格式供既有呼叫者使用。
+建立授權時從目前已確認的條件重建自然語言，再 PATCH 精確欄位；對話紀錄和遭拒請求不放入購買摘要。
+collect 的 404／405 才表示聊天尚不可用；422／503 保留實際錯誤意義，不切換到模擬回應。
 對話及草稿儲存是 client 功能，不另增 server save-draft 路由。
 
 日期只選日期，包含整個所選 Singapore 日期，到下一日 00:00 SGT 失效。

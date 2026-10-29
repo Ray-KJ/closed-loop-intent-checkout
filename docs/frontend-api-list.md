@@ -1,6 +1,6 @@
 # 前端 API 精簡清單
 
-前端交接入口，依 [contracts 第 5 節](contracts.md#5-endpoints) 整理（2026-10-25）。
+前端交接入口，依 [contracts 第 5 節](contracts.md#5-endpoints) 整理（2026-10-29）。
 **所有端點均列為待完成／待串接需求；本文件不記錄後端實作完成狀態。**
 正式格式及決策以 [contracts](contracts.md)／[decisions](decisions.md) 為準；補充解釋見 [詳細需求](frontend-api-requirements.md)。
 舊 email 清單與平面 `{hard, soft}` 傳輸提案作廢，不再維護另一套 API。
@@ -27,6 +27,7 @@ Core 模式分開保留及編輯每件上限 `slots[0].hard.max_price` 與總預
 | 方法與 URL | 輸入 | 輸出 |
 |---|---|---|
 | `POST /intents/parse` | `{raw_request, current: {slots, max_total} 或 null}` | 完整 `{slots, max_total, reply}`；不儲存資料 |
+| `POST /intents/collect` | `{raw_request, current: ChatDraft 或 null, confirmed_fields: string[], pending_switch: boolean}` | `{draft: ChatDraft, status, confirmed_fields, missing_fields, reply}`；不包在 collection 內、不儲存資料 |
 | `POST /intents` | `{raw_request, mode}` | `201 MandateView`，DRAFT |
 | `PATCH /intents/{id}` | `{slots?, max_total?, seller_allowlist?, expires_at?}` | `MandateView`；僅 DRAFT 可改 |
 | `GET /intents` | — | `MandateView[]`，自己的授權，新到舊；含 expired／watching，沒有 cart／verdict／log |
@@ -41,6 +42,8 @@ Core 模式分開保留及編輯每件上限 `slots[0].hard.max_price` 與總預
 IntentDetail：`{mandate, latest_cart, verdict, log, latest_run, run_events, order_id, signing_options, cart_approval_options}`。
 兩個 options 欄位由 Core 重建；前端重新整理後可接續簽署。過期時均為 null。
 不用額外 `/approve-cart/options` 端點，也不傳舊版的 challenge_id 包裝。
+
+聊天使用 `/intents/collect`。ChatDraft 與 `{slots, max_total}` 相同，但 `qty` 可為 `null` 表示未回答；尺寸只接受單一值或明確 Any，不傳 `size_allowlist`。`status` 為 `needs_input`／`ready`／`out_of_scope`／`confirm_switch`，不是授權狀態。confirmed_fields／pending_switch 可省略，預設為 `[]`／`false`。
 
 ## 訂單與錢包：待完成／待串接
 

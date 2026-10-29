@@ -3,8 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { AgentWorkspace } from '../pages/AgentPage'
 import { ColorAllowlist } from './ColorAllowlist'
+import { SizeSelector } from './SizeSelector'
 import { makeDraft } from '../mocks/agent'
-import { updateBrief, updateBriefSizes } from '../lib/brief'
+import { updateBrief } from '../lib/brief'
 vi.mock('../api', () => ({ isCoreMode: true, isCollectionPreview: false }))
 const options = { categories: ['Dress'], sizes: ['M'], colors: ['White', 'Light Blue'], sellers: [], draft: makeDraft(), message: 'Describe your purchase.' }
 function render(draft = options.draft) { return renderToStaticMarkup(<MemoryRouter><AgentWorkspace setup={{ ...options, draft }} /></MemoryRouter>) }
@@ -38,16 +39,23 @@ test('all catalog colors are shown without search, typing or a palette expansion
   expect(html).not.toContain('Not answered yet')
 })
 
-test('multiple accepted sizes allow continued chat while authorization review stays blocked', () => {
+test('old multiple-size drafts ask for one size and keep other choices while review stays blocked', () => {
   let draft = [['category', 'Dress'], ['color', null], ['size', null], ['qty', 1], ['max_total', 5000]].reduce((value, [field, choice]) => updateBrief(value, field, choice), makeDraft())
-  draft = updateBriefSizes(draft, ['S', 'M'])
+  draft.preview_sizes = ['S', 'M']
   const html = renderToStaticMarkup(<MemoryRouter><AgentWorkspace setup={{ ...options, sizes: ['XS', 'S', 'M', 'L', 'XL'], draft }} /></MemoryRouter>)
-  expect(html).toContain('Size options (UI preview): M or S')
-  expect(html).toContain('You can continue chatting and save this brief')
-  expect(html).toMatch(/aria-pressed="true">S<\/button>/)
-  expect(html).toMatch(/aria-pressed="true">M<\/button>/)
+  expect(html).toContain('Choose one size')
+  expect(html).toContain('your other requirements have been kept')
+  expect(html).not.toMatch(/aria-pressed="true">[SM]<\/button>/)
+  expect(html).not.toContain('Accepted sizes')
   expect(html).toMatch(/disabled=""[^>]*>Review authorization/)
   expect(html).not.toMatch(/<textarea[^>]*disabled=""/)
   expect(html).not.toContain('Ready to review')
   expect(html).toContain('Save brief')
+})
+
+test('the size control shows one selected size and keeps explicit any separate', () => {
+  const html = renderToStaticMarkup(<SizeSelector sizes={['S', 'M', 'L']} value="M" confirmed onChange={() => {}} />)
+  expect(html.match(/aria-pressed="true"/g)).toHaveLength(1)
+  expect(html).toMatch(/aria-pressed="true">M<\/button>/)
+  expect(html).not.toMatch(/checked=""/)
 })

@@ -10,10 +10,9 @@ from llm_service.schemas import (
     Hard,
     ParseResult,
     PositiveInteger,
-    Size,
-    SizeChoices,
     Slot,
 )
+from llm_service.size_requirements import SizeInstruction
 
 
 class ExtractedHard(Hard):
@@ -30,8 +29,7 @@ class ExtractedHard(Hard):
 
 class ExtractedCollectionHard(ExtractedHard):
     qty: PositiveInteger | None
-    # One extraction field: a scalar size, accepted alternatives, or unanswered/any.
-    size: Size | SizeChoices | None
+    size: SizeInstruction
 
 
 class ExtractedSlot(Slot):
@@ -78,9 +76,6 @@ def extract_collection(
 ) -> tuple[dict, list[ColorSelection]]:
     fields, selections = extract_colors(draft, current)
     for slot in fields["slots"]:
-        if isinstance(slot["hard"]["size"], list):
-            choices = sorted(set(slot["hard"]["size"]))
-            slot["hard"]["size"] = choices[0] if len(choices) == 1 else None
-            if len(choices) > 1:
-                slot["hard"]["size_allowlist"] = choices
+        # Resolved against raw user text by collect_request before publication.
+        slot["hard"]["size"] = None
     return fields, selections
