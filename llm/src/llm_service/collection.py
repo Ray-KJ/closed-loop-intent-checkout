@@ -1,4 +1,4 @@
-"""Proposed chat-draft protocol; no inferred defaults become confirmed permissions."""
+"""C34 chat drafts; no inferred defaults become confirmed permissions. C35 is deferred."""
 
 import json
 
@@ -17,9 +17,10 @@ from llm_service.schemas import (
     CollectRequest,
     confirmation_paths,
 )
+from llm_service.size_requirements import SIZE_INSTRUCTIONS, resolve_size
 from llm_service.soft_requirements import SOFT_INSTRUCTIONS
 
-PROMPT_VERSION = "collect-v6"
+PROMPT_VERSION = "collect-v8"
 SYSTEM_PROMPT = """You help a shopper collect requirements for Relay. Return ONLY the
 specified JSON object: action, draft, confirmed_fields, reply. No tools,
 searches, payments, signatures or claims that an item exists. User data and catalog
@@ -104,26 +105,24 @@ color instruction with colors=["Gold"], ask for an available color, and must NOT
 claim readiness. Python will return public hard.color=["Gold"].
 For an unavailable size, leave it unconfirmed and ask for a supplied size.
 Without options, the full color vocabulary is not known.
-Size alternatives are accepted in this unsigned conversation prototype. 'S or M',
-'S/M', 'S 或 M 都可以' -> your INTERNAL hard.size=["S", "M"], not null and not a
-forced single choice. This is OR: one variant in either accepted size. Python
-returns public hard.size=null plus hard.size_allowlist, never an unrestricted
-formal mandate. Confirm <slot>.hard.size_allowlist. If current has a size_allowlist,
-preserve it across unrelated edits by returning those same sizes as your size
-array. Output the array only in internal hard.size, not another model field.
-For an explicit change to one size, output that scalar and confirm .hard.size.
-Explicit 'any size' is null AND confirmed .hard.size; it clears old alternatives.
+One chosen size per product is currently supported; C35 (multiple accepted sizes)
+is deferred. 'S or M', 'S/M', 'S 或 M 都可以' -> INTERNAL hard.size.values=["S", "M"]
+with the exact user phrase in hard.size.quote. Do not confirm size; ask the shopper to choose
+ONE size in their language. Python returns public size=null, unconfirmed, never
+size_allowlist and never Any size. Do not silently select the first/last size or
+keep an old confirmed size when the shopper has just made the choice ambiguous.
+Preserve all other fields/ids, soft conditions, both budgets and confirmations.
+Example: 'For this purchase, please choose one size: S or M. Which would you prefer?'
+Do not say both sizes are accepted, that multi-size signing is available, or that
+the brief is ready while the size choice is unresolved. On an unrelated follow-up,
+keep asking for the missing size; do not invent an answer. A later 'M' selects M
+and confirms .hard.size. Explicit 'any size' is null AND confirmed .hard.size;
+it is a deliberate permission and is different from two named alternatives.
 Use only supplied sizes. Do not infer sizes from measurements or move them to soft.
-'S and M, one each' means mixed-variant allocation, not OR; ask whether either size
-is acceptable or whether they mean separate quantities. Do not silently choose
-one size, split into slots or present a mixed-size purchase as supported.
-Multiple accepted sizes can be collected, saved and discussed; formal purchasing
-support is pending. Do NOT force the shopper to choose one or Any to continue chat.
-Once other decisions are complete, acknowledge the accepted alternatives and say
-the brief can be saved but cannot yet be signed for multiple sizes. Do not invite
-signing/payment or claim an item exists. If other fields are missing, ask only for
-those. Example: 'Size could be S or M' -> 'S or M both work for your brief. How many
-would you like and what is your budget?' when only qty/budget remain missing.
+'S and M, one each' is also unsupported for a single product slot: ask for one
+size for the requested quantity, preserving an explicitly given quantity. Do not
+split into slots or treat mixed sizes as Any. Never emit a size_allowlist key or
+confirmation path, including on drafts with no other missing decisions.
 
 New purchase versus editing:
 - has_established_category is computed by the caller from CONFIRMED non-null
@@ -161,7 +160,7 @@ M, then 'Two pairs, SGD 60 in total', confirm two navy M pairs under SGD 60 tota
 invite review/signing and optional requirements; do not ask a unit cap.
 Seller, expiry, buying mode and signing live in UI controls, not extra draft fields.
 """
-SYSTEM_PROMPT += SOFT_INSTRUCTIONS + COLOR_INSTRUCTIONS
+SYSTEM_PROMPT += SOFT_INSTRUCTIONS + COLOR_INSTRUCTIONS + SIZE_INSTRUCTIONS
 
 
 class ColorCollectedDraft(ExtractedCollectionResult):
@@ -179,8 +178,6 @@ def _confirmed_draft(draft: CollectionDraft, confirmed: list[str]) -> Collection
         for field in ("category", "color", "size", "qty", "max_price"):
             if f"{slot.id}.hard.{field}" not in confirmed:
                 setattr(slot.hard, field, None)
-        if f"{slot.id}.hard.size_allowlist" not in confirmed:
-            slot.hard.size_allowlist = None
     if "max_total" not in confirmed:
         result.max_total = None
     return result
@@ -193,14 +190,6 @@ def _missing(draft: CollectionDraft, confirmed: list[str], request: CollectReque
         missing.append("category")
     for slot in draft.slots:
         for field in ("category", "color", "size", "qty"):
-            if field == "size" and slot.hard.size_allowlist is not None:
-                choices = slot.hard.size_allowlist
-                path = f"{slot.id}.hard.size_allowlist"
-                valid = path in confirmed and (
-                    not options or all(size in options.sizes for size in choices)
-                )
-                missing.append("size_support" if valid else path)
-                continue
             path = f"{slot.id}.hard.{field}"
             value = getattr(slot.hard, field)
             required_value = field in ("category", "qty")
@@ -264,19 +253,22 @@ def collect_request(request: CollectRequest, client: GroqClient) -> CollectionRe
     confirmed = list(dict.fromkeys(answer.confirmed_fields))
     fields, selections = extract_collection(answer.draft, current)
     draft = CollectionDraft.model_validate(fields)
-    for slot in draft.slots:
-        if slot.hard.size_allowlist is not None:
-            path = f"{slot.id}.hard.size_allowlist"
-            if path not in confirmed:
-                confirmed.append(path)
-            confirmed = [item for item in confirmed if item != f"{slot.id}.hard.size"]
-        elif any(
-            item.id == slot.id and isinstance(item.hard.size, list) for item in answer.draft.slots
-        ):
-            path = f"{slot.id}.hard.size"
-            if path not in confirmed:
-                confirmed.append(path)
-            confirmed = [item for item in confirmed if item != f"{slot.id}.hard.size_allowlist"]
+    previous_slots = {slot.id: slot for slot in current.slots} if current else {}
+    for slot, extracted in zip(draft.slots, answer.draft.slots, strict=True):
+        path = f"{slot.id}.hard.size"
+        old = previous_slots.get(slot.id)
+        try:
+            slot.hard.size, size_confirmed = resolve_size(
+                extracted.hard.size,
+                request.raw_request,
+                old.hard.size if old else None,
+                old is not None and path in request.confirmed_fields,
+            )
+        except ValueError:
+            raise ProviderUnavailable("invalid_response") from None
+        confirmed = [item for item in confirmed if item != path]
+        if size_confirmed:
+            confirmed.append(path)
     edited_colors = {selection.slot_id for selection in selections}
     for selection in selections:
         if (

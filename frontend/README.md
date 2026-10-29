@@ -97,8 +97,8 @@ show structured refusal reasons rather than substituting demo data.
 
 Core currently includes the catalog lists, wallet/order routes, run/events,
 approval/revoke and the run worker, as well as passkeys, mandate routes and demo
-price changes. LLM `/parse` is implemented; `/judge` and `/agent/step` remain pending.
-Core requirement-collection integration remains pending. The price control requires an explicit catalogue variant selection
+price changes. LLM `/parse`, `/judge` and `/agent/step` are implemented.
+Core collection is available through `/intents/collect`; agent HTTP wiring remains pending. The price control requires an explicit catalogue variant selection
 and never takes its default from the latest cart. See PRD_ALIGNMENT.md for
 the route inventory and the API list for all required endpoints.
 
@@ -128,14 +128,17 @@ explicit; multiple-size lists are still outside the signed contract. Both price
 limits are preserved independently; an explicit unit cap remains visible in the
 purchase/signing summary even though its input is hidden.
 
-The frontend calls the proposed Core collection wrapper described in
-[the integration handoff](../docs/frontend-collection-integration.md). Core has not
-yet implemented it. In Core mode chat explains that the service needs an update
-and leaves the brief unchanged; manual form completion/review remains available.
-There is no automatic switch to demo and no direct browser call to LLM. Demo mode
-uses a limited deterministic simulator, clearly labeled; it is not a Groq test.
+The frontend calls Core `POST /intents/collect` with a flat request and reads its
+bare collection result; see [the integration handoff](../docs/frontend-collection-integration.md).
+Core supplies the catalog vocabulary. A 404/405 means chat is unavailable, while
+422 remains validation and 503 remains service failure. No demo fallback or
+browser-to-LLM connection is used. Demo mode is explicitly labelled simulated.
 
-## Live chat preview before Core collection integration
+Size buttons select one size. C35 is deferred: "S or M" asks the shopper to pick
+one, and old saved multi-size drafts keep their other requirements while asking
+for size re-selection. Neither Any nor one of the old sizes is silently chosen.
+
+## Optional isolated live chat preview
 
 An optional local adapter can connect the real UI to the real LLM without editing
 Core's production routes. It reads authenticated current options from Core, then
@@ -155,14 +158,14 @@ page must say **Live LLM test**. Start a new brief, then try:
 
 The first message saves the light selection and budget, asking for category,
 size and quantity. The next completes those decisions. Optional text conditions
-remain editable; `/judge` is still pending. Current DB options have Black, Dark
+remain editable; this chat preview does not run `/judge` or checkout. Current DB options have Black, Dark
 Blue and White, so only White is proposed for light colors. No 42-color catalog
 is fabricated. The full vocabulary becomes available after real catalog import.
 
 This uses Groq quota; failures/rate limits are shown, never replaced by simulated
 responses. Purchasing/signing and other Core mutations are disabled in this mode.
 Saved preview briefs use separate local storage from normal Core/demo drafts.
-It is a development testing aid, not completed production Core integration.
+It is a development testing aid; normal Core mode uses the real collect route.
 
 To restore normal Core mode and stop the adapter, without deleting any volumes:
 
@@ -177,14 +180,11 @@ Offline adapter checks (no model calls):
 docker compose run --rm --no-deps -v "$PWD/scripts:/preview" llm uv run --frozen pytest /preview/test_collection_preview.py
 ```
 
-## Pending contract proposals
+## Contract alignment
 
-The [contract proposal log](../core/contract-proposals.md) now contains draft C34
-(collection/catalog vocabulary and the public-interface freeze decision) and C35
-(alternative sizes through an optional `hard.size_allowlist`). Formal contracts
-were not edited. The brief form now previews clickable size alternatives. Multiple
-sizes are stored as local `preview_sizes`, can continue through the opt-in chat
-collection DTO and block formal review/creation. Chat sends `hard.size_allowlist`
-only to collection, never to mandate endpoints. Choosing one size or explicitly Any
-removes the list. Signing/matching support awaits coordinated implementation of C35.
-Displaying the full palette and hiding price inputs are UI-only changes.
+[C34](../core/contract-proposals.md) accepts the separate collect DTO and public
+route; catalog options are supplied only to collection. Detailed dialogue rules
+remain partly draft and reviewed-draft creation is deferred. C35 multi-size
+support is deferred, so frontend and LLM collect do not send size_allowlist.
+Formal contracts were not edited by this compatibility fix. All colors remain
+available as API-provided swatches, and explicit per-unit caps remain preserved.

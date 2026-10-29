@@ -92,7 +92,7 @@ export const getAgentSetup = (productId, variantId) => request((state) => {
 }, { readOnly: true })
 export const saveAgentDraft = (draft, messages) => request((state) => {
   const user = requireUser(state)
-  draft = { ...draft, hard: { ...draft.hard, color: colorSet(draft.hard.color) } }
+  draft = normalizeBrief(draft)
   validateRequirements(draft, { allowIncomplete: true })
   validateColors(state, draft.hard)
   validateExpiry(draft.expires_at)
@@ -149,7 +149,7 @@ function validateStores(state, allowlist) {
 
 export const createAuthorization = (draft) => request((state) => {
   const user = requireUser(state)
-  draft = { ...draft, hard: { ...draft.hard, color: colorSet(draft.hard.color) } }
+  draft = normalizeBrief(draft)
   validateRequirements(draft)
   const summary = requireReadyBrief(draft)
   validateColors(state, draft.hard)

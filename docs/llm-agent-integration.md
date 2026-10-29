@@ -79,7 +79,7 @@ on `/judge`. Rationale is display text, never HTML or executable instructions.
   quote-backed judgement, stock/price races and payment outcomes. The synthetic
   proposal examples alone do not establish these or general agent accuracy.
 
-The merged collection decision is a separate integration task: frontend chat must
-call `/intents/collect`, and deferred C35 means `size_allowlist` is not supported
-by Core. This endpoint accepts formal single-size mandates only. Do not broaden
+Collection now uses the separate `/intents/collect` route and single-size DTO;
+deferred C35 means `size_allowlist` is not supported by Core. This agent endpoint
+accepts formal single-size mandates only. Do not broaden
 the signed types as a side effect of agent wiring.

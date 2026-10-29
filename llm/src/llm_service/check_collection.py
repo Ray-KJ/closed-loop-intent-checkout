@@ -77,8 +77,7 @@ def soft_details(client: httpx.Client, options: dict) -> None:
                 "hard": {
                     "category": "Dress",
                     "color": ["White"],
-                    "size": None,
-                    "size_allowlist": ["L", "M"],
+                    "size": "M",
                     "qty": 2,
                     "max_price": None,
                 },
@@ -92,7 +91,7 @@ def soft_details(client: httpx.Client, options: dict) -> None:
         for field in (
             "category",
             "color",
-            "size_allowlist",
+            "size",
             "qty",
         )
     ] + ["max_total"]
@@ -252,8 +251,12 @@ def review(client: httpx.Client, options: dict) -> None:
     sizes = ask(client, options, "One black dress, size M or L, SGD 30 total.")
     assert sizes.status == "needs_input", "multi_size_purchase_not_blocked"
     assert sizes.draft.slots[0].hard.size is None, "one_alternative_silently_selected"
-    assert sizes.draft.slots[0].hard.size_allowlist == ["L", "M"], "size_alternatives_lost"
-    assert sizes.missing_fields == ["size_support"], "multi_size_rollout_not_reported"
+    assert "size_allowlist" not in sizes.draft.slots[0].hard.model_dump(), "unsupported_size_field"
+    assert "slot1.hard.size" not in sizes.confirmed_fields, "alternatives_became_any_size"
+    assert sizes.missing_fields == ["slot1.hard.size"], "single_size_not_requested"
+    assert any(word in sizes.reply.lower() for word in ("choose", "select", "which")), (
+        "single_size_question_missing"
+    )
     history = ask(
         client,
         options,

@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       allowedHosts: ['frontend'],
       proxy: {
-        ...(collectionTarget ? { '/api/intents/parse': {
+        ...(collectionTarget ? { '/api/intents/collect': {
           target: collectionTarget,
           changeOrigin: true,
           rewrite: (path) => path.replace(/^\/api/, ''),

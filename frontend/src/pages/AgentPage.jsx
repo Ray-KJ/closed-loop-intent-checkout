@@ -6,12 +6,12 @@ import { Button, Card, FormField, InfoCallout, PageIntro, AsyncState, ActionErro
 import { ProductVisual } from '../components/ProductVisual'
 import { Icon } from '../components/Icon'
 import { expiryInputValue, expiryFromInput, expiryDateBounds, validateExpiry } from '../lib/authorization'
-import { briefReadiness, briefSummary, hasSizePreview, isConfirmed, missingLabel, normalizeBrief, resolvePurchaseSwitch, sizeChoices, updateBrief, updateBriefSizes } from '../lib/brief'
+import { briefReadiness, briefSummary, isConfirmed, missingLabel, normalizeBrief, resolvePurchaseSwitch, updateBrief } from '../lib/brief'
 import { makeDraft, welcomeMessage } from '../mocks/agent'
 import { ColorAllowlist } from '../components/ColorAllowlist'
 import { StoreAllowlist } from '../components/StoreAllowlist'
 import { BudgetFields } from '../components/BudgetFields'
-import { SizeAllowlist } from '../components/SizeAllowlist'
+import { SizeSelector } from '../components/SizeSelector'
 
 export default function AgentPage() {
   const [params] = useSearchParams()
@@ -43,7 +43,6 @@ export function AgentWorkspace({ setup }) {
   try { validateExpiry(expiryFromInput(expiryLocal)) } catch (error) { expiryError = error.message }
   const update = (next) => { setSaved(false); action.clearError(); chat.clearError(); setDraft(next) }
   const edit = (field, value, confirmed = true) => update(updateBrief(draft, field, value, { confirmed }))
-  const sizePreview = hasSizePreview(draft)
   function confirmSuggestions() {
     let next = draft
     for (const field of ['category', 'color', 'size']) if (draft.hard[field] !== null) next = updateBrief(next, field, draft.hard[field])
@@ -98,11 +97,12 @@ export function AgentWorkspace({ setup }) {
         {(draft.needs_reconfirmation || ['category', 'color', 'size'].some((field) => draft.hard[field] !== null && !isConfirmed(draft, field))) && <InfoCallout title="Confirm your suggested options"><p>These choices need your confirmation. Quantity and budget are yours to set.</p><Button variant="outline" disabled={busy} onClick={confirmSuggestions}>Use suggested category, colors and size</Button></InfoCallout>}
         {draft.collection.status === 'confirm_switch' && <InfoCallout title="A different purchase?"><p>Keep the previous conditions for this clothing category, or clear them and start fresh.</p><div className="actions"><Button disabled={busy} onClick={() => update(resolvePurchaseSwitch(draft, true))}>Keep conditions</Button><Button variant="outline" disabled={busy} onClick={() => update(resolvePurchaseSwitch(draft, false))}>Start fresh</Button></div></InfoCallout>}
         {draft.collection.status === 'out_of_scope' && <InfoCallout tone="warning" title="Choose supported clothing">Your previous brief is preserved. Choose a clothing category below or send a new supported request.</InfoCallout>}
+        {draft.needs_size_selection && <InfoCallout title="Choose one size">Your saved brief included multiple sizes. Please select one size below; your other requirements have been kept.</InfoCallout>}
         <fieldset className="brief-fields stack" disabled={busy}>
           <div className="form-grid"><FormField label="Category" as="select" value={draft.hard.category || ''} onChange={(event) => edit('category', event.target.value || null, Boolean(event.target.value))} hint={!isConfirmed(draft, 'category') ? 'Please choose or confirm a category.' : undefined}><option value="">Choose a category</option>{setup.categories.map((category) => <option key={category}>{category}</option>)}</FormField>
             <FormField label="Quantity" type="number" min="1" max="99" step="1" placeholder="How many?" value={draft.hard.qty ?? ''} onChange={(event) => edit('qty', event.target.value === '' ? null : Number(event.target.value), event.target.value !== '')} /></div>
           <ColorAllowlist colors={setup.colors} value={draft.hard.color} confirmed={isConfirmed(draft, 'color')} onChange={(value, confirmed = true) => edit('color', value, confirmed)} />
-          <SizeAllowlist sizes={setup.sizes} value={sizeChoices(draft)} confirmed={isConfirmed(draft, 'size') || sizePreview} onChange={(choices) => update(updateBriefSizes(draft, choices))} />
+          <SizeSelector sizes={setup.sizes} value={draft.hard.size} confirmed={isConfirmed(draft, 'size')} onChange={(value, confirmed) => edit('size', value, confirmed)} />
           <BudgetFields draft={draft} onChange={update} onFieldChange={(field, value) => edit(field, value, value !== null)} />
           <div><h3 className="field-label">Additional requirements <span className="muted small">Optional</span></h3><ul className="editable-conditions">{draft.soft.map((item) => <li key={item.id}><Icon name="shield" size={15} /><span>{item.text}</span><button type="button" className="icon-button" aria-label={`Remove requirement: ${item.text}`} onClick={() => update({ ...draft, soft: draft.soft.filter((entry) => entry.id !== item.id) })}><Icon name="close" size={16} /></button></li>)}</ul>
             {!draft.soft.length && <p className="small muted">Add material, fit or care requirements if you wish.</p>}
