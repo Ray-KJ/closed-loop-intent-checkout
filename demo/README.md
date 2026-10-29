@@ -114,7 +114,7 @@ Full video: TODO (link to an unlisted upload; videos are not committed).
 - The tee: `0386859006` ("R-neck Allington", Black), text "T-shirt in premium cotton jersey.", priced at or under $15, the only black size-M tee at or under $15 at the store picked in the form. Its text must not contain "wash": the quote guard checks that a quote exists, not what it means, so a judge could pass "machine washable" on "hard-washed".
 - `sel_03` has no other navy size-M trousers at or under $60.
 
-**Before the demo:** reset the database and re-enrol the passkey on the demo laptop (contracts section 8). A price drop re-runs every watching request of every user, so a request left from a rehearsal could buy on stage in scenario 4.
+**Before the demo:** run `make demo-reset` to reset the database, then re-enrol the passkey on the demo laptop (contracts section 8). A price drop re-runs every watching request of every user, so a request left from a rehearsal could buy on stage in scenario 4.
 
 **Before scripting scenarios 2 and 4:** run scenario 2 about ten times against the real agent model and count how often it picks the trap. If it rarely does, fall back to showing the agent names, catalog fields and prices but no listing text, and say so on screen (D40).
 
