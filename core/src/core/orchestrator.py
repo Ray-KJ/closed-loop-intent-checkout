@@ -11,12 +11,14 @@ already in progress (`run_in_progress`). Otherwise it stores a running `user` ru
 execute_run executes one running run, in plain code in a fixed order (D7): the agent loop,
 pricing from the database, the rules plus the judge, then the outcome. The agent only
 proposes; Core checks each proposal and runs it (D6). Every event is written as it happens,
-each its own commit, so a reader sees progress. A crash anywhere fails the run as
-`internal_error`. Three kinds of error escape the background task instead, where the
-server logs them: getting the connection, reading the run, and recording the failure
-(`fail_run` refusing a run that has already completed included). Such a run stays
-`running` until a worker exists (Q3's cost). No claim is taken on the run yet: the worker
-task adds one (Q3).
+each its own commit, so a reader sees progress. An agent the LLM service cannot answer
+for (LLMUnavailable from `/agent/step`) fails the run as `llm_unavailable`; any other crash
+anywhere fails it as `internal_error`. LLMUnavailable from `/judge` never fails a run:
+check.py contains it as `exception` rows. Three kinds of error escape the background task
+instead, where the server logs them: getting the connection, reading the run, and
+recording the failure (`fail_run` refusing a run that has already completed included).
+Such a run stays `running` until a worker exists (Q3's cost). No claim is taken on the run
+yet: the worker task adds one (Q3).
 
 Each step's proposal is checked before it runs (contracts §5 "Core ↔ LLM service"). An
 unknown kind is `unknown_kind`. A search's filters are parsed strictly: each failing key
@@ -67,6 +69,7 @@ from core.agent import Agent
 from core.checkout_gate import TERMINAL_STATES, CheckoutRejected
 from core.checkout_gate import Reason as CheckoutReason
 from core.lifecycle import Move, TransitionRejected
+from core.llm import LLMUnavailable
 from core.mandates import PickItem, Slot, _format_time, _lock_own, _record_move, check_pick
 
 MAX_STEPS = 12
@@ -163,8 +166,9 @@ def execute_run(
 ) -> None:
     """Execute a running run to its end, on a connection of its own from `pool`.
 
-    A run that is missing or no longer running is left alone. Any error while executing
-    fails the run as `internal_error` with a `run.failed` event. An error getting the
+    A run that is missing or no longer running is left alone. An agent the LLM service
+    cannot answer for fails the run as `llm_unavailable`, and any other error while
+    executing as `internal_error`, each with a `run.failed` event. An error getting the
     connection, reading the run, or recording the failure propagates, and the run stays
     `running`.
     """
@@ -174,12 +178,14 @@ def execute_run(
             return
         try:
             _drive(conn, run, agent=agent, llm=llm, clock=clock)
-        except _RUN_CRASHES:
+        except _RUN_CRASHES as e:
             if conn.info.transaction_status != TransactionStatus.IDLE:
                 conn.rollback()
+            reason = "internal_error"
+            reason = "llm_unavailable" if isinstance(e, LLMUnavailable) else reason  # noqa: E501  # rule: agent_outage_is_llm_unavailable
             at = clock()
-            runs.fail_run(conn, run_id, reason="internal_error", now=at)
-            data = {"run_id": run_id, "reason": "internal_error", "at": _stamp(at)}
+            runs.fail_run(conn, run_id, reason=reason, now=at)
+            data = {"run_id": run_id, "reason": reason, "at": _stamp(at)}
             _append(conn, run, events.RUN_FAILED, data, at)
 
 

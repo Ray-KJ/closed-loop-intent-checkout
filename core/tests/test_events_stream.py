@@ -167,7 +167,7 @@ def live_api(test_database_url: str, judge: FakeJudge):
             test_database_url,
             llm_transport=httpx.MockTransport(judge.handle),
             clock=clock,
-            agent=agent,
+            agent=agent or ScriptedAgent(),
             events_poll_s=0.1,
             events_keepalive_s=0.3,
         )

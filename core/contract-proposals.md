@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C36 (C20 is in the contract PR that goes with `core/passkeys`).
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C37 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -403,3 +403,13 @@ signing summary. Hiding a control must not silently loosen an existing limit.
 **Affects.** contracts Conventions and §§1, 3, 5; mandate/parse/agent DTOs; Core
 validation, price watches and checkout; signing/hash vectors; frontend selection
 and review. Exact public validation/error mappings remain for Core owner review.
+
+## C36. Mandate rules that match the LLM service's agent request [draft]
+
+**Gap.** The LLM service's `/agent/step` request (`AgentRequest`) refuses a slot whose `category` is outside `Trousers`, `T-shirt`, `Dress`, a blank or whitespace-only soft `id`, soft `text` or slot `id`, and a blank seller name in `seller_allowlist`. Contracts §1 states none of the blank-string rules for a mandate; it states them only for the chat draft (§5, "Collection"). Core accepted all of these, so a draft edited with `PATCH /intents/{id}`, then signed and run, got a 422 from the service on every step and ended `failed`/`llm_unavailable` while the service was up (agent-adapter review, Round 1).
+**Proposal.**
+- Core refuses, on `POST /intents` (422 `parse_invalid`) and `PATCH /intents/{id}` (validation 422 naming the field), and before anything is written: a `hard.category` other than `null`, `Trousers`, `T-shirt` or `Dress`; a soft `id` or `text` that is empty or whitespace only; a slot `id` that is empty or whitespace only; a `seller_allowlist` entry that is empty or whitespace only.
+- The category rule needs no contract change: §1 already says `category` uses the catalog's vocabulary, which is the three categories (D24).
+- Proposed §1 wording for the rest, in the `slots` bullet: "Slot ids, soft ids and soft texts are not blank (not empty, not whitespace only)." And in the `seller_allowlist` description: "Each seller name is not blank."
+- Why: a mandate holding one of these values could never run, since every agent step would be refused. Refusing it at create or edit tells the user while the draft can still be fixed.
+**Affects.** contracts.md §1 (`slots`, `seller_allowlist`). LLM service: nothing, its request rules are the reference. Frontend: the 422 on `PATCH` can now name these fields.

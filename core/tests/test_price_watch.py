@@ -183,7 +183,7 @@ def make_api(test_database_url: str, judge: PerProductJudge, clock: Clock):
             test_database_url,
             llm_transport=httpx.MockTransport(judge.handle),
             clock=clock,
-            agent=agent,
+            agent=agent or ScriptedAgent(),
         )
         client = TestClient(app, raise_server_exceptions=False)
         client.__enter__()
