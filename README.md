@@ -137,7 +137,7 @@ frontend talks to Core by default (Compose sets `VITE_API_MODE=core`). On `main`
 
 Not yet wired: Stripe test top-ups. The frontend has the top-up form, but Core has no
 top-up route, so the demo wallet is funded from the ledger's `seed` account
-(`make demo-funds`). The browser-local mode (`VITE_API_MODE=demo`) still runs on mock data
+(see the first-run steps below). The browser-local mode (`VITE_API_MODE=demo`) still runs on mock data
 and simulated passkeys.
 
 Known limit: a run's model calls can hit Groq's per-minute token limit, and the run then
