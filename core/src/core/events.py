@@ -1,8 +1,10 @@
 """Run events: store a run's progress and read the latest run's (D15, D39, contracts §5
 "Events stream", "Intent detail").
 
-append_event is package-internal: the orchestrator writes each event as it happens, one
-autocommit INSERT, so a reader sees progress at once. Its returned `event_id` is the
+append_event is package-internal: the orchestrator writes each event as it happens, each
+committed at once so a reader sees progress, except a run's final event (`run.completed`,
+`run.failed`), which commits in the same transaction as the run's end, so a run read as
+ended always has its final event (C38). Its returned `event_id` is the
 event's stream `id`, increasing across all of a mandate's runs. read_events answers the
 events of the mandate's latest run (highest `run_seq`) in id order, `[]` when it has none;
 a missing mandate has no run, so it is `[]` too, never an error.

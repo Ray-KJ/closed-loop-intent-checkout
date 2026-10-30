@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C37 (C20 is in the contract PR that goes with `core/passkeys`).
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C39 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -425,3 +425,12 @@ and review. Exact public validation/error mappings remain for Core owner review.
 - Freeze (D39): the frontend-facing field is the `agent.step` event's `results`. Its type and its meaning ("what the agent was sent") stay the same; only the products listed narrow for a mandate with an allowlist. Proposed as allowed under D39, for the team to confirm.
 - Empty list: a mandate cannot hold `[]` (§1; create and `PATCH` both refuse it). If one were stored by hand, the search matches no product.
 **Affects.** contracts.md §5 (two bullets and "Run step"). Frontend: no new field or route. LLM service: no change, though its agent may now trust that every result is from an allowed seller.
+
+## C38. A run's end and its final event commit together [draft]
+
+**Gap.** §5 "Events stream" says events are stored with the run (D15), and "After a drop" says `latest_run` and `run_events` "hold the same facts", but neither says that a run's final event is stored by the time `latest_run` shows the run ended. Core ended the run (`complete_run`, its own commit) and only then appended `run.completed` as a separate commit; the failure path did the same with `fail_run` and `run.failed`. A reader between the two commits saw `latest_run.state` ended and no final event. `test_events_resume_after_last_event_id` hit this once in CI on 3d2a3a5 (4 events, not 5). The stream itself had no gap: it closes on the final event, not on run state, so it kept polling and sent the event later.
+**Proposal.**
+- A new §5 "Events stream" bullet after "On connect": "A run's end and its final event commit together: once `latest_run.state` is `completed` or `failed`, that run's `run.completed` or `run.failed` is stored, so a reconnect with `Last-Event-ID` sends it."
+- Freeze (D39): no field, event or route changes shape. A run whose final event can't be stored now stays `running` instead of showing ended with no final event; the stream stayed open in both cases.
+- Lock order: each end path locks the mandate `FOR KEY SHARE` before the run row (C27's mandate-first order), so a `/run` sent while a run ends either waits for it and gets 202, or makes the end wait and gets 409 `run_in_progress`, and never deadlocks with it.
+**Affects.** contracts.md §5 (one bullet). Frontend: nothing. LLM service: nothing.

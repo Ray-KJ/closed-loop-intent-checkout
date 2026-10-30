@@ -11,12 +11,16 @@ already in progress (`run_in_progress`). Otherwise it stores a running `user` ru
 execute_run executes one running run, in plain code in a fixed order (D7): the agent loop,
 pricing from the database, the rules plus the judge, then the outcome. The agent only
 proposes; Core checks each proposal and runs it (D6). Every event is written as it happens,
-each its own commit, so a reader sees progress. An agent the LLM service cannot answer
-for (LLMUnavailable from `/agent/step`) fails the run as `llm_unavailable`; any other crash
-anywhere fails it as `internal_error`. LLMUnavailable from `/judge` never fails a run:
-check.py contains it as `exception` rows. Three kinds of error escape the background task
-instead, where the server logs them: getting the connection, reading the run, and
-recording the failure (`fail_run` refusing a run that has already completed included).
+each its own commit, so a reader sees progress, except the run's final event
+(`run.completed` or `run.failed`): it commits in one transaction with the run's end, so a
+run read as ended always has it (C38). That transaction locks the mandate `FOR KEY SHARE`
+before the run row, the mandate-first order `/run` and the price drop keep (C27). An agent
+the LLM service cannot answer for (LLMUnavailable from `/agent/step`) fails the run as
+`llm_unavailable`; any other crash anywhere fails it as `internal_error`. LLMUnavailable
+from `/judge` never fails a run: check.py contains it as `exception` rows. Three kinds of
+error escape the background task instead, where the server logs them: getting the
+connection, reading the run, and recording the failure (`fail_run` refusing a run another
+process has already ended included).
 Such a run stays `running` until a worker exists (Q3's cost). No claim is taken on the run
 yet: the worker task adds one (Q3).
 
@@ -80,6 +84,7 @@ _KINDS = frozenset({"search", "pick"})
 _READ_RUN = "SELECT run_id, intent_id, trigger, state FROM runs WHERE run_id = %s"
 _READ_MANDATE = f"SELECT {intents._COLUMNS} FROM mandates WHERE intent_id = %s"
 _READ_STATUS = "SELECT status FROM mandates WHERE intent_id = %s"
+_KEY_SHARE_MANDATE = "SELECT 1 FROM mandates WHERE intent_id = %s FOR KEY SHARE"
 _READ_SELLERS = (
     "SELECT v.variant_id, p.seller_id FROM variants v"
     " JOIN products p ON p.product_id = v.product_id WHERE v.variant_id = ANY(%s)"
@@ -170,9 +175,10 @@ def execute_run(
 
     A run that is missing or no longer running is left alone. An agent the LLM service
     cannot answer for fails the run as `llm_unavailable`, and any other error while
-    executing as `internal_error`, each with a `run.failed` event. An error getting the
-    connection, reading the run, or recording the failure propagates, and the run stays
-    `running`.
+    executing as `internal_error`, each with a `run.failed` event. The failure and its
+    `run.failed` commit together, so an error recording either rolls both back. An error
+    getting the connection, reading the run, or recording the failure propagates, and the
+    run stays `running`.
     """
     with pool.connection() as conn:
         run = conn.cursor(row_factory=dict_row).execute(_READ_RUN, [run_id]).fetchone()
@@ -186,9 +192,11 @@ def execute_run(
             reason = "internal_error"
             reason = "llm_unavailable" if isinstance(e, LLMUnavailable) else reason  # noqa: E501  # rule: agent_outage_is_llm_unavailable
             at = clock()
-            runs.fail_run(conn, run_id, reason=reason, now=at)
-            data = {"run_id": run_id, "reason": reason, "at": _stamp(at)}
-            _append(conn, run, events.RUN_FAILED, data, at)
+            with conn.transaction():  # rule: run_failure_with_event
+                conn.execute(_KEY_SHARE_MANDATE, [run["intent_id"]])  # noqa: E501  # rule: run_failure_locks_mandate
+                runs.fail_run(conn, run_id, reason=reason, now=at)
+                data = {"run_id": run_id, "reason": reason, "at": _stamp(at)}
+                _append(conn, run, events.RUN_FAILED, data, at)
 
 
 def _drive(
@@ -428,18 +436,21 @@ def _complete(
     reason: str | None = None,
     order_id: str | None = None,
 ) -> None:
+    """End the run and append `run.completed` in one transaction, mandate locked first."""
     at = clock()
-    runs.complete_run(conn, run["run_id"], outcome=outcome, reason=reason, now=at)
-    status = conn.execute(_READ_STATUS, [run["intent_id"]]).fetchone()[0]
-    data = {
-        "run_id": run["run_id"],
-        "outcome": outcome,
-        "reason": reason,
-        "status": status,
-        "order_id": order_id,
-        "at": _stamp(at),
-    }
-    _append(conn, run, events.RUN_COMPLETED, data, at)
+    with conn.transaction():  # rule: run_end_with_event
+        conn.execute(_KEY_SHARE_MANDATE, [run["intent_id"]])  # rule: run_end_locks_mandate
+        runs.complete_run(conn, run["run_id"], outcome=outcome, reason=reason, now=at)
+        status = conn.execute(_READ_STATUS, [run["intent_id"]]).fetchone()[0]
+        data = {
+            "run_id": run["run_id"],
+            "outcome": outcome,
+            "reason": reason,
+            "status": status,
+            "order_id": order_id,
+            "at": _stamp(at),
+        }
+        _append(conn, run, events.RUN_COMPLETED, data, at)
 
 
 def _append(conn: Connection, run: Mapping, event: str, data: dict, at: datetime) -> None:
