@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C39 (C20 is in the contract PR that goes with `core/passkeys`).
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C40 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -157,6 +157,8 @@ Moved into contracts section 4 (2026-10-19).
 
 ## C28. What the walking skeleton had to choose [accepted]
 
+(i) answered by C39 [draft].
+
 (f), (g) and (h) accepted and moved into contracts §5 ("Core ↔ LLM service") (2026-10-23), with (g) widened to malformed picks (`invalid_pick`).
 
 (a) to (e) accepted as built and moved into contracts §3, and (j) into contracts §5 ("Events stream") (2026-10-29). (i) answered for now by C32 (f), in contracts §4 ("Runs and watching").
@@ -209,6 +211,8 @@ Accepted as built and moved into contracts §5 ("Idempotency") and §6 (2026-10-
 **Affects.** `core/db.py` (a later task), `docs/setup.md` if the server default is documented there. Frontend: nothing.
 
 ## C32. What agent wiring had to choose [accepted]
+
+(d) and (f) answered by C39 [draft].
 
 (a) to (d) and (f) accepted as built and moved into contracts §4 ("Runs and watching"), and (e) into contracts §5 ("Core ↔ LLM service") (2026-10-29). (d) and (f) are accepted for now, fix queued before the demo.
 
@@ -434,3 +438,16 @@ and review. Exact public validation/error mappings remain for Core owner review.
 - Freeze (D39): no field, event or route changes shape. A run whose final event can't be stored now stays `running` instead of showing ended with no final event; the stream stayed open in both cases.
 - Lock order: each end path locks the mandate `FOR KEY SHARE` before the run row (C27's mandate-first order), so a `/run` sent while a run ends either waits for it and gets 202, or makes the end wait and gets 409 `run_in_progress`, and never deadlocks with it.
 **Affects.** contracts.md §5 (one bullet). Frontend: nothing. LLM service: nothing.
+
+## C39. A failed confirm cart blocks and watches; no payment while a run is in progress [draft]
+
+**Gap.** Two run endings contracts §4 "Runs and watching" marks "Accepted for now; fix queued before the demo". (f) A confirm run whose check fails (verdict `fail`) ends `awaiting_approval` with `cart_approval_options` null and no watch: it waits on an approval `/approve-cart` always refuses (`verdict_fail`, §4 "Approval record"; D39 "Failed carts"), and C28 (i) asked for an outcome that does not wait on it, suggesting `blocked` for both modes. (d) A run that finds its mandate in a non-`APPROVED` status other than revoked or expired fails `internal_error`. The only route there: `/approve-cart` pays the latest cart (§5) without looking at runs, so approving run 1's cart while run 2 is working moves the mandate to `FULFILLING`, and run 2's next stop check fails it; if the move landed after pricing, run 2 would record a second cart on a paid mandate.
+**Proposal.**
+- A confirm run whose verdict is `fail` ends `completed`/`blocked`, reason null, like an autonomous run that is not `pass`, and keeps watching (C22 unchanged: watching is `APPROVED`, not expired, latest run `no_match` or `blocked`). A confirm run with `pass` or `exception` still ends `awaiting_approval`. The stop check before the outcome still runs, so a revoked or expired mandate ends `stopped`.
+- `/approve-cart` refuses 409 `run_in_progress` while the mandate has a run in state `running`, read under the mandate lock it already takes (`FOR UPDATE`), after the idempotency replay (a stored success still replays), the state and expiry checks and the mode check, before the cart checks. Nothing is written on this refusal. Autonomous checkout is unchanged: it runs inside its own running run.
+- So a run never finds its mandate moved by a route: it can find only `APPROVED`, `REVOKED` or `EXPIRED`. A status no route can produce (only a hand edit of the database) still fails the run `internal_error`, an invariant broken.
+- `/run` while the latest run ended `awaiting_approval` (mandate `APPROVED`) starts a new run, which replaces the latest cart, as §5 says today; re-running for a different cart is a real use, and the page's "Run agent again" button relies on it. `/run` on a `FULFILLING` mandate stays 409 `not_allowed`.
+- contracts §4 "Runs and watching": `blocked (autonomous, verdict not pass)` becomes `blocked (autonomous with verdict not pass, or confirm with verdict fail)`. The two "Accepted for now; fix queued before the demo" bullets (C32 d, f) are replaced by: "A confirm run whose check fails (verdict `fail`) ends `blocked` and keeps watching (C39)." and "`/approve-cart` refuses while a run is in progress, so a run never finds its mandate moved by a route; a status no route can produce fails the run `internal_error` (C39)."
+- contracts §5 `/approve-cart` row: add "Refuses while a run of the mandate is in progress (`run_in_progress`), read under the mandate lock." The §5 error table's `/approve-cart` 409 list gains `run_in_progress` to match.
+- Freeze (D39): both are frontend-visible. A value the page already handles (`blocked`) now shows for a confirm run whose check fails, and an existing reason (`run_in_progress`) comes from a route that did not give it. Proposed as allowed under D39, for the team to confirm, as C37 was.
+**Affects.** contracts.md §4 "Runs and watching" (one outcome line, two bullets replaced), §5 (`/approve-cart` row and its error-table line). Frontend: nothing must change in Core mode: `runMessage`'s `blocked` text ("The last cart failed or could not be verified. Watching for a price drop ...") fits, the fail callout in `CartReview.jsx` already says the cart cannot be approved, `canApproveCart` already hides the approve button while a run is in progress, and `api/errors.js` already has a `run_in_progress` message. Should change, for the frontend owner: `api/mock.js:296` should end a confirm run with a failed verdict `blocked`, so mock mode matches Core; `lib/purchase.js:20`'s failed-verdict text under `awaiting_approval` becomes unused. Not built here. LLM service: nothing.
