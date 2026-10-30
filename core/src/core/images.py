@@ -53,7 +53,7 @@ def image_url(variant_id: str) -> str | None:
     article = article_of(variant_id)
     if article is None:
         return None
-    if _photo(article) is None:
+    if _photo(article) is None:  # rule: url_needs_photo
         return None
     return f"{IMAGE_URL_BASE}/{article}.jpg"
 
