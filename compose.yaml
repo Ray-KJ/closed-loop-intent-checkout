@@ -27,6 +27,7 @@ services:
       UV_OFFLINE: "1"
     volumes:
       - ./core:/workspace/core
+      - ./data/catalog/images:/workspace/data/catalog/images:ro
       - core_venv:/workspace/core/.venv
     networks: [database, llm, application]
     depends_on:

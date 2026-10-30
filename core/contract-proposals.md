@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C40 (C20 is in the contract PR that goes with `core/passkeys`).
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C41 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -451,3 +451,15 @@ and review. Exact public validation/error mappings remain for Core owner review.
 - contracts §5 `/approve-cart` row: add "Refuses while a run of the mandate is in progress (`run_in_progress`), read under the mandate lock." The §5 error table's `/approve-cart` 409 list gains `run_in_progress` to match.
 - Freeze (D39): both are frontend-visible. A value the page already handles (`blocked`) now shows for a confirm run whose check fails, and an existing reason (`run_in_progress`) comes from a route that did not give it. Proposed as allowed under D39, for the team to confirm, as C37 was.
 **Affects.** contracts.md §4 "Runs and watching" (one outcome line, two bullets replaced), §5 (`/approve-cart` row and its error-table line). Frontend: nothing must change in Core mode: `runMessage`'s `blocked` text ("The last cart failed or could not be verified. Watching for a price drop ...") fits, the fail callout in `CartReview.jsx` already says the cart cannot be approved, `canApproveCart` already hides the approve button while a run is in progress, and `api/errors.js` already has a `run_in_progress` message. Should change, for the frontend owner: `api/mock.js:296` should end a confirm run with a failed verdict `blocked`, so mock mode matches Core; `lib/purchase.js:20`'s failed-verdict text under `awaiting_approval` becomes unused. Not built here. LLM service: nothing.
+
+## C40. Product photos: an `image_url` on catalog variants and order items, served by Core [draft]
+
+**Gap.** The frontend's `ProductVisual` shows a variant's `image_url` and draws an outline without one. The product shape (§5) has no such field, and the order item's `image_url` is "`null` until catalog images are imported" (§6), with no route that serves a photo. The prepared catalog names each photo `images/<first 3 digits>/<article_id>.jpg`, and every variant id holds its article (Conventions), the demo trap's `var_demo_<article>_<size>` included.
+**Proposal.**
+- §5 "Product": each variant gains `"image_url": string | null`: `/api/catalog/images/<article_id>.jpg` when Core has that variant's photo, `null` when it has none, the same type as the order item's field (§6). The product itself carries no `image_url`; the page falls back to `variants[0]`, and a product shown with `variants: []` draws an outline.
+- §5 table, a new row: `GET /catalog/images/{article_id}.jpg` → the JPEG (`image/jpeg`), or 404 `not_found` when the name is not exactly 10 digits plus `.jpg` (checked before any file is read; the path is built from the digits only) or Core has no such file. No `X-Demo-User`: a browser `<img>` cannot send it. The photos are catalog data, not business data. "Who is calling" gains it next to `/health` and `/webhooks/stripe`.
+- §6 order view: "`image_url` is `null` until catalog images are imported" becomes "`image_url` is the variant's photo URL as at checkout, `null` when Core had none then; like the rest of the item, it does not change afterwards".
+- The URL starts `/api`, the frontend proxy's prefix (`frontend/vite.config.js` strips it), so Core's URL is right only behind that proxy. Core writes it as a constant.
+- Unchanged: the agent's search results and the run step's `results` (what the agent was sent, C23, C37) carry no `image_url`, and the cart (§2) is hashed and stays as it is.
+- Freeze (D39): the variant field is a new field, always present and possibly `null`, which no existing reader of the product shape can break on, and the image route is a new route that changes no other route (D41, proposed). The order item's field keeps its type; it now carries a value where it was always `null`. Proposed as allowed under D39, for the team to confirm.
+**Affects.** contracts.md §5 ("Who is calling", the table, "Product") and §6. Frontend: nothing has to change; `ProductVisual` already reads `variant.image_url` and accepts a root-relative URL. LLM service: nothing.

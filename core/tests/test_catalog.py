@@ -248,6 +248,7 @@ def test_search_route_returns_products_with_variants(catalog_conn, client, fresh
                         "color": "Dark Blue",
                         "size": "M",
                         "price": 4999,
+                        "image_url": None,
                     }
                 ],
             }
@@ -529,7 +530,7 @@ def test_product_route_hides_stock(catalog_conn, api, fresh_user):
     body = r.json()
     assert body["variants"]
     for v in body["variants"]:
-        assert set(v) == {"variant_id", "color", "size", "price"}
+        assert set(v) == {"variant_id", "color", "size", "price", "image_url"}
     assert set(body) == {
         "product_id",
         "prod_name",
