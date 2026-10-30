@@ -12,8 +12,8 @@ no I/O: one search per slot, in slot order, filtered exactly by the slot's hard
 constraints; then a pick of each slot's cheapest variant from its own search, ties by
 variant_id. If any slot's search found nothing, it repeats slot 0's search, so a run with
 nothing to pick reaches the step cap. It picks only from products whose `seller_id` is in
-`seller_allowlist` (every product when it is null), since `/catalog/search` has no seller
-filter; the rule engine still checks the seller.
+`seller_allowlist` (every product when it is null). Core's run search already keeps only
+those sellers (C37), so this is a second guard, and the rule engine still checks the seller.
 
 Lines marked `# rule:` are each guarded by a deletion test.
 """

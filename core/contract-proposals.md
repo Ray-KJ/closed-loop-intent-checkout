@@ -413,3 +413,15 @@ and review. Exact public validation/error mappings remain for Core owner review.
 - Proposed §1 wording for the rest, in the `slots` bullet: "Slot ids, soft ids and soft texts are not blank (not empty, not whitespace only)." And in the `seller_allowlist` description: "Each seller name is not blank."
 - Why: a mandate holding one of these values could never run, since every agent step would be refused. Refusing it at create or edit tells the user while the draft can still be fixed.
 **Affects.** contracts.md §1 (`slots`, `seller_allowlist`). LLM service: nothing, its request rules are the reference. Frontend: the 422 on `PATCH` can now name these fields.
+
+## C37. Agent runs search only the mandate's allowed sellers [draft]
+
+**Gap.** The run's search has no seller condition. With no `q`, results come by `product_id` and stop at 20 (contracts §5, `GET /catalog/search`), so on the real catalog other sellers' products fill all 20 and an allowed store's product can be cut. The agent only sees what Core's search returns (D6), so it cannot pick that product, and a pick from another store ends the run `blocked` (C32 e). The demo trap `prd_demo_0525500` sorts after every `prd_<digit>` id and never appeared (scene 2, 2026-10-30 run-through).
+**Proposal.**
+- Contracts §5, "Core ↔ LLM service", the `search` bullet: "except for the leave-out below" becomes "except for the leave-out and the seller filter below".
+- A new bullet after the leave-out: "Every search of a run keeps only products whose `seller_id` is in the mandate's `seller_allowlist`, any seller when it is `null`, inside the search, before the ranking and the 20-product cap. The list is read from the mandate, never from the proposal. The step's `results`, in `history` and in its `agent.step` event, are what the agent was sent. `GET /catalog/search` has no seller filter."
+- The C32 e bullet ("`/catalog/search` has no seller filter, so ...") becomes: "The agent picks only from products whose `seller_id` is in the allowlist; Core's search already keeps only those, and the rule engine still checks the cart's seller."
+- §5 "Run step": "after the leave-out" becomes "after the leave-out and the seller filter".
+- Freeze (D39): the frontend-facing field is the `agent.step` event's `results`. Its type and its meaning ("what the agent was sent") stay the same; only the products listed narrow for a mandate with an allowlist. Proposed as allowed under D39, for the team to confirm.
+- Empty list: a mandate cannot hold `[]` (§1; create and `PATCH` both refuse it). If one were stored by hand, the search matches no product.
+**Affects.** contracts.md §5 (two bullets and "Run step"). Frontend: no new field or route. LLM service: no change, though its agent may now trust that every result is from an allowed seller.

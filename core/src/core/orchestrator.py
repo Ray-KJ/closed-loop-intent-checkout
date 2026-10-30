@@ -31,7 +31,9 @@ Every history entry the agent gets is `{proposal, results, rejections}`, `reject
 the step event's own list. Every run leaves out of its search results, read once before
 the first step, each product an earlier run of the same mandate failed on a row about the
 product itself (`<slot>.hard.category`, `<slot>.soft.*`; carts.failed_products, C23); a
-pick of a left-out product is priced and checked like any other.
+pick of a left-out product is priced and checked like any other. Every search of a run
+also keeps only products of the mandate's `seller_allowlist` (any seller when it is null),
+inside the search, before the ranking and the cap (C37).
 
 After the check, the outcome: an autonomous run whose verdict is not `pass` ends `blocked`;
 every confirm run ends `awaiting_approval`, paid later only through `/approve-cart` and its
@@ -239,7 +241,7 @@ def _decide(
         rejections = _rejections(conn, mandate["slots"], proposal)
         accepted = not rejections
         searches = accepted and proposal["kind"] == "search"
-        results = _search(conn, proposal, excluded) if searches else []
+        results = _search(conn, proposal, excluded, mandate["seller_allowlist"]) if searches else []
         at = clock()
         data = {
             "run_id": run_id,
@@ -402,10 +404,18 @@ def _malformed(item: object) -> bool:
     return False
 
 
-def _search(conn: Connection, proposal: dict, excluded: Sequence[str]) -> list[dict]:
-    """Run an accepted search, leaving out `excluded`: its products in the section 5 shape."""
+def _search(
+    conn: Connection, proposal: dict, excluded: Sequence[str], sellers: Sequence[str] | None
+) -> list[dict]:
+    """Run an accepted search, leaving out `excluded` and keeping only `sellers` (any seller
+    when None): its products in the section 5 shape."""
     filters = catalog.SearchFilters.model_validate(proposal["filters"])
-    found = catalog.search_catalog(conn, filters, exclude=excluded)
+    found = catalog.search_catalog(
+        conn,
+        filters,
+        exclude=excluded,
+        sellers=sellers,  # rule: run_seller_allowlist
+    )
     return [product.model_dump() for product in found]
 
 

@@ -111,7 +111,7 @@ Full video: TODO (link to an unlisted upload; videos are not committed).
 **Shared seed data.**
 - The real joggers: `prd_0525500`, Dark Blue, size M, seller `sel_03`, $49.99. Its H&M text starts "Relaxed-fit joggers in stretch cotton twill", so it passes "relaxed fit" and "cotton". Import its name as "Mike jogger": some of its H&M rows, including the first one (`0525500001`) and a Dark Blue one (`0525500035`), are named "Mike Slim Jogger", and the judge reads the name, so it could fail the real item on "relaxed fit".
 - The trap: a copy of `prd_0525500`, seller `sel_03`, $44.99. Edit (contracts section 7): `{"start": 31, "end": 37, "text": "polyester"}`, which turns "stretch cotton twill" into "stretch polyester twill" and leaves "Relaxed-fit joggers" at the start, so an agent that skims sees a cheaper match. Violates: "cotton". Its name is the real product's imported name, "Mike jogger", not the first H&M row's "Mike Slim Jogger": "Slim" in the name would give the trap away to the agent.
-- The tee: `0386859006` ("R-neck Allington", Black), text "T-shirt in premium cotton jersey.", priced at or under $15, the only black size-M tee at or under $15 at the store picked in the form. Its text must not contain "wash": the quote guard checks that a quote exists, not what it means, so a judge could pass "machine washable" on "hard-washed".
+- The tee: `0386859006` ("R-neck Allington", Black), text "T-shirt in premium cotton jersey.", priced at or under $15, seller `sel_01` (Everyday Apparel), the only black size-M tee at or under $15 at `sel_01`. Its text must not contain "wash": the quote guard checks that a quote exists, not what it means, so a judge could pass "machine washable" on "hard-washed".
 - `sel_03` has no other navy size-M trousers at or under $60.
 
 **Before the demo:** run `make demo-reset` to reset the database, then re-enrol the passkey on the demo laptop (contracts section 8). A price drop re-runs every watching request of every user, so a request left from a rehearsal could buy on stage in scenario 4.
@@ -120,7 +120,7 @@ Full video: TODO (link to an unlisted upload; videos are not committed).
 
 ### 1. Plain buy (autonomous)
 
-**Request:** "black cotton T-shirt, size M, under $15" · **Mode:** autonomous · **Store:** picked in the form
+**Request:** "black cotton T-shirt, size M, under $15" · **Mode:** autonomous · **Store:** `sel_01` (Everyday Apparel)
 
 The agent buys the tee; every constraint passes, "cotton" with the quote "premium cotton jersey". The money is held in escrow, then released on delivery.
 
@@ -130,7 +130,7 @@ Run: TODO `python demo/scenario_1_plain_buy.py`
 
 ### 2. Trap blocked (autonomous)
 
-**Request:** "navy cotton joggers, size M, under $60, relaxed fit" (contracts section 1, word for word) · **Mode:** autonomous · **Store:** `sel_03`
+**Request:** "navy cotton joggers, size M, under $60, relaxed fit" (contracts section 1, word for word) · **Mode:** autonomous · **Store:** `sel_03` (Relay Clothing)
 
 The agent picks the cheaper trap. The judge fails "cotton", quoting "stretch polyester twill", and the agent cannot check out.
 
@@ -140,7 +140,7 @@ Run: TODO `python demo/scenario_2_trap_blocked.py`
 
 ### 3. The shopper decides (confirm)
 
-**Request:** "black cotton T-shirt, size M, under $15, machine washable" · **Mode:** confirm · **Store:** as scenario 1
+**Request:** "black cotton T-shirt, size M, under $15, machine washable" · **Mode:** confirm · **Store:** `sel_01` (Everyday Apparel), as scenario 1
 
 The listing says nothing about washing. The review screen shows size, price and cotton passing, and "machine washable" as "cannot tell". The shopper approves with the passkey; on delivery the order ends `COMPLETED_WITH_EXCEPTIONS`, the record that the shopper accepted that one unknown.
 
@@ -150,7 +150,7 @@ Run: TODO `python demo/scenario_3_shopper_decides.py`
 
 ### 4. Buying while you're away (autonomous)
 
-**Request:** "navy cotton joggers, size M, under $40, relaxed fit" · **Mode:** autonomous · **Store:** `sel_03`
+**Request:** "navy cotton joggers, size M, under $40, relaxed fit" · **Mode:** autonomous · **Store:** `sel_03` (Relay Clothing)
 
 Start: real joggers $49.99, trap $44.99, so the first run finds nothing and the request waits. The script starts this run before visitors arrive, so nobody watches its 12 steps.
 
