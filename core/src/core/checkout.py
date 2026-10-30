@@ -24,7 +24,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
 
-from core import carts, passkeys, payment
+from core import carts, images, passkeys, payment
 from core.canonical import canonical_hash
 from core.checkout_gate import CheckoutRejected, Reason, check_checkout
 from core.db import require_transaction
@@ -250,8 +250,9 @@ def _pay(conn: Connection, row: dict, *, now: datetime) -> str:
 
 
 def _order_item(item: dict, view: dict) -> dict:
-    """An item of the order view as at checkout (contracts §6); `image_url` is null."""
-    return {
+    """An item of the order view as at checkout (contracts §6); `image_url` is the variant's
+    photo URL at checkout, or null when Core has none."""
+    order_item = {
         "slot": item["slot"],
         "product_id": item["product_id"],
         "variant_id": item["variant_id"],
@@ -263,3 +264,5 @@ def _order_item(item: dict, view: dict) -> dict:
         "unit_price": item["unit_price"],
         "image_url": None,
     }
+    order_item["image_url"] = images.image_url(item["variant_id"])  # rule: order_image
+    return order_item

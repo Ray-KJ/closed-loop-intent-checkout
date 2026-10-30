@@ -164,6 +164,8 @@ make smoke
 `make demo-trap` plants the trap listing that scenarios 2 and 4 use; it needs the catalog.
 `make demo-funds` credits each demo user SGD 200 once from the ledger's `seed` account; a second run credits nothing.
 
+Product photos come with the catalog folder: SY's prepare step writes them to `data/catalog/images/` (one `<first 3 digits>/<article_id>.jpg` per colour). Compose mounts `data/catalog/images/` read-only into Core, which serves them at `/api/catalog/images/<article_id>.jpg`. Put the folder in place before `make up` (if it is missing, Docker creates an empty one there), and run `make up` once after pulling this change so Core gets the mount; files added later show without a restart. Without the folder the pages draw outlines. Run natively, Core reads `../data/catalog/images` from `core/`, or `CATALOG_IMAGES_DIR` if set.
+
 `make up` generates missing local configuration, builds locked images and waits for
 service readiness. `make migrate` explicitly applies Core's versioned database
 migrations. Existing users of the old default database password should first run

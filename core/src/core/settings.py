@@ -60,3 +60,9 @@ def webauthn_origins() -> list[str]:
 def llm_service_url() -> str:
     """The LLM service's base URL (D5)."""
     return _setting("LLM_SERVICE_URL", "http://127.0.0.1:8001")
+
+
+def catalog_images_dir() -> Path:
+    """The prepared catalog's images folder; read on every call, so a test can set it."""
+    default = CORE_DIR.parent / "data" / "catalog" / "images"
+    return Path(_setting("CATALOG_IMAGES_DIR", str(default)))
