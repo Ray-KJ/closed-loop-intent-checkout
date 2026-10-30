@@ -123,19 +123,25 @@ Shapes, lifecycle and endpoints: [`docs/contracts.md`](docs/contracts.md). Why i
 
 ## Current local prototype
 
-Shared development setup for a React frontend, a Core API and an independent LLM service.
-The frontend provides a local shopping demo with catalogue, authorizations, agent evidence,
-wallet and orders. It keeps one product per purchase following the team update.
-Default mode uses local mocks; the Core adapter uses one slot per purchase,
-WebAuthn, reconnecting progress streams and order snapshots. It supports demo wallet
-funds alongside the optional Stripe test top-up UI. Main now includes catalog search,
-passkey and mandate routes, plus demo price changes; the remaining shopping routes,
-run worker and end-to-end model/payment integration are still work. See the frontend
-alignment document for the current route inventory.
+`make up` runs the frontend, Core, the LLM service and the database together, and the
+frontend talks to Core by default (Compose sets `VITE_API_MODE=core`). On `main`:
 
-The architecture and scenarios above describe the intended integrated system.
-The current frontend uses local mock data, simulated passkeys and demo ledger funds;
-Stripe test-mode top-ups and live LLM calls are still integration work.
+- Core: catalog search with product photos, passkeys, requests (parse, register, sign,
+  revoke), agent runs with a progress stream, `/approve-cart` for confirm mode, checkout
+  into escrow, the wallet, orders with ship and deliver, and the demo controls (demo funds,
+  price changes, reset).
+- LLM service: Groq-backed `/parse`, `/agent/step` and `/judge`. Core calls `/parse` when a
+  request is entered, and `/agent/step` and `/judge` live during each run.
+- Frontend: catalogue, authorizations, agent evidence, wallet and orders, one product per
+  purchase.
+
+Not yet wired: Stripe test top-ups. The frontend has the top-up form, but Core has no
+top-up route, so the demo wallet is funded from the ledger's `seed` account
+(`make demo-funds`). The browser-local mode (`VITE_API_MODE=demo`) still runs on mock data
+and simulated passkeys.
+
+Known limit: a run's model calls can hit Groq's per-minute token limit, and the run then
+ends `llm_unavailable`. Start the agent again to retry.
 
 Frontend handoff: [API URL/input/output list](docs/frontend-api-list.md),
 [detailed API requirements](docs/frontend-api-requirements.md),
@@ -178,7 +184,7 @@ Core internally, and Core reaches the independent LLM service and database.
 |---|---|---|
 | Frontend | http://localhost:5173 | Compose defaults to Core mode; optional browser-local demo; `/api/*` proxy |
 | Core | Internal `core:8000`; browser `/api/health` | Catalog, passkeys, mandates, run/events, wallet, orders and demo controls |
-| LLM | Internal `llm:8001` | Groq-backed `/parse`, `/judge`, `/agent/step`; Core agent HTTP wiring pending |
+| LLM | Internal `llm:8001` | Groq-backed `/parse`, `/judge`, `/agent/step`, called by Core |
 | Database | Internal `db:5432` | PostgreSQL 16 / pgvector; Core migrations create business tables |
 
 `make down` retains database and dependency volumes. Fresh volumes run
