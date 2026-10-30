@@ -1,6 +1,6 @@
 # Closed-Loop Intent Checkout — scope + PRD
 
-Status: v2, agreed direction (2026-09-16), updated 2026-10-04 with the payment, catalog and milestone decisions, and 2026-10-12 with multi-item carts (C7, D25). Still open: the decision thresholds in the experiments table. Where this file and [`decisions.md`](decisions.md) or [`contracts.md`](contracts.md) differ, those two win: this file says what and why, they say how.
+Status: v2, agreed direction (2026-09-16), updated 2026-10-04 with the payment, catalog and milestone decisions, 2026-10-12 with multi-item carts (C7, D25), and 2026-10-30 with the product framing (the Auto Buy contrast, what it is worth, production, ads, why a wallet). Still open: the decision thresholds in the experiments table. Where this file and [`decisions.md`](decisions.md) or [`contracts.md`](contracts.md) differ, those two win: this file says what and why, they say how.
 
 ---
 
@@ -12,9 +12,17 @@ We build a closed-loop marketplace with its own in-app wallet, where a shopper c
 
 ## PRD
 
-**Product thesis.** When an agent shops, value goes to whoever owns the closed loop: the consumer, the merchants and the money. Delegation breaks the link between what the consumer asked for and what gets bought. Outside a walled garden, the payments industry is building shared infrastructure to close that gap [1][3][4], but a payment network sees only the merchant and the amount: it can check *where* and *how much* before payment, and a wrong product surfaces only later, as a dispute [3]. Inside a garden, the owner holds the catalog, so it can check *what* is bought before money moves, and hold the money in escrow until delivery matches. The same closed loop is also what can make a stablecoin wallet usable at a consumer checkout, because escrow rebuilds the refund ability a final on-chain payment lacks; we test this only if the stablecoin rail is built (stretch). **Falsified if:** the intent check does not meaningfully cut wrong purchases without blocking too many right ones. **Not tested here:** whether people will delegate real spending on a platform guarantee; that needs real transactions and scale.
+**Problem.** On Amazon today, a shopper who wants "a relaxed-fit cotton shirt in M, under $40, from any of three stores" can hand off the timing but not the choice. Auto Buy orders when the price drops to a target, but the target is set on one product page, and Amazon orders one unit of that listing with the default payment method and address, with no confirmation before the order [7]. The shopper still has to find the listing first. Handing over the choice as well is where the wrong-product risk comes in: an agent that meets four of five constraints still buys the wrong product. One benchmark reports 29% wrong-product purchases without intent enforcement (100 intents, two agents, the vendor's own figure) [2]. In a closed loop, the platform eats the return and loses the shopper's willingness to delegate.
 
-**Problem.** An agent that meets four of five constraints still buys the wrong product. One benchmark reports 29% wrong-product purchases without intent enforcement (100 intents, two agents, a vendor's own figure; to be replicated, not cited) [2]. In a closed loop, the platform eats the return and loses the shopper's willingness to delegate.
+**What it is worth.** Auto Buy for a description instead of a listing: the shopper names what they want and what they will pay, and the agent buys any matching product from any allowed seller when the price is right. The intent check is what makes that safe to hand over: a cart that misses the request is stopped or flagged before any money moves.
+
+**Product thesis.** When an agent shops, value goes to whoever owns the closed loop: the consumer, the merchants, and control over when the seller is paid. Delegation breaks the link between what the consumer asked for and what gets bought. Outside a walled garden, the payments industry is building shared infrastructure to close that gap [1][3][4], but a payment network sees only the merchant and the amount: it can check *where* and *how much* before payment, and a wrong product surfaces only later, as a dispute [3]. Inside a garden, the owner holds the catalog, so it can check *what* is bought before money moves, and hold the money in escrow until delivery matches. The same closed loop is also what can make a stablecoin wallet usable at a consumer checkout, because escrow rebuilds the refund ability a final on-chain payment lacks; we test this only if the stablecoin rail is built (stretch). **Falsified if:** the intent check does not meaningfully cut wrong purchases without blocking too many right ones. **Not tested here:** whether people will delegate real spending on a platform guarantee; that needs real transactions and scale.
+
+**In production.** The platform carries the cost of a wrong purchase, so it would offer autonomous mode only for requests whose every constraint is a kind the check has proven reliable on (the experiments below set which kinds); other requests run confirm-before-pay.
+
+**Ads.** Advertising sells attention. When an independent agent shops for the shopper, the visit leaves the platform, and the ad slots on it go too. Here the platform runs the agent, so attention shrinks but stays on the platform: the shopper writes the request in the app, reviews the cart there in confirm mode, and could get a reminder before an autonomous order. Most ad revenue stays in place if autonomous buying is kept to buys that ads do not drive (routine, clear-intent or price-triggered), and only the platform can enforce that. Sponsored placement works as it does today, on the agent's search results instead of the shopper's: a seller can pay to rank higher, but no one can pay to pass the check. Whether rank sways an agent's pick as much as a shopper's is not tested here.
+
+**Why a wallet.** It lets the platform decide disputes under its own rules, with the signed mandate as the shopper's authorization, and its escrow controls when the seller is paid: a delivery that does not match refunds the shopper's balance at once. The wallet is also what the stablecoin stretch builds on. For this build, it also keeps the demo independent of Stripe test mode.
 
 **User.** A consumer on the marketplace delegating a purchase of up to three items from one seller. Secondary: the platform's dispute desk.
 
@@ -37,7 +45,7 @@ We build a closed-loop marketplace with its own in-app wallet, where a shopper c
 | Revocation | Before payment: the mandate moves to REVOKED and no payment is accepted. In escrow, before the seller ships: the order is cancelled and escrow is refunded. After shipment: revoking stops nothing further; the order goes through the delivery check or a dispute. |
 | Intent service API | Its own service boundary (register / get / transition / check), even though only our platform calls it. A mock outside reader can be added later without a rewrite. |
 | Escrow | Funds held at checkout. Released when delivery is confirmed with no mismatch, or when the dispute window closes. A mismatch triggers a dispute or refund decided against the mandate. |
-| Payment | Stripe test mode for wallet top-up only; escrow, release and refund are entries in our own double-entry ledger (D11, D12). The stablecoin rail stays a stretch goal. No mainnet, no real funds. |
+| Payment | Stripe test mode for wallet top-up only (the frontend has the form; Core has no top-up route yet, so demo funds come from the ledger's `seed` account); escrow, release and refund are entries in our own double-entry ledger (D11, D12). The stablecoin rail stays a stretch goal. No mainnet, no real funds. |
 | Catalog | H&M Personalized Fashion Recommendations (Kaggle), 300–1,000 products in 2–3 apparel categories, plus a generated layer for price, sizes, stock, sellers and planted near-miss traps (D18). |
 
 **Closest comparable: Ant International's Agentic Mobile Protocol (AMP).** AMP is an open-sourced protocol for agent payments across the Alipay+ wallet network, which connects partner wallets (e.g. Alipay, GCash, KakaoPay) to merchants those wallets do not own [3][5]. It is the most recent, most concrete public design for the same problem, and it shares this project's two modes. The comparison below is against the repository's code and docs at the pinned commit, except the agent-identity row, which comes from Ant International's announcement [6]:
@@ -75,6 +83,7 @@ Note: the usability test is small by design. It informs design decisions and sup
 - The LLM judge is unreliable on soft constraints. Mitigation: the judge-agreement experiment decides which constraints it is allowed to judge.
 - The usability test is too small to generalise. Mitigation: decision rules written in advance; findings reported as design input only.
 - The frameworks we borrow concepts from are early drafts or vendor protocols, not settled standards [1][3][4]. We claim no compliance with any of them.
+- The mandate shows the shopper's maximum price to the same platform that ranks the sellers, so the platform could favour offers priced just under the cap, sponsored ones included. Mitigation: none in this build.
 
 **Milestones** (course dates fixed; the plan between them is a proposal).
 
@@ -83,7 +92,7 @@ Note: the usability test is small by design. It informs design decisions and sup
 | Oct 10 | Contracts frozen, dataset imported, service skeletons running |
 | Oct 24 | **Course milestone: React frontend.** Mandate capture + signing, catalog search, agent loop, rules + judge; frontend on the real API for the core flow |
 | Oct 28 | **STePS registration** |
-| Nov 7 | Checkout transaction, ledger + escrow, Stripe top-up, fulfilment simulator, both review screens; the four demo scenarios scripted (D40); poster done |
+| Nov 7 | Checkout transaction, ledger + escrow, Stripe top-up (frontend only; no Core route yet), fulfilment simulator, both review screens; the four demo scenarios scripted (D40); poster done |
 | Nov 11 | **STePS demo** (D19) |
 | Nov 22 | **Final.** Offline eval, judge agreement and usability test run; results in `eval/` and the README |
 
@@ -94,3 +103,4 @@ Note: the usability test is small by design. It informs design decisions and sup
 4. Google, Agent Payments Protocol (AP2): https://cloud.google.com/blog/products/ai-machine-learning/announcing-agents-to-payments-ap2-protocol
 5. FinTech Global, on AMP's global rollout, 2026-09-11: https://fintech.global/2026/09/11/ant-international-scales-amp-as-agentic-payments-go-global/
 6. TechNode Global, on the KYA framework with Mastercard and Visa, 2026-09-10: https://technode.global/2026/09/10/ant-international-mastercard-visa-develop-kya-framework/
+7. Amazon Customer Service, About Auto Buy, read 2026-10-30: https://www.amazon.com/gp/help/customer/display.html?nodeId=TsaUdPSIWqy1tZhF09
