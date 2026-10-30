@@ -39,22 +39,25 @@ pick of a left-out product is priced and checked like any other. Every search of
 also keeps only products of the mandate's `seller_allowlist` (any seller when it is null),
 inside the search, before the ranking and the cap (C37).
 
-After the check, the outcome: an autonomous run whose verdict is not `pass` ends `blocked`;
-every confirm run ends `awaiting_approval`, paid later only through `/approve-cart` and its
-stored approval record (D23), with no approval options when the verdict is `fail`; an
-autonomous pass checks out. Checkout is checkout.checkout's one transaction, on the run's
-connection. Its refusals map to the contract's outcomes: `insufficient_funds` to
-`checkout_failed`/`insufficient_funds`; a price change (`cart_hash_mismatch`) or stock gone
-(`out_of_stock`) to `checkout_failed`/`cart_changed` (D14); a lifecycle refusal is read again
-as a stop. Any other refusal fails the run as `internal_error`.
+After the check, the outcome: an autonomous run whose verdict is not `pass`, and a confirm
+run whose verdict is `fail`, end `blocked` and keep watching (C39); any other confirm run
+ends `awaiting_approval`, paid later only through `/approve-cart` and its stored approval
+record (D23); an autonomous pass checks out. Checkout is checkout.checkout's one
+transaction, on the run's connection. Its refusals map to the contract's outcomes:
+`insufficient_funds` to `checkout_failed`/`insufficient_funds`; a price change
+(`cart_hash_mismatch`) or stock gone (`out_of_stock`) to `checkout_failed`/`cart_changed`
+(D14); a lifecycle refusal is read again as a stop. Any other refusal fails the run as
+`internal_error`.
 
 A run stops between steps: before each agent step, after the loop (before pricing), and
 before ending `blocked` or `awaiting_approval`, it reads the mandate unlocked and ends
 `completed`/`stopped` with reason `revoked` (REVOKED) or `expired` (EXPIRED, or past
 `expires_at`, an unreadable one included). A stop never moves the mandate, so a run stopped
-for expiry between steps leaves it APPROVED; a run that finds any other status (another
-request moved it) fails as `internal_error`. On the autonomous-pass path checkout's lock
-decides instead: its refusal of a revoked or expired mandate ends the run `stopped`.
+for expiry between steps leaves it APPROVED; a run that finds any other status fails as
+`internal_error`: no route can move it there during a run, since `/approve-cart` refuses
+while a run is in progress (C39), so only a hand edit of the database can. On the
+autonomous-pass path checkout's lock decides instead: its refusal of a revoked or expired
+mandate ends the run `stopped`.
 
 Lines marked `# rule:` are each guarded by a deletion test.
 """
@@ -281,9 +284,11 @@ def _decide(
 
     confirm = mandate["mode"] == "confirm"
     blocks = mandate["mode"] == "autonomous" and verdict["overall"] != "pass"
+    fails = confirm and verdict["overall"] == "fail"
     outcome = None
     outcome = "blocked" if blocks else outcome  # rule: blocked_when_not_pass
     outcome = "awaiting_approval" if confirm else outcome  # rule: confirm_awaits_approval
+    outcome = "blocked" if fails else outcome  # rule: confirm_fail_blocks
     if outcome is None:
         return _checkout(conn, intent_id, clock)
     _halt(conn, intent_id, clock)  # rule: stop_before_outcome

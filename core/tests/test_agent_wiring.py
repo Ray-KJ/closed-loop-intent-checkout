@@ -7,7 +7,9 @@ an APPROVED autonomous mandate; the run buys it, escrow holds the price, and del
 releases it. Scene 3: the same tee in confirm mode with "machine washable" added, which the
 judge cannot tell; the run waits for the passkey approval and the order ends
 `COMPLETED_WITH_EXCEPTIONS`. A cheaper decoy tee from `sel_07` sits in the same catalog, so
-an agent that ignores the allowlist picks it and the run ends `blocked`.
+an agent that ignores the allowlist picks it and the run ends `blocked`. A confirm run whose
+check fails ends `blocked` and watches, and `/approve-cart` refuses while a run of the
+mandate is in progress (C39).
 
 Every database test uses a fresh user and mandate, inserted by SQL; the catalog is re-seeded
 for each test. The LLM service is a stand-in below Core's client: `/judge` answers the rows
@@ -30,7 +32,7 @@ from conftest import T0, Clock
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
-from core import fulfilment
+from core import checkout, fulfilment
 from core.agent import ScriptedAgent
 from core.app import create_app
 from core.db import CONNECT_KWARGS
@@ -289,6 +291,36 @@ def _scene(make_api, conn, fresh_user, *, agent=None, mode="autonomous", slot=SC
     return api, user_id, intent_id
 
 
+def _confirm_scene(make_api, conn, fresh_user, *, agent=None):
+    """A funded, enrolled user and a confirm scene 3 mandate, and the app:
+    (api, actor, intent_id)."""
+    api = make_api(agent)
+    actor = enrolled_actor(api, fresh_user)
+    intent_id = _mandate(conn, actor.user_id, mode="confirm", slot=SCENE3_SLOT)
+    _fresh(api, conn, actor.user_id, intent_id)
+    _fund(api, actor.user_id)
+    return api, actor, intent_id
+
+
+def _approve(api, actor, intent_id: str, cart_hash: str):
+    """`/approve-cart` with a fresh key and a valid assertion over `cart_hash`."""
+    headers = {**_as(actor.user_id), "Idempotency-Key": "key_t" + secrets.token_hex(8)}
+    body = approval_body(actor, cart_hash)
+    return api.post(f"/intents/{intent_id}/approve-cart", headers=headers, json=body)
+
+
+def _reasons(r) -> list | None:
+    """A refusal's `detail.reasons`, or None for any other body."""
+    detail = r.json().get("detail") if r.status_code >= 400 else None
+    return detail.get("reasons") if isinstance(detail, dict) else None
+
+
+def _set_status(url: str, intent_id: str, status: str) -> None:
+    """Move the mandate's status by hand, on a connection of its own."""
+    with psycopg.connect(url, **CONNECT_KWARGS) as c:
+        c.execute("UPDATE mandates SET status = %s WHERE intent_id = %s", [status, intent_id])
+
+
 def _product(product_id: str, variant_id: str, seller_id: str, price: int) -> dict:
     return {
         "product_id": product_id,
@@ -438,24 +470,48 @@ def test_scene3_approval_and_delivery_complete_with_exceptions(
     )
 
 
-def test_confirm_fail_awaits_approval_without_options(catalog, make_api, conn, fresh_user, judge):
+def test_confirm_fail_ends_blocked_and_watching(catalog, make_api, conn, fresh_user, judge):
     judge.rows = [S1_FAIL, S2_EXCEPTION]
     api, user_id, intent_id = _scene(make_api, conn, fresh_user, mode="confirm", slot=SCENE3_SLOT)
 
     _run(api, user_id, intent_id)
 
     detail = _detail(api, user_id, intent_id)
+    completed = _event(conn, intent_id, "run.completed")
     orders = _count(conn, "orders", intent_id)
-    assert _ended(detail) == ("completed", "awaiting_approval", None), (
-        "confirm run with a failed verdict did not end awaiting_approval"
+    assert _ended(detail) == ("completed", "blocked", None), (
+        "confirm run with a failed verdict did not end blocked"
     )
+    mandate = detail["mandate"]
     seen = (
         (detail["verdict"] or {}).get("overall"),
         detail["cart_approval_options"],
-        detail["mandate"]["watching"],
+        mandate["watching"],
+        mandate["status"],
+        mandate["checkout_hash"],
         orders,
     )
-    assert seen == ("fail", None, False, 0), "a failed confirm cart is approvable or watching"
+    assert seen == ("fail", None, True, "APPROVED", None, 0), (
+        "a failed confirm cart is approvable, not watching, or moved the mandate"
+    )
+    reported = (completed.get("outcome"), completed.get("status"))
+    assert reported == ("blocked", "APPROVED"), "run.completed does not say blocked APPROVED"
+
+
+def test_confirm_fail_watch_runs_on_a_price_drop(catalog, make_api, conn, fresh_user, judge):
+    judge.rows = [S1_FAIL, S2_EXCEPTION]
+    api, user_id, intent_id = _scene(make_api, conn, fresh_user, mode="confirm", slot=SCENE3_SLOT)
+    _run(api, user_id, intent_id)
+    detail = _detail(api, user_id, intent_id)
+    before = (_ended(detail)[1], detail["mandate"]["watching"])
+    assert before == ("blocked", True), "failed confirm cart is not watching before the drop"
+
+    r = api.post(f"/demo/variants/{TEE_VARIANT}/price", headers=_as(user_id), json={"price": 1199})
+
+    started = [s["intent_id"] for s in r.json()["runs_started"]] if r.status_code == 200 else None
+    assert (r.status_code, started) == (200, [intent_id]), (
+        "a failed confirm cart's watch started no run on a price drop"
+    )
 
 
 # Checkout failures
@@ -657,4 +713,155 @@ def test_expiry_during_an_autonomous_check_stops_checkout(
     moved = (stored[0], last.get("from"), last.get("to"), last.get("actor"), orders, balance)
     assert moved == ("EXPIRED", "APPROVED", "EXPIRED", "platform_ops", 0, FUNDS), (
         "checkout's expiry was not committed, or money moved"
+    )
+
+
+# Approval during a run, and a mandate moved by hand
+
+
+def test_approve_cart_refuses_while_a_run_is_in_progress(
+    catalog, make_api, conn, fresh_user, judge
+):
+    judge.rows = [S1_PASS, S2_EXCEPTION]
+    api, actor, intent_id = _confirm_scene(make_api, conn, fresh_user)
+    _run(api, actor.user_id, intent_id)
+    detail = _detail(api, actor.user_id, intent_id)
+    cart_hash = _event(conn, intent_id, "check.done").get("cart_hash")
+    options = detail["cart_approval_options"] or {}
+    approvable = (_ended(detail)[1], options.get("challenge"))
+    assert cart_hash is not None and approvable == (
+        "awaiting_approval",
+        b64(challenge_of(cart_hash)),
+    ), "run 1's cart is not approvable"
+    conn.execute(
+        "INSERT INTO runs (run_id, intent_id, trigger, state, started_at)"
+        " VALUES (%s, %s, 'user', 'running', %s)",
+        ["run_t" + secrets.token_hex(8), intent_id, T0],
+    )
+
+    r = _approve(api, actor, intent_id, cart_hash)
+
+    stored = _stored(conn, intent_id)
+    approvals = _count(conn, "approvals", intent_id)
+    orders = _count(conn, "orders", intent_id)
+    balance = _wallet(api, actor.user_id)["balance"]
+    assert (r.status_code, _reasons(r)) == (409, ["run_in_progress"]), (
+        "approve-cart was not refused while a run was in progress"
+    )
+    assert (stored[0], approvals, orders, balance) == ("APPROVED", 0, 0, FUNDS), (
+        "a refused approval wrote or paid"
+    )
+
+
+def test_approve_cart_during_a_run_leaves_the_run_its_own_end(
+    catalog, make_api, conn, fresh_user, judge, test_database_url
+):
+    judge.rows = [S1_PASS, S2_EXCEPTION]
+    first: dict = {}
+    outcomes: list[str] = []
+
+    def approve_run_1s_cart() -> None:
+        with psycopg.connect(test_database_url, **CONNECT_KWARGS) as c:
+            try:
+                checkout.approve_cart(
+                    c,
+                    first["intent_id"],
+                    user_id=first["actor"].user_id,
+                    assertion=approval_body(first["actor"], first["cart_hash"]),
+                    idempotency_key="key_t" + secrets.token_hex(8),
+                    now=T0,
+                )
+            except checkout.ApproveRefused as e:
+                outcomes.append(e.reason)
+            else:
+                outcomes.append("paid")
+
+    agent = HookAgent(3, approve_run_1s_cart)
+    api, actor, intent_id = _confirm_scene(make_api, conn, fresh_user, agent=agent)
+    _run(api, actor.user_id, intent_id)
+    run_1 = _detail(api, actor.user_id, intent_id)["latest_run"] or {}
+    cart_hash = _event(conn, intent_id, "check.done").get("cart_hash")
+    assert (agent.calls, run_1.get("outcome")) == (2, "awaiting_approval"), (
+        "run 1 did not end awaiting_approval in two agent calls"
+    )
+    first.update(intent_id=intent_id, actor=actor, cart_hash=cart_hash)
+
+    _run(api, actor.user_id, intent_id)
+
+    detail = _detail(api, actor.user_id, intent_id)
+    orders = _count(conn, "orders", intent_id)
+    assert outcomes == ["run_in_progress"], "approve-cart paid run 1's cart while run 2 was running"
+    run_2 = detail["latest_run"] or {}
+    ended = (_ended(detail), run_2.get("run_id") != run_1.get("run_id"))
+    assert ended == (("completed", "awaiting_approval", None), True), (
+        "run 2 did not end awaiting_approval on its own"
+    )
+    assert (detail["mandate"]["status"], orders) == ("APPROVED", 0), "run 1's cart was paid"
+
+
+def test_run_finding_a_hand_moved_mandate_fails_internal_error(
+    catalog, make_api, conn, fresh_user, test_database_url
+):
+    user_id = fresh_user()
+    intent_id = _mandate(conn, user_id)
+    agent = HookAgent(1, lambda: _set_status(test_database_url, intent_id, "FULFILLING"))
+    api = make_api(agent)
+    _fresh(api, conn, user_id, intent_id)
+
+    _run(api, user_id, intent_id)
+
+    detail = _detail(api, user_id, intent_id)
+    steps = _steps(conn, intent_id)
+    failed = _event(conn, intent_id, "run.failed")
+    carts = _count(conn, "carts", intent_id)
+    orders = _count(conn, "orders", intent_id)
+    assert _ended(detail) == ("failed", None, "internal_error"), (
+        "run finding a hand-moved mandate did not fail internal_error"
+    )
+    left = (steps, failed.get("reason"), carts, orders)
+    assert left == ([1], "internal_error", 0, 0), "run went on after finding a moved mandate"
+
+
+def test_run_while_a_cart_awaits_approval_replaces_the_cart(
+    catalog, make_api, conn, fresh_user, judge, test_database_url
+):
+    judge.rows = [S1_PASS, S2_EXCEPTION]
+    api, user_id, intent_id = _scene(make_api, conn, fresh_user, mode="confirm", slot=SCENE3_SLOT)
+    _run(api, user_id, intent_id)
+    run_1 = _detail(api, user_id, intent_id)
+    h1 = _event(conn, intent_id, "check.done").get("cart_hash")
+    options = run_1["cart_approval_options"] or {}
+    assert h1 is not None and (_ended(run_1)[1], options.get("challenge")) == (
+        "awaiting_approval",
+        b64(challenge_of(h1)),
+    ), "run 1's cart is not approvable"
+    _set_tee(test_database_url, "price", 1199)
+
+    _run(api, user_id, intent_id)
+
+    detail = _detail(api, user_id, intent_id)
+    h2 = _event(conn, intent_id, "check.done").get("cart_hash")
+    assert _ended(detail) == ("completed", "awaiting_approval", None), (
+        "second run while a cart awaited approval did not end awaiting_approval"
+    )
+    new_run = detail["latest_run"]["run_id"] != run_1["latest_run"]["run_id"]
+    options = detail["cart_approval_options"] or {}
+    replaced = (new_run, h2 is not None and h2 != h1, options.get("challenge"))
+    assert replaced == (True, True, b64(challenge_of(h2 or h1))), (
+        "the new run's cart did not replace the awaiting one"
+    )
+
+
+def test_run_on_a_fulfilling_mandate_is_not_allowed(
+    catalog, make_api, conn, fresh_user, test_database_url
+):
+    api, user_id, intent_id = _scene(make_api, conn, fresh_user)
+    _set_status(test_database_url, intent_id, "FULFILLING")
+    assert _stored(conn, intent_id)[0] == "FULFILLING", "mandate was not moved to FULFILLING"
+
+    r = api.post(f"/intents/{intent_id}/run", headers=_as(user_id))
+
+    runs = _count(conn, "runs", intent_id)
+    assert (r.status_code, _reasons(r), runs) == (409, ["not_allowed"], 0), (
+        "/run on a FULFILLING mandate was not refused not_allowed"
     )

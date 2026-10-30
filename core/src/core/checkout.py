@@ -8,9 +8,10 @@ escrow. All of it commits or none of it does, except that an expired mandate's m
 EXPIRED is committed before the refusal is raised (D16). Stock is checked, never reduced.
 
 approve_cart is the confirm-mode entry: under the mandate lock it replays or refuses an
-idempotency key, checks state, mode, cart and verdict, verifies the passkey assertion over
-the cart hash, stores the approval record and `checkout_hash`, then pays through the same
-code. A failed call leaves no approval record. Only a success is stored under a key.
+idempotency key, checks state and mode, refuses while the mandate has a run in progress
+(read under the same lock, C39), checks cart and verdict, verifies the passkey assertion
+over the cart hash, stores the approval record and `checkout_hash`, then pays through the
+same code. A failed call leaves no approval record. Only a success is stored under a key.
 
 Lines marked `# rule:` are each guarded by a deletion test.
 """
@@ -37,6 +38,7 @@ _READ_APPROVAL = (
     "SELECT intent_id, cart_hash, credential_id, approved_at FROM approvals"
     " WHERE intent_id = %s AND cart_hash = %s"
 )
+_READ_RUNNING = "SELECT 1 FROM runs WHERE intent_id = %s AND state = 'running'"
 _READ_VARIANT_VIEW = (
     "SELECT v.variant_id, v.stock, v.color, v.size, p.prod_name, p.category FROM variants v"
     " JOIN products p ON p.product_id = v.product_id WHERE v.variant_id = ANY(%s)"
@@ -101,10 +103,11 @@ def approve_cart(
 
     `assertion` is the /sign body shape. The idempotency lookup runs after the mandate lock,
     so a second request that waited on the lock sees the first one's committed row. Raises
-    MandateNotFound, ApproveRefused (`idempotency_key_reused`, `not_allowed`, `no_cart`,
-    `verdict_fail`), TransitionRejected, passkeys.PasskeyRejected, CheckoutRejected and
-    payment.PaymentRejected. Any raise rolls back the approval record, the sign count and
-    the payment, except the committed EXPIRED move of an expired mandate.
+    MandateNotFound, ApproveRefused (`idempotency_key_reused`, `not_allowed`,
+    `run_in_progress`, `no_cart`, `verdict_fail`), TransitionRejected,
+    passkeys.PasskeyRejected, CheckoutRejected and payment.PaymentRejected. Any raise rolls
+    back the approval record, the sign count and the payment, except the committed EXPIRED
+    move of an expired mandate.
     """
     with conn.transaction():
         outcome = _approve(
@@ -137,6 +140,8 @@ def _approve(
         return expired
     if row["mode"] != "confirm":  # rule: approve_confirm_only
         raise ApproveRefused("not_allowed")
+    if conn.execute(_READ_RUNNING, [intent_id]).fetchone() is not None:  # noqa: E501  # rule: approve_refuses_while_running
+        raise ApproveRefused("run_in_progress")
     latest = carts.latest_cart(conn, intent_id)
     if latest is None:  # rule: approve_needs_cart
         raise ApproveRefused("no_cart")
