@@ -99,3 +99,40 @@ def test_a_new_unsupported_or_ambiguous_size_does_not_preserve_an_old_m(text):
 @pytest.mark.parametrize("text", ["same size", "keep my size", "尺寸不變"])
 def test_an_explicit_unchanged_size_keeps_its_existing_confirmation(text):
     assert resolve_size(SizeInstruction(values=[], quote=text), text, "M", True) == ("M", True)
+
+
+@pytest.mark.parametrize("text", ["1", "with cat on top", "budget is 50", "加上貓咪圖案"])
+@pytest.mark.parametrize("quote", ["", "size m"])
+def test_repeating_exactly_a_confirmed_size_on_an_unrelated_turn_does_not_need_new_evidence(
+    text, quote
+):
+    assert resolve_size(SizeInstruction(values=["M"], quote=quote), text, "M", True) == ("M", True)
+
+
+@pytest.mark.parametrize("old", ["M", None])
+def test_a_stale_empty_instruction_quote_only_preserves_existing_permission(old):
+    assert resolve_size(SizeInstruction(values=[], quote="size m"), "quantity 1", old, True) == (
+        old,
+        True,
+    )
+
+
+@pytest.mark.parametrize("previous,confirmed", [("M", False), (None, False), (None, True)])
+def test_carry_normalization_cannot_grant_a_new_size_or_confirm_a_prefill(previous, confirmed):
+    with pytest.raises(ValueError):
+        resolve_size(
+            SizeInstruction(values=["M"], quote="size m"), "quantity 1", previous, confirmed
+        )
+
+
+@pytest.mark.parametrize(
+    "text", ["size L", "any size", "clear my size", "start fresh", "S or M", "尺寸不限"]
+)
+def test_a_stale_size_cannot_override_an_explicit_size_edit_or_reset(text):
+    with pytest.raises(ValueError):
+        resolve_size(SizeInstruction(values=["M"], quote="size m"), text, "M", True)
+
+
+def test_normalization_cannot_accept_a_changed_size_on_an_unrelated_turn():
+    with pytest.raises(ValueError):
+        resolve_size(SizeInstruction(values=["XS"], quote=""), "with cat on top", "M", True)

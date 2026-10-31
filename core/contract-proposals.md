@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C42 (C20 is in the contract PR that goes with `core/passkeys`).
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C43 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -489,3 +489,104 @@ the proposed kind; then add it to the LLM output union and live checks together.
 **Affects.** contracts.md §4 (run outcomes) and §5 (allowed agent proposals), Core
 orchestrator and LLM agent. Existing frontend step fallback can display an unknown
 kind; a friendly no-match label would follow agreement.
+
+## C42. Bounded provider retries and coordinated LLM call timeouts [draft]
+
+**Gap and observations.** Core never retries an LLM error (contracts §5), but the
+contract does not distinguish a provider retry inside one LLM call from retrying
+an agent step in Core. Only the LLM service sees Groq's HTTP 429 and `Retry-After`.
+On 2026-10-31, service logs showed chat waits of 24 s and 9 s; both became
+`llm_unavailable`. Earlier explicit live checks observed up to 31 s; this branch's
+isolated 45 s live check observed and recovered waits of 9, 35 and 34 s with the
+real 42-color vocabulary. **35 s is the largest observed wait so far**, not a
+guaranteed maximum. The LLM's default scheduling budget is
+18 s and Core currently uses a 20 s HTTPX timeout. The old provider policy also
+required a full 12 s network window after the wait, unnecessarily refusing a 9 s
+wait even when a quicker valid response could fit. Refreshing a page does not
+reset the provider quota. An `invalid_response` is a separate validation failure,
+not proof of a 429, and is not solved by extending these timeouts.
+
+**Proposal for Core review; no formal contract edit or Core implementation here.**
+
+- Add a §5 "Core ↔ LLM service" retry/timeout note: retries of transient provider
+  429s happen only inside the LLM service, before it returns one result to Core.
+  The same provider policy covers `/parse` (legacy and collect), `/judge` and
+  `/agent/step`. Core does not re-send the logical call or re-run the step.
+- At most two retries per completion (three attempts). A collection reply repair
+  may be another completion, but it shares the endpoint's ORIGINAL deadline;
+  neither repair nor a retry resets the budget. Each new endpoint call gets a new
+  budget. Each retry re-sends the same completion payload, not the whole agent
+  run or earlier chat turns.
+- Honor the complete valid `Retry-After` (seconds, including fractional seconds,
+  or HTTP date). When absent, use bounded 1 s / 2 s backoff. An invalid present
+  header, an oversized request, or exhausted daily quota does not trigger a
+  retry. Authentication errors, other HTTP errors, transport timeouts and invalid
+  model output retain their existing failure handling.
+- Schedule a retry only when the whole wait plus a useful request window fits
+  the remaining scheduling budget. The provider reserves `min(1 s, configured
+  network timeout)`, and clamps the next attempt's operation timeouts to the
+  remaining budget. Never shorten Groq's requested wait or send an attempt after
+  the deadline. This permits quick recovery after a 9 s wait under the existing
+  18 s budget; it does not promise recovery for every wait or model response.
+- Proposed coordinated demo profile: LLM scheduling budget **45 s**, per-operation
+  Groq timeout **12 s**, Core → LLM timeout **50 s**, frontend collection/creation
+  request deadline **60 s**. Core's allowance applies to EACH LLM call, including
+  collection, legacy parse, judge and every agent step, not the whole 12-step run.
+  Run/events remain asynchronous under their existing contract.
+- HTTPX timeouts bound connect/read/write/pool operations, not a strict aggregate
+  wall-clock duration. The LLM checks its monotonic budget before attempts and
+  after responses; Core must retain bounded waiting/failure handling. Do not
+  describe either HTTPX setting alone as a guaranteed hard wall-clock deadline.
+- Exhausted retries, an excessive wait or an invalid response still return the
+  existing `503 {"detail":{"reasons":["llm_unavailable"]}}` from the LLM service.
+  Core preserves the existing endpoint-specific fail-closed behavior: an agent
+  outage fails the run; soft judge failures follow the existing exception rules.
+  No scripted fallback, fabricated answer, new error code, or provider body/
+  `Retry-After` propagation to the frontend. No payment follows an agent failure.
+  Existing expiry/revoke checks still run after slow calls before checkout.
+
+**Core owner checklist.**
+
+1. Review the policy and 45/50/60 s profile. Raise `LLM_TIMEOUT_S` from 20 to 50 s
+   in `core/src/core/app.py`, or expose a validated setting with an explicit demo
+   profile. Make every Core → LLM adapter use it; do not add a Core retry loop.
+2. If configurable, wire the setting into Compose/native setup and document it;
+   changing a local `.env` cannot affect today's hard-coded constant. Reject
+   invalid/non-finite/non-positive values rather than silently disabling limits.
+3. Test delayed valid JSON after 20 s but before 50 s through collect, legacy
+   parse, judge and agent calls. Also test timeout/error/invalid JSON still fail
+   closed with existing public shapes, and an outage cannot create a cart payment.
+   Keep revoke/expiry protection while a slower agent call is in flight.
+4. Coordinate deployment: Core first permits 50 s, then the LLM owner enables
+   `GROQ_CALL_BUDGET_SECONDS=45` and recreates the LLM container. Recreate/restart
+   Core as its change requires. Frontend already permits 60 s for collection and
+   creation (PR #61); other requests retain their existing limits. Run the real
+   multi-turn chat and agent/price-watch scenes together after both changes.
+
+**Implementation status.** This branch improves the LLM provider's use of its
+remaining budget and adds fake-transport regression coverage, including the
+observed 9/24/31/35 s cases across all four modes. Only a 45 s test profile can cover
+the long waits. A separate live check passed all four user turns (black dress →
+size M → quantity 1 → cat on top), retained the choices and added the cat soft
+requirement. It correctly stayed `needs_input` for the unsupplied budget. This
+called collection directly in an isolated container, not through Core; it is not
+proof of Core end-to-end success. The checked-in and running LLM default remains **18 s**, and Core
+remains **20 s**, pending agreement. No Core source, formal contract, API DTO,
+running-service environment, database, purchase or wallet is changed by this work.
+The same branch also fixes two independently reproducible collection validation
+false positives: repeating an already-confirmed size on an unrelated turn, and
+mentioning a confirmed size while asking for a missing budget. These are local
+normalization/reply-guard fixes, not permission to accept invalid model output.
+Safe internal stage labels now distinguish schema/envelope, size, color,
+confirmation and reply failures; the public error stays unchanged. Earlier
+production logs lack these labels, so those old errors cannot be attributed to
+either case with certainty. C41 remains separate; this proposal does not add a
+`no_match` agent kind.
+
+**Affects.** contracts.md §5 (Core ↔ LLM service; a behavioral clarification, no new
+route or field). Core HTTP client/setup/tests, LLM provider/tests/configuration,
+and deployment documentation. Proposed as a freeze-compatible clarification for
+the Core owner/team to review, not an accepted team decision.
+
+**References.** [Groq rate limits](https://console.groq.com/docs/rate-limits),
+[HTTPX timeout semantics](https://www.python-httpx.org/advanced/timeouts/).

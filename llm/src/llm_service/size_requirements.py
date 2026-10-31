@@ -132,6 +132,22 @@ def resolve_size(
 ) -> tuple[Size | None, bool]:
     values = list(dict.fromkeys(instruction.values))
     quote = instruction.quote
+    normalized_request = unicodedata.normalize("NFKC", raw_request)
+    size_related = (
+        _SIZE_TOPIC.search(normalized_request)
+        or _ANY_SIZE.search(normalized_request)
+        or _CLEAR_SIZE.search(normalized_request)
+        or quoted_sizes(raw_request)
+    )
+    # Some completions repeat the already-confirmed value/old quote instead of
+    # the unchanged-size sentinel. On an unrelated turn, carrying EXACTLY that
+    # permission is safe; it cannot grant a new size, Any or a stale prefill.
+    if (
+        previously_confirmed
+        and not size_related
+        and (values == [previous] or (not values and quote not in raw_request))
+    ):
+        return previous, True
     if not quote:
         if values:
             raise ValueError("A new size needs user evidence")

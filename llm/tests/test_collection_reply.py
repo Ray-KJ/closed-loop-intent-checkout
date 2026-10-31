@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_service.collection_reply import Reply, consistent_reply
+from llm_service.collection_reply import Reply, asks_answered_requirement, consistent_reply
 from llm_service.provider import ProviderUnavailable
 from llm_service.schemas import CollectionDraft, CollectionResult, CollectRequest
 
@@ -104,3 +104,87 @@ def test_budget_reply_cannot_ask_for_a_size_or_extra_cap_already_decided(questio
         consistent_reply(result, CollectRequest(mode="collect", raw_request="budget 50"), Client())
         == "Which category and quantity would you like?"
     )
+
+
+def known_brief(*, missing, reply):
+    return CollectionResult(
+        draft={
+            "slots": [
+                {
+                    "id": "slot1",
+                    "hard": {
+                        "category": "Dress",
+                        "color": ["Black"],
+                        "size": "M",
+                        "qty": 1,
+                        "max_price": None,
+                    },
+                    "soft": [],
+                }
+            ],
+            "max_total": None if "budget" in missing else 5000,
+        },
+        status="needs_input",
+        confirmed_fields=[
+            "slot1.hard.category",
+            "slot1.hard.color",
+            "slot1.hard.size",
+            "slot1.hard.qty",
+        ],
+        missing_fields=missing,
+        reply=reply,
+    )
+
+
+@pytest.mark.parametrize(
+    "missing,reply",
+    [
+        (["budget"], "What total budget would you like for your size M dress?"),
+        (["budget"], "What is your budget for a black dress in size M?"),
+        (
+            ["slot1.hard.color"],
+            "Which color would you like for your size M dress within the SGD 50 budget?",
+        ),
+        (["slot1.hard.size"], "What size would you like within your SGD 50 budget?"),
+    ],
+)
+def test_context_mentions_are_not_questions_about_already_answered_requirements(missing, reply):
+    class Client:
+        def complete_json(self, *args, **kwargs):
+            pytest.fail("A valid question must not trigger a repair or a false outage")
+
+    result = known_brief(missing=missing, reply=reply)
+    assert not asks_answered_requirement(result, reply)
+    assert (
+        consistent_reply(
+            result, CollectRequest(mode="collect", raw_request="with cat on top"), Client()
+        )
+        == reply
+    )
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "What size would you like?",
+        "Which is your preferred size?",
+        "Please confirm your size.",
+        "What category, quantity and size do you want?",
+        "What is your budget and size?",
+    ],
+)
+def test_actual_requests_for_an_answered_size_still_require_repair(reply):
+    assert asks_answered_requirement(known_brief(missing=["budget"], reply=reply), reply)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "What is your total budget?",
+        "Please provide your spending limit.",
+        "How much would you like to spend?",
+        "What size and budget do you want?",
+    ],
+)
+def test_actual_requests_for_an_answered_budget_still_require_repair(reply):
+    assert asks_answered_requirement(known_brief(missing=["slot1.hard.size"], reply=reply), reply)

@@ -115,9 +115,9 @@ def collect_request(request: CollectRequest, client: GroqClient) -> CollectionRe
             reply=answer.reply,
         )
     if answer.action == "confirm_switch" and not established_category:
-        raise ProviderUnavailable("invalid_response")
+        raise ProviderUnavailable("invalid_response", stage="collection_switch")
     if not set(answer.confirmed_fields) <= confirmation_paths(answer.draft):
-        raise ProviderUnavailable("invalid_response")
+        raise ProviderUnavailable("invalid_response", stage="collection_confirmations")
     confirmed = list(dict.fromkeys(answer.confirmed_fields))
     fields, selections = extract_collection(answer.draft, current)
     draft = CollectionDraft.model_validate(fields)
@@ -134,7 +134,7 @@ def collect_request(request: CollectRequest, client: GroqClient) -> CollectionRe
                 old is not None and path in request.confirmed_fields,
             )
         except ValueError:
-            raise ProviderUnavailable("invalid_response") from None
+            raise ProviderUnavailable("invalid_response", stage="collection_size") from None
         confirmed = [item for item in confirmed if item != path]
         if size_confirmed:
             confirmed.append(path)
@@ -145,7 +145,7 @@ def collect_request(request: CollectRequest, client: GroqClient) -> CollectionRe
             selection.base == "current"
             and f"{selection.slot_id}.hard.color" not in request.confirmed_fields
         ):
-            raise ProviderUnavailable("invalid_response")
+            raise ProviderUnavailable("invalid_response", stage="collection_current_color")
     for slot in draft.slots:
         path = f"{slot.id}.hard.color"
         if (
@@ -153,7 +153,7 @@ def collect_request(request: CollectRequest, client: GroqClient) -> CollectionRe
             and path not in request.confirmed_fields
             and slot.id not in edited_colors
         ):
-            raise ProviderUnavailable("invalid_response")
+            raise ProviderUnavailable("invalid_response", stage="collection_color_confirmation")
     try:
         unresolved = apply_selections(
             draft,
@@ -162,7 +162,7 @@ def collect_request(request: CollectRequest, client: GroqClient) -> CollectionRe
             current,
         )
     except ValueError:
-        raise ProviderUnavailable("invalid_response") from None
+        raise ProviderUnavailable("invalid_response", stage="collection_colors") from None
     # The structured color operation is authoritative for this one field. Models
     # sometimes resolve a requested family but omit the redundant confirmation
     # path; do not then erase the successfully resolved selection as unanswered.
@@ -183,7 +183,7 @@ def collect_request(request: CollectRequest, client: GroqClient) -> CollectionRe
             previous_confirmed=request.confirmed_fields,
         )
     except ValueError:
-        raise ProviderUnavailable("invalid_response") from None
+        raise ProviderUnavailable("invalid_response", stage="collection_budget") from None
     missing = _missing(draft, confirmed, request)
     status = "needs_input" if missing else "ready"
     if answer.action == "confirm_switch":

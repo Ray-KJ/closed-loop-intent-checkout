@@ -81,6 +81,17 @@ def test_invalid_provider_envelope_is_not_success(body):
         ask(lambda request: httpx.Response(200, json=body))
 
 
+@pytest.mark.parametrize(
+    "body,stage",
+    [(envelope('{"price":"PRIVATE_PATTERN"}'), "provider_schema"), ({}, "provider_envelope")],
+)
+def test_invalid_response_diagnostics_identify_the_stage_without_exposing_model_output(body, stage):
+    with pytest.raises(ProviderUnavailable) as caught:
+        ask(lambda request: httpx.Response(200, json=body))
+    assert caught.value.reason == "invalid_response" and caught.value.stage == stage
+    assert "PRIVATE_PATTERN" not in str(caught.value)
+
+
 def test_non_json_provider_body_is_not_success():
     with pytest.raises(ProviderUnavailable, match="invalid_response"):
         ask(lambda request: httpx.Response(200, text="<html>unavailable</html>"))
@@ -259,10 +270,8 @@ def test_429_has_at_most_two_retries_even_for_zero_delay(monkeypatch):
     assert len(calls) == 3 and clock.sleeps == [0, 0]
 
 
-@pytest.mark.parametrize("delay,elapsed", [(16, 0), (2, 5), (60, 0)])
-def test_retry_never_waits_when_a_full_attempt_will_not_fit_core_budget(
-    monkeypatch, delay, elapsed
-):
+@pytest.mark.parametrize("delay,elapsed", [(17, 0), (16, 1), (24, 0), (60, 0), (0, 17.5)])
+def test_retry_never_waits_without_room_for_a_useful_attempt(monkeypatch, delay, elapsed):
     clock = fake_clock(monkeypatch)
     calls = []
 
@@ -274,6 +283,62 @@ def test_retry_never_waits_when_a_full_attempt_will_not_fit_core_budget(
     with pytest.raises(ProviderUnavailable, match="rate_limited"):
         ask(handler)
     assert len(calls) == 1 and not clock.sleeps
+
+
+@pytest.mark.parametrize("delay,elapsed", [(9, 0.2), (16, 0.2), (2, 5)])
+def test_retry_uses_the_remaining_window_instead_of_reserving_a_full_timeout(
+    monkeypatch, delay, elapsed
+):
+    clock = fake_clock(monkeypatch)
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            clock.now += elapsed
+            return httpx.Response(429, headers={"Retry-After": str(delay)})
+        remaining = SETTINGS.call_budget_seconds - elapsed - delay
+        assert request.extensions["timeout"]["read"] == remaining
+        assert request.extensions["timeout"]["connect"] == min(3, remaining)
+        clock.now += 0.2
+        return httpx.Response(200, json=envelope())
+
+    assert ask(handler).value.price == 4999
+    assert len(calls) == 2 and clock.sleeps == [delay]
+    assert clock.now < SETTINGS.call_budget_seconds
+
+
+def test_retries_share_one_deadline_and_shrink_each_attempt(monkeypatch):
+    clock = fake_clock(monkeypatch)
+    timeouts = []
+
+    def handler(request):
+        timeouts.append(request.extensions["timeout"]["read"])
+        if len(timeouts) < 3:
+            return httpx.Response(429, headers={"Retry-After": str(9 if len(timeouts) == 1 else 5)})
+        return httpx.Response(200, json=envelope())
+
+    assert ask(handler).value.price == 4999
+    assert timeouts == [12, 9, 4] and clock.sleeps == [9, 5]
+
+
+def test_no_new_attempt_is_sent_if_sleep_overshoots_the_deadline(monkeypatch):
+    clock = fake_clock(monkeypatch)
+    calls = []
+
+    def oversleep(delay):
+        clock.sleeps.append(delay)
+        clock.now += delay + 3
+
+    monkeypatch.setattr(provider.time, "sleep", oversleep)
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(429, headers={"Retry-After": "16"})
+
+    with pytest.raises(ProviderUnavailable, match="timeout"):
+        ask(handler)
+    assert len(calls) == 1 and clock.sleeps == [16]
 
 
 def test_a_response_arriving_after_budget_is_not_returned_as_success(monkeypatch):
@@ -296,15 +361,18 @@ def test_reply_repair_and_retries_share_the_original_budget(monkeypatch):
         if len(calls) == 1:
             clock.now = 15
             return httpx.Response(200, json=envelope())
-        assert request.extensions["timeout"]["read"] == 3
-        return httpx.Response(429, headers={"Retry-After": "1"})
+        if len(calls) == 2:
+            assert request.extensions["timeout"]["read"] == 3
+            return httpx.Response(429, headers={"Retry-After": "1"})
+        assert request.extensions["timeout"]["read"] == 2
+        return httpx.Response(429, headers={"Retry-After": "2"})
 
     with GroqClient(SETTINGS, transport=httpx.MockTransport(handler)) as client:
         client.complete_json(MESSAGES, Answer, name="initial")
         with pytest.raises(ProviderUnavailable, match="rate_limited"):
             client.complete_json(MESSAGES, Answer, name="reply_repair")
-        assert client.longest_retry_after == 1
-    assert len(calls) == 2 and not clock.sleeps
+        assert client.longest_retry_after == 2
+    assert len(calls) == 3 and clock.sleeps == [1]
 
 
 def test_missing_retry_after_uses_bounded_backoff_without_inventing_a_server_wait(monkeypatch):
@@ -354,7 +422,8 @@ def test_invalid_total_call_budgets_are_refused(budget):
         GroqSettings(call_budget_seconds=budget)
 
 
-def test_observed_30_second_delay_can_fit_only_a_coordinated_larger_budget(monkeypatch):
+@pytest.mark.parametrize("delay", [24, 31, 35])
+def test_observed_long_delays_fit_a_coordinated_larger_budget(monkeypatch, delay):
     clock = fake_clock(monkeypatch)
     calls = []
 
@@ -362,7 +431,7 @@ def test_observed_30_second_delay_can_fit_only_a_coordinated_larger_budget(monke
         calls.append(request)
         clock.now += 0.2
         return (
-            httpx.Response(429, headers={"Retry-After": "30"})
+            httpx.Response(429, headers={"Retry-After": str(delay)})
             if len(calls) == 1
             else (httpx.Response(200, json=envelope()))
         )
@@ -370,4 +439,4 @@ def test_observed_30_second_delay_can_fit_only_a_coordinated_larger_budget(monke
     assert ask(
         handler, GroqSettings(api_key="test-only-secret", call_budget_seconds=45)
     ).value.price
-    assert len(calls) == 2 and clock.sleeps == [30]
+    assert len(calls) == 2 and clock.sleeps == [delay]

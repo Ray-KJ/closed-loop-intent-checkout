@@ -57,13 +57,26 @@ Transient 429s retry at most twice: honor a valid `Retry-After`, or use 1/2-seco
 bounded backoff when that header is absent. A present invalid header is not
 guessed. Clearly oversized requests or daily-quota errors are not retried.
 `GROQ_CALL_BUDGET_SECONDS` (default 18, maximum 60) is the shared scheduling budget
-covering attempts, waits and any collection reply repair. A delay plus a full
-configured network attempt must fit; server waits are never shortened.
-Real conversation testing observed a 31-second Retry-After: supporting that needs
+covering attempts, waits and any collection reply repair. The whole delay plus
+`min(1 s, configured network timeout)` must fit; the next attempt's network timeout
+is clamped to the remaining budget. A quick response after a 9 s wait can therefore
+recover under the 18 s default. Server waits are never shortened, and the budget
+is not reset for retries or reply repair.
+Real conversation testing observed Retry-After waits up to 35 seconds: supporting those needs
 coordinated Core timeout >= 50 seconds and LLM budget 45. Keep the default 18
 until Core is adjusted; changing only the LLM would make Core time out first.
+See draft [C42](../core/contract-proposals.md#c42-bounded-provider-retries-and-coordinated-llm-call-timeouts)
+for the Core owner checklist and coordinated rollout; no API shape changes are proposed.
 Other errors are not retried, and redirects are not followed. Changes to `.env` need container
 recreation (`make llm`); source reload alone does not reload container environment.
+
+Collection normalizes only an unchanged, already-confirmed size on an unrelated
+turn; it never accepts a new size without current user evidence. Reply guards
+distinguish an actual size/budget question from a contextual mention such as
+"What is your budget for a size M dress?". Genuine validation failures still
+return the same 503; service logs add a safe internal `stage` label to identify
+which check failed without logging user text or provider bodies. See the
+[validation follow-up](../docs/llm-reliability-handoff.md#collection-validation-false-positives).
 
 For native development, with Python 3.13 and uv:
 
