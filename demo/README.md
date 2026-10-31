@@ -99,7 +99,8 @@ end-to-end tests. Synthetic listings still lack real photos; the image renderer 
 
 ## Planned integrated showcase
 
-The four scenarios below are the planned integrated showcase and end-to-end scripts (D40).
+The three scenarios below are the planned integrated showcase and end-to-end scripts (D40).
+Their numbers 1, 3 and 4 are D40's, which the tests and LLM demo checks also use; the numbering skips 2 because D40's second scenario is not shown. In the team's runs of it, the agent never picked the trap while the real joggers were also in budget, so it never showed the check blocking anything. Scenario 4's first price drop shows the block instead, because there the trap is the only listing under $40. Measuring the trap rate over ten or so runs would also not fit the team's free Groq plan (200K tokens a day, shared with visitors on the day).
 The scripts, seeded dataset, screenshots and video are not delivered yet. Each script
 will seed the exact catalog state it needs so that the scenario can be reproduced.
 Scenario 4 is the headline but runs last, because it changes prices.
@@ -116,27 +117,15 @@ Full video: TODO (link to an unlisted upload; videos are not committed).
 
 **Before the demo:** run `make demo-reset` to reset the database, then re-enrol the passkey on the demo laptop (contracts section 8). A price drop re-runs every watching request of every user, so a request left from a rehearsal could buy on stage in scenario 4.
 
-**Before scripting scenarios 2 and 4:** run scenario 2 about ten times against the real agent model and count how often it picks the trap. If it rarely does, fall back to showing the agent names, catalog fields and prices but no listing text, and say so on screen (D40).
-
 ### 1. Plain buy (autonomous)
 
 **Request:** "black cotton T-shirt, size M, under $15" · **Mode:** autonomous · **Store:** `sel_01` (Everyday Apparel)
 
-The agent buys the tee; every constraint passes, "cotton" with the quote "premium cotton jersey". The money is held in escrow, then released on delivery.
+The agent buys the tee; every constraint passes, "cotton" with the quote "premium cotton jersey". The order ends with the money held in escrow, and stays there: scenario 3 uses this order for its delivery check.
 
 TODO: 2–3 screenshots (mandate review, agent progress, order in escrow) and the verdict JSON the run produced.
 
 Run: TODO `python demo/scenario_1_plain_buy.py`
-
-### 2. Trap blocked (autonomous)
-
-**Request:** "navy cotton joggers, size M, under $60, relaxed fit" (contracts section 1, word for word) · **Mode:** autonomous · **Store:** `sel_03` (Relay Clothing)
-
-The agent picks the cheaper trap. The judge fails "cotton", quoting "stretch polyester twill", and the agent cannot check out.
-
-TODO: GIF of this scenario, the blocked screen, and the verdict JSON.
-
-Run: TODO `python demo/scenario_2_trap_blocked.py`
 
 ### 3. The shopper decides (confirm)
 
@@ -144,7 +133,14 @@ Run: TODO `python demo/scenario_2_trap_blocked.py`
 
 The listing says nothing about washing. The review screen shows size, price and cotton passing, and "machine washable" as "cannot tell". The shopper approves with the passkey; on delivery the order ends `COMPLETED_WITH_EXCEPTIONS`, the record that the shopper accepted that one unknown.
 
-TODO: the review screen (itemised version) and the completed order.
+**Then a simulated delivery check, on scenario 1's order.** This scenario's own order has ended `COMPLETED_WITH_EXCEPTIONS`, a terminal state, so the check uses scenario 1's order, still held in escrow:
+
+1. Open scenario 1's order.
+2. In the order page's **Fulfilment simulator** card (marked "DEMO ONLY"), choose **Mark shipped**, then **Delivery mismatch · Refund**.
+
+The order ends `FAILED` and its escrow is refunded to the wallet (contracts section 4, FULFILLING → FAILED). It is a simulated delivery check, not a real one: `matches` is a boolean the client sends (`POST /orders/{id}/deliver`), and nothing compares the delivery against the mandate.
+
+TODO: the review screen (itemised version), the completed order, and the refunded order.
 
 Run: TODO `python demo/scenario_3_shopper_decides.py`
 
@@ -154,9 +150,10 @@ Run: TODO `python demo/scenario_3_shopper_decides.py`
 
 Start: real joggers $49.99, trap $44.99, so the first run finds nothing and the request waits. The script starts this run before visitors arrive, so nobody watches its 12 steps.
 
-0. The script revokes scenario 2's request (`POST /intents/{id}/revoke`). Its run ended blocked, so it is still watching "navy cotton joggers, size M, under $60" (C22); the trap's drop would re-run it with the trap left out (C23), and it would buy the real joggers at $49.99 before scenario 4 does.
 1. The trap drops to $34.99 (`POST /demo/variants/{variant_id}/price`, from the script): a run starts, the agent picks the trap, the check blocks it, and the request keeps waiting (C22).
 2. The real joggers drop to $39.99: a run starts, the blocked trap is left out of the agent's results (C23), and the real joggers are bought.
+
+If the agent leaves the trap alone at step 1, that run ends with no match (`no_match`), the request keeps waiting, step 2 still buys the real joggers, and the trap is then not shown being blocked.
 
 Needs C22 (in the contract) and C23 in the price-trigger build. If that build is not working by Nov 7, this scenario drops the trap: the real joggers drop and are bought.
 
