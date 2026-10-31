@@ -239,7 +239,11 @@ def test_structurally_invalid_generated_draft_cannot_be_returned_as_success(chan
 @pytest.mark.parametrize("status", [401, 429, 503])
 def test_provider_errors_use_safe_503_and_never_log_request_or_key(status, caplog):
     def handler(request):
-        return httpx.Response(status, text="synthetic-secret private-user-text")
+        return httpx.Response(
+            status,
+            text="synthetic-secret private-user-text",
+            headers={"Retry-After": "not-a-duration"},
+        )
 
     with app_client(handler) as client:
         response = client.post("/parse", json={"raw_request": "private-user-text"})

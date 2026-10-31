@@ -75,3 +75,27 @@ def test_any_color_and_size_alternatives_do_not_grant_any_size():
     assert resolve_size(
         SizeInstruction(values=["S", "M"], quote="S or M"), "S or M", None, False
     ) == (None, False)
+
+
+@pytest.mark.parametrize("text", ["One", "2", "$15 total", "cotton please", "一件"])
+@pytest.mark.parametrize("previous", ["M", None])
+def test_non_size_answer_cannot_erase_a_confirmed_size_even_if_model_quotes_it(text, previous):
+    assert resolve_size(SizeInstruction(values=[], quote=text), text, previous, True) == (
+        previous,
+        True,
+    )
+
+
+@pytest.mark.parametrize("text", ["clear my size", "reset size", "清除尺寸", "start fresh"])
+def test_explicit_size_or_purchase_reset_still_clears_confirmation(text):
+    assert resolve_size(SizeInstruction(values=[], quote=text), text, "M", True) == (None, False)
+
+
+@pytest.mark.parametrize("text", ["size XXL", "size 12", "尺寸還沒決定", "S or M"])
+def test_a_new_unsupported_or_ambiguous_size_does_not_preserve_an_old_m(text):
+    assert resolve_size(SizeInstruction(values=[], quote=text), text, "M", True) == (None, False)
+
+
+@pytest.mark.parametrize("text", ["same size", "keep my size", "尺寸不變"])
+def test_an_explicit_unchanged_size_keeps_its_existing_confirmation(text):
+    assert resolve_size(SizeInstruction(values=[], quote=text), text, "M", True) == ("M", True)

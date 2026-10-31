@@ -195,7 +195,11 @@ def test_provider_errors_are_contained_without_retries_or_secret_logging(status,
 
     def handler(request):
         calls.append(request)
-        return httpx.Response(status, text="private-provider-body synthetic-secret")
+        return httpx.Response(
+            status,
+            text="private-provider-body synthetic-secret",
+            headers={"Retry-After": "not-a-duration"},
+        )
 
     with app_client(handler) as client:
         response = client.post("/judge", json=payload())

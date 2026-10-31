@@ -2,8 +2,10 @@
 
 `POST /agent/step` is implemented in the LLM service using the existing contract
 (§5, C28/C32/C33). No contract or signed mandate fields change in this work.
-Core still uses `ScriptedAgent` by default in `core/app.py`. Implementing the
-endpoint alone does not switch frontend purchases to the real model agent.
+Core's production HTTP wiring and failure mapping are merged in PR #52;
+`ScriptedAgent` is now a test stand-in. The implementation checklist below is
+retained as integration expectations, not outstanding adapter work.
+See [the reliability follow-up](llm-reliability-handoff.md) for the current fixes.
 
 ## Protocol
 
@@ -41,7 +43,7 @@ These ids/text are synthetic examples. The actual pick must use returned catalog
 ids. The LLM response has no `model` field; that field remains required per row
 on `/judge`. Rationale is display text, never HTML or executable instructions.
 
-## Core work still needed
+## Core integration expectations (implemented in PR #52)
 
 1. Supply an HTTP implementation of `core.agent.Agent.step(request)` that posts
    the request to `/agent/step` using Core's existing LLM-service HTTP client.
@@ -50,10 +52,8 @@ on `/judge`. Rationale is display text, never HTML or executable instructions.
 2. Handle network timeout/errors, non-2xx, non-JSON and malformed response shapes
    as an unavailable agent. Do not silently fall back to `ScriptedAgent` after
    provider failure. Keep retries out of the adapter.
-3. Add the orchestrator's unavailable-agent failure mapping. It currently catches
-   all execution errors as `internal_error`; raising `LLMUnavailable` alone would
-   therefore still produce `internal_error`. The contract's provider-failure path
-   needs run failure reason `llm_unavailable` and the corresponding event. Test
+3. Keep the orchestrator's unavailable-agent failure mapping: the provider-failure
+   path uses run failure reason `llm_unavailable` and the corresponding event. Test
    this separately from internal errors and the different `/judge` outage path
    (which creates exception rows rather than failing the agent call).
 4. Keep `_rejections` and the full history feedback loop. LLM output validation is

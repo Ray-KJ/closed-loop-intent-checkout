@@ -2,7 +2,9 @@
 
 Independent FastAPI service called by Core. Groq configuration, strict JSON
 validation, stateless `/parse`, listing-only `/judge` and `/agent/step` are implemented.
-Core still defaults to `ScriptedAgent`; HTTP agent wiring is a separate Core task.
+Core's live HTTP agent wiring is merged (PR #52); scripted agents are test doubles.
+See [the reliability handoff](../docs/llm-reliability-handoff.md) for bounded 429
+handling, collection regressions and the remaining early-no-match proposal.
 
 ## Configure and check Groq
 
@@ -13,6 +15,7 @@ From the repository root, run `make env`. Put your own values in the ignored
 GROQ_API_KEY=your-own-key
 GROQ_MODEL=qwen/qwen3.8-27b
 GROQ_TIMEOUT_SECONDS=12
+GROQ_CALL_BUDGET_SECONDS=18
 ```
 
 Create a key at https://console.groq.com/keys. Compose reads this file only for
@@ -43,13 +46,23 @@ Common safe error reasons:
 | `not_configured` | Set your Groq key in `llm/.env` |
 | `authentication_failed` | Check the key and its permissions in Groq Console |
 | `rate_limited` | Check the account's request/token limits and wait before retrying |
+| `request_too_large` / `quota_exhausted` | Reduce the request or wait for the quota window; short retries cannot fix these |
 | `request_rejected` | Check model availability and strict-output support |
 | `timeout` / `connection_failed` | Check provider availability and network access |
 | `invalid_response` / `incomplete_response` / `refused` | Treat as unavailable; never as a passing check |
 
 `GROQ_TIMEOUT_SECONDS` must be greater than 0 and below Core's 20-second timeout.
-It bounds each HTTP network operation, not an absolute end-to-end deadline. The
-client does not retry or follow redirects. Changes to `.env` need container
+It bounds each HTTP network operation, not an absolute end-to-end deadline.
+Transient 429s retry at most twice: honor a valid `Retry-After`, or use 1/2-second
+bounded backoff when that header is absent. A present invalid header is not
+guessed. Clearly oversized requests or daily-quota errors are not retried.
+`GROQ_CALL_BUDGET_SECONDS` (default 18, maximum 60) is the shared scheduling budget
+covering attempts, waits and any collection reply repair. A delay plus a full
+configured network attempt must fit; server waits are never shortened.
+Real conversation testing observed a 31-second Retry-After: supporting that needs
+coordinated Core timeout >= 50 seconds and LLM budget 45. Keep the default 18
+until Core is adjusted; changing only the LLM would make Core time out first.
+Other errors are not retried, and redirects are not followed. Changes to `.env` need container
 recreation (`make llm`); source reload alone does not reload container environment.
 
 For native development, with Python 3.13 and uv:
@@ -147,7 +160,8 @@ Alternatives/negation are interpreted within their original condition.
 The model generates an internal `{rows: [...]}` object for strict JSON Schema;
 the service returns the public list. Unknown, missing or duplicate output ids,
 malformed JSON/schema, missing actual model metadata, provider errors and timeouts
-return 503 `llm_unavailable`, with a safe reason in service logs and no retries.
+return 503 `llm_unavailable`, with a safe reason in service logs. Only a provider
+429 classified as transient can use the shared bounded retry policy.
 Only affected rows with unusable evidence are downgraded to `exception`; other
 valid rows survive. Evidence must be a non-blank exact substring of a supplied
 text field, excluding `product_id`. Core independently enforces its quote guard.
@@ -179,15 +193,18 @@ formal 1–3-slot draft shape and single-size `hard.size`. Unsigned nullable qua
 and `size_allowlist` are not accepted. Every history entry is
 `{proposal, results, rejections}`; accepted search results have the catalog's
 product/variant shape. Additional catalog metadata and malformed old proposals
-are preserved as data, so Core can return rejected actions for correction.
+are accepted at the boundary, so Core can return rejected actions for correction.
+Only the model prompt is compacted; Core's recorded history is unchanged.
 
-[`agent.py`](src/llm_service/agent.py) owns the boundary and prompt (`agent-v1`).
-It makes exactly one Groq structured-completion request. The internal object has
+[`agent.py`](src/llm_service/agent.py) owns the boundary (`agent-v2`), with compact
+instructions in `agent_prompt.py` and deduplicated context in `agent_context.py`.
+An ordinary step makes one structured completion (subject to bounded provider
+429 retries); a known-empty bounded-search tail needs no model call. The internal object has
 an explicit `kind`, `filters`, `items` and `rationale`. Both payloads have concrete
 shapes: search uses empty items, while pick's unused filters are not returned or
 executed. The server returns only the selected public action. There are no tools,
 callback HTTP requests, stored
-history, local action loop, retries or scripted fallbacks. The existing provider
+history, local action loop or fallback after a provider failure. The existing provider
 failure handling returns 503 `llm_unavailable`; malformed API input is 422.
 
 Search filters are `q`, `category`, `color`, `size`, `max_price`, with explicit
@@ -202,6 +219,9 @@ results, obey the seller allowlist, fill every slot from one seller, keep exact
 quantities and the combined budget, and correct Core's rejection feedback. If no
 candidate fits, it proposes another legal search rather than inventing a pick or
 an unsupported stop action. Core owns the 12-step cap and no-match outcome.
+Known accepted empty bounded searches try unsearched permitted colors without
+another completion; after exhaustion they reuse the empty legal search to reach
+Core's existing no-match path. C41 proposes a true early end but is not enabled.
 
 Output validation checks shape, not the catalog or authorization. Structurally
 valid semantic errors (for example, an unknown variant or wrong slot quantity)
@@ -222,7 +242,8 @@ docker compose exec -T llm uv run --frozen python -m llm_service.check_agent --c
 
 These checks do not execute searches, create mandates, call `/judge`, move funds,
 or establish general model accuracy. See the [Core wiring handoff](../docs/llm-agent-integration.md)
-for the remaining adapter and error-mapping work. Collection uses the separate
+for adapter checks, and [the reliability handoff](../docs/llm-reliability-handoff.md)
+for current behavior and pending Core coordination. Collection uses the separate
 Core `/intents/collect` route and single-size DTO; C35 remains deferred.
 
 ## Collection mode (C34; single size while C35 is deferred)

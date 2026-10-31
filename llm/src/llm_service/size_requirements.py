@@ -30,7 +30,8 @@ shopper to choose one; do not confirm size. No multi-size public field is suppor
 For explicit Any size, values=[] and quote the phrase saying any size/no size
 preference; confirm size. It must actually refer to SIZE, not "any color".
 For explicitly clearing/resetting size, values=[] and quote the clearing/reset
-request, without confirming size. Empty quote otherwise means unchanged/missing.
+request, without confirming size. Never quote an unrelated quantity/budget answer
+as a size reset. Empty quote otherwise means unchanged/missing.
 If a size expression cannot be mapped confidently to XS/S/M/L/XL, leave size
 unanswered and ask for a catalog size in the user's language. Do not infer from
 height, weight, garment style, stock, catalog ordering or another hard requirement.
@@ -97,6 +98,22 @@ _ANY_SIZE = re.compile(
     r"|\bcualquier\s+talla\b|n['’]importe\s+quelle\s+taille",
     re.IGNORECASE,
 )
+_CLEAR_SIZE = re.compile(
+    r"\b(?:start fresh|start over|reset everything)\b|重新開始|重新开始|全部重設|全部重置"
+    r"|\b(?:clear|reset|remove|forget|delete|unset)\s+(?:(?:my|the|current|selected)\s+)*size\b"
+    r"|\bsize\s*(?::|=)?\s*(?:not decided|undecided|unanswered)\b"
+    r"|(?:清除|清空|重設|重置|取消|移除)(?:目前|我的|已選的)?(?:尺寸|尺碼|尺码)"
+    r"|(?:尺寸|尺碼|尺码)(?:還沒決定|尚未決定|未定)"
+    r"|\b(?:borrar|eliminar|restablecer)\s+(?:la\s+)?talla\b"
+    r"|\b(?:effacer|supprimer|réinitialiser)\s+(?:la\s+)?taille\b",
+    re.IGNORECASE,
+)
+_SIZE_TOPIC = re.compile(r"\b(?:size|talla|taille)\b|尺寸|尺碼|尺码", re.IGNORECASE)
+_KEEP_SIZE = re.compile(
+    r"\b(?:same size|keep (?:my |the )?size|do not change (?:my |the )?size)\b"
+    r"|尺寸不變|尺寸不变|維持尺寸|保留尺寸|\b(?:misma talla|même taille)\b",
+    re.IGNORECASE,
+)
 
 
 def quoted_sizes(text: str) -> set[str]:
@@ -122,8 +139,15 @@ def resolve_size(
     if not quote.strip() or quote not in raw_request:
         raise ValueError("Size evidence must come from this user message")
     if not values:
-        # Without an explicit size-specific Any statement this is pending/cleared.
-        return None, bool(_ANY_SIZE.search(unicodedata.normalize("NFKC", quote)))
+        normalized = unicodedata.normalize("NFKC", quote)
+        if _ANY_SIZE.search(normalized):
+            return None, True
+        if _KEEP_SIZE.search(normalized):
+            return (previous, True) if previously_confirmed else (None, False)
+        if _CLEAR_SIZE.search(normalized) or _SIZE_TOPIC.search(normalized) or quoted_sizes(quote):
+            return None, False
+        # A quantity-only turn such as "One" cannot revoke a confirmed M/Any.
+        return (previous, True) if previously_confirmed else (None, False)
     if not set(values) <= quoted_sizes(quote):
         raise ValueError("The user quote does not support these sizes")
     if len(values) > 1:
