@@ -5,8 +5,9 @@ import json
 from pydantic import model_validator
 
 from llm_service.collection_budget import apply_total_edit
+from llm_service.collection_followup import resolve_followup
 from llm_service.collection_prompt import INSTRUCTIONS
-from llm_service.collection_reply import consistent_reply
+from llm_service.collection_reply import consistent_reply, reply_language_hint
 from llm_service.color_groups import (
     COLOR_INSTRUCTIONS,
     apply_selections,
@@ -23,7 +24,7 @@ from llm_service.schemas import (
 from llm_service.size_requirements import SIZE_INSTRUCTIONS, resolve_size
 from llm_service.soft_requirements import SOFT_INSTRUCTIONS
 
-PROMPT_VERSION = "collect-v11"
+PROMPT_VERSION = "collect-v13"
 SYSTEM_PROMPT = INSTRUCTIONS
 SYSTEM_PROMPT += SOFT_INSTRUCTIONS + COLOR_INSTRUCTIONS + SIZE_INSTRUCTIONS
 
@@ -83,12 +84,31 @@ def collect_request(request: CollectRequest, client: GroqClient) -> CollectionRe
         if request.current is not None
         else None
     )
+    followup = (
+        resolve_followup(request, current, _missing(current, request.confirmed_fields, request))
+        if current
+        else None
+    )
+    if followup:
+        draft, confirmed = followup
+        missing = _missing(draft, confirmed, request)
+        result = CollectionResult(
+            draft=draft,
+            status="needs_input" if missing else "ready",
+            confirmed_fields=confirmed,
+            missing_fields=missing,
+            reply="",
+        )
+        # One reply-only call, without re-extracting explicit keep/total-only edits.
+        result.reply = consistent_reply(result, request, client, corrected_budget=True)
+        return result
     envelope = request.model_dump(exclude={"mode"})
     envelope["current"] = current.model_dump() if current is not None else None
     established_category = bool(
         current and any(slot.hard.category is not None for slot in current.slots)
     )
     envelope["has_established_category"] = established_category
+    envelope["reply_language"] = reply_language_hint(request.raw_request)
     if request.catalog_options is not None:
         envelope["color_policy"] = prompt_policy(request.catalog_options.colors)
     answer = client.complete_json(

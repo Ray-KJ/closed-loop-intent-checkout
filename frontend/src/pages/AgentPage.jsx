@@ -12,7 +12,7 @@ import { ColorAllowlist } from '../components/ColorAllowlist'
 import { StoreAllowlist } from '../components/StoreAllowlist'
 import { BudgetFields } from '../components/BudgetFields'
 import { SizeSelector } from '../components/SizeSelector'
-import { storeControlReply } from '../lib/storeGuidance'
+import { collectWithStores } from '../lib/storeGuidance'
 
 export default function AgentPage() {
   const [params] = useSearchParams()
@@ -54,8 +54,7 @@ export function AgentWorkspace({ setup }) {
     const text = message.trim()
     if (!text || busy) return
     chat.clearError()
-    const storeReply = storeControlReply(text, setup.sellers)
-    const response = storeReply ? { reply: storeReply } : await chat.run(() => sendAgentMessage(text, draft))
+    const response = await chat.run(() => collectWithStores(text, draft, setup.sellers, sendAgentMessage))
     if (response) {
       setMessages((current) => [...current, { role: 'user', text }, { role: 'agent', text: response.reply }])
       if (response.patch) setDraft((current) => ({ ...current, ...response.patch }))
@@ -93,7 +92,7 @@ export function AgentWorkspace({ setup }) {
       <form className="chat-compose" onSubmit={send}><FormField label="Describe your purchase" as="textarea" rows={3} placeholder="For example, light-colored joggers…" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={onMessageKeyDown} disabled={busy} />
         <div className="row-between"><span className="small muted">Enter to send · Shift + Enter for a new line.</span><Button type="submit" disabled={busy || !message.trim()} aria-label="Send message"><Icon name="arrow" /></Button></div><ActionError error={chat.error} />
       </form>
-      <p className="small muted">Set store permissions in <a className="text-link" href="#allowed-stores">Allowed stores below</a>.</p>
+      <p className="small muted">Check store choices from chat or set them in <a className="text-link" href="#allowed-stores">Allowed stores below</a> before signing.</p>
     </Card>
     <Card className="authorization-draft"><div className="card-heading"><div><p className="eyebrow">YOUR PERMISSION, IN WRITING</p><h2>Purchase brief</h2></div><Button variant="outline" onClick={reset} disabled={busy}>New brief</Button></div>
       <form className="stack" onSubmit={save}>

@@ -67,12 +67,43 @@ The obsolete collection wrapper and legacy parse result are not valid chat DTOs.
   stay in chat. `confirm_switch` offers keep/reset and blocks review until resolved.
 - Readiness is checked locally; a server ready label cannot bypass missing choices.
   Optional material, fit and care requirements remain welcome after completion.
+- A bare amount such as `80` sets the total budget only when budget is the sole
+  missing decision. If quantity and budget are both missing, it stays ambiguous.
+  Explicit keep-current replies resolve scope once and preserve all confirmed
+  choices and soft ids. Budget-only edits do not start a new purchase.
+- Short answers such as `80 dollars, one and m` retain the message's language.
+  Collection validates obvious English/Chinese reply mismatches and the ready
+  action, with at most one reply-only repair within the same provider deadline.
+  Ready replies direct the shopper to review/sign; they do not add a generic
+  "confirm whether to continue" decision. Explicit reply-language requests take
+  priority; other languages continue to use the multilingual model instructions.
 - Drafts/conversation are stored locally per identity. Older pre-confirmation
   defaults still require fresh quantity/budget confirmation. Starting product
   options are suggestions; their prices never become the shopper's budget.
 - All API colors remain visible as named swatches and removable chips. Swatches
   are illustrative. Production family interpretation stays in LLM; demo parsing
   remains a visibly labelled deterministic simulator.
+
+## Store clauses in chat
+
+The browser resolves explicit positive store clauses against the loaded
+`GET /catalog/sellers` names and IDs, including a trailing clause in a mixed
+request such as `one black M dress with cat pattern on top and only from Relay Clothing`.
+Positive relative clauses such as `a black dress that's from Relay Clothing`
+and ordinary source clauses such as `a black dress from Relay Clothing` map to
+that store as well. The word `only` is not required. Negated, tentative and
+unknown-store source clauses do not guess an ID.
+It sends only the clothing request to collection and updates the unsigned
+`seller_allowlist` after collection succeeds. The reply confirms the actual
+Allowed stores selection and asks the shopper to check it before signing.
+A standalone recognized restriction needs no model call. Unrecognized names,
+exclusions and ambiguous clauses do not guess or invent seller IDs. Collection
+failure/refusal does not partially update permissions. The shopper can always
+change the same Allowed stores controls before signing.
+
+This adds no collection DTO fields or Core routes. LLM never sets seller IDs or
+treats seller restrictions as product evidence. Existing saved soft entries are
+not silently deleted; remove an older misplaced store condition in the form.
 
 ## Creation and approval
 
