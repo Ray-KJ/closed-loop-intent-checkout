@@ -8,6 +8,7 @@ import httpx
 from pydantic import ValidationError
 
 from llm_service.schemas import CatalogOptions, CollectionResult
+from llm_service.settings import LIVE_CHECK_TIMEOUT_SECONDS
 
 # Deliberately small synthetic fixture, never the production eligibility list.
 SAMPLE_OPTIONS = {
@@ -401,7 +402,9 @@ def main() -> int:
             "Purple",
         } <= set(options["colors"]):
             parser.error("group cases need the supplied full catalog vocabulary")
-        with httpx.Client(base_url="http://127.0.0.1:8001", timeout=18) as client:
+        with httpx.Client(
+            base_url="http://127.0.0.1:8001", timeout=LIVE_CHECK_TIMEOUT_SECONDS
+        ) as client:
             {
                 "basics": basics,
                 "language": language,

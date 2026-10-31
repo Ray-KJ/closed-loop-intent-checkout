@@ -22,7 +22,15 @@ Core's live HTTP agent is already merged (PR #52); it does not use a scripted fa
   hypothetical and multi-clause requests remain model extraction, not regex edits.
   Replies re-asking a confirmed size or an unnecessary extra budget are repaired.
 
-## 429 handling and the 20-second Core timeout
+## 429 handling and the coordinated C42 timeouts
+
+Current rollout (2026-10-31): the Core owner accepted C42 and PR #63 merged Core's
+50 s timeout and short database reads during chat calls. This branch changes both
+LLM defaults and `llm/.env.example` to 45 s, and the HTTP live checkers/optional
+preview to 50 s. Frontend collection/creation already allows 60 s. Existing ignored
+`llm/.env` files must also use budget 45, followed by container recreation. Core
+still never retries, and no route or public DTO changes here. C41 is deferred until
+after the Nov 11 demo; no early-stop proposal kind is enabled.
 
 `GroqClient` retries only transient HTTP 429, at most twice, using a valid
 `Retry-After` delay (seconds or HTTP date). When the header is absent, it uses
@@ -31,18 +39,18 @@ server wait. A present invalid header is not guessed. Oversized-request and
 daily/quota-exhaustion 429s, authentication errors, timeouts, 5xx and malformed
 model output do not trigger retries.
 All completions in one endpoint, including reply repair, share a configurable
-monotonic scheduling budget (`GROQ_CALL_BUDGET_SECONDS`, default 18, maximum 60).
+monotonic scheduling budget (`GROQ_CALL_BUDGET_SECONDS`, default 45, maximum 60).
 A retry is scheduled only if its entire requested delay plus a useful network
 window fits the remaining budget: `min(1 s, configured network timeout)`. The next
 attempt's network timeout is clamped to the actual remainder, rather than requiring
 a full configured 12 s to remain. For example, a 9 s wait may now recover under the
-18 s budget if the response is quick enough. The wait itself is never shortened.
+explicit 18 s budget if the response is quick enough. The wait itself is never shortened.
 
 HTTPX timeouts bound individual network operations, not a strict whole-response
 wall-clock deadline. The scheduling/post-response checks do not replace Core's
-20-second HTTPX waiting limit, itself also per operation. Neither setting alone
+50-second HTTPX waiting limit, itself also per operation. Neither setting alone
 guarantees a hard aggregate wall-clock deadline. Increasing Core's timeout
-alone does not increase this service's default 18-second retry budget; coordinate
+alone cannot override a smaller budget explicitly set in `llm/.env`; coordinate
 both settings. Do not turn repeated long waits into silent
 fallbacks or success.
 
@@ -55,8 +63,9 @@ observations of the real account's quota. Do not deliberately exhaust quota.
 
 The concrete timeout rollout and Core owner's checklist are in
 [C42](../core/contract-proposals.md#c42-bounded-provider-retries-and-coordinated-llm-call-timeouts),
-currently a draft. Frontend PR #61 allows 60 s for collection and creation, but
-Core/LLM defaults stay 20/18 until the Core change is agreed and deployed. A
+accepted by the Core owner and implemented on the Core side in PR #63. Frontend
+PR #61 allows 60 s for collection and creation. The earlier observations below
+used the old Core/LLM 20/18 defaults or explicitly labelled isolated profiles. A
 separate `invalid_response` in chat logs is not a rate-limit error and remains a
 validation concern; extending a timeout does not repair model output. This branch
 now handles two reproducible false positives, described below; genuinely invalid
@@ -78,6 +87,17 @@ Provider references: [Groq rate limits](https://console.groq.com/docs/rate-limit
 - Both signed caps stay separate. The derived unit search bound uses total/qty
   only for search/shortlisting. Core still performs every pick and payment check;
   shape-valid bad picks remain visible for Core rejection.
+- `omitted_product_count` counts eligible deduplicated candidates cut only for
+  capacity, not wrong-seller or other filtered products. The prompt makes clear
+  that missing soft evidence goes to `/judge`, and that another permitted color
+  is for an unfilled slot rather than speculative price/soft verification after
+  a complete structurally eligible cart is known.
+- The private `known_cart_feasibility` summary adds code-computed structural
+  completeness, lowest same-seller total including quantity, and unit bounds.
+  It uses visible shortlisted variants only. A per-slot match at different stores
+  or a combined total over budget cannot claim completeness. This guides the
+  agent without selecting/replacing its proposal; soft judgement and fresh
+  price/stock/payment checks stay in Core.
 - After an accepted empty canonical search, remaining permitted colors are tried
   without another model call. Once those searches are empty, the service reuses
   an empty bounded search without relaxing constraints or spending more Groq
@@ -209,3 +229,29 @@ isolated 45 s container. The last three turns recovered waits of 9, 34 and 35 s.
 Dress/Black/M/quantity 1 remained intact, the cat requirement was added, and only
 the missing budget was requested. This remains a direct collection test, not
 evidence that Core's current 20 s configuration can handle those waits.
+
+### Coordinated defaults and agent selection follow-up
+
+Branch `fix/llm-agent-selection` starts at `f8bc276` (Core PR #63 merged). Source
+defaults, the example and this laptop's ignored `llm/.env` now use budget 45 s;
+the running LLM and Core containers were recreated and report 45/50 respectively.
+The five HTTP live checkers and optional preview use a shared 50 s client timeout.
+The per-operation Groq timeout remains 12 s; explicit smaller endpoint budgets
+remain supported and covered by the 18 s regression tests.
+
+Fixing `omitted_product_count` alone and clarifying the prompt did not immediately
+fix the live pick regression: one response acknowledged that 2400 × 2 = 4800 fit
+the 5000-cent total, but still debated the correct 2500-cent search bound and
+searched again. The structural feasibility summary supplies those computations
+without granting soft/stock/payment approval or forcing any action.
+
+Verification: **535 LLM offline tests plus 14 preview tests (549 total) passed**;
+LLM Ruff and the shared scripts' Core-configured Ruff checks passed. Then the
+unchanged strict `make llm-agent-check` passed all four real Groq cases once:
+search, pick, rejected-filter recovery and empty-result follow-up. The focused
+pick check also passed after the summary was added. These are synthetic proposal
+checks, not a new real-catalog checkout or a guarantee of all future model answers.
+
+No public DTO or Core implementation changed in this follow-up. C41 remains
+deferred until after the demo. Store-control chat guidance, price-panel labels
+and the C39 frontend review are separate frontend work.

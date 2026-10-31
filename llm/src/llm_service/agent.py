@@ -10,7 +10,7 @@ from llm_service.agent_prompt import INSTRUCTIONS
 from llm_service.provider import GroqClient, ProviderUnavailable
 from llm_service.schemas import Draft, PositiveInteger, StrictModel
 
-PROMPT_VERSION = "agent-v2"
+PROMPT_VERSION = "agent-v3"
 
 NonNegativeAmount = Annotated[int, Field(ge=0, le=2**53 - 1)]
 NonBlank = Annotated[str, Field(min_length=1, pattern=r"\S")]

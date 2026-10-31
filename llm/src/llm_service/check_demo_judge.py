@@ -7,6 +7,7 @@ import httpx
 from pydantic import TypeAdapter, ValidationError
 
 from llm_service.judge import JudgeResult
+from llm_service.settings import LIVE_CHECK_TIMEOUT_SECONDS
 
 # Hand-written examples, not imported catalog data or generated evaluation traps.
 # The fourth case checks a genuine listing's soft conditions, not a price trigger.
@@ -79,7 +80,9 @@ def main() -> int:
     parser.add_argument("--scene", type=int, choices=range(1, 5), nargs="+")
     args = parser.parse_args()
     try:
-        with httpx.Client(base_url="http://127.0.0.1:8001", timeout=18) as client:
+        with httpx.Client(
+            base_url="http://127.0.0.1:8001", timeout=LIVE_CHECK_TIMEOUT_SECONDS
+        ) as client:
             run_checks(client, args.scene)
     except httpx.HTTPStatusError as error:
         print(f"Demo judge check failed: HTTP {error.response.status_code}", file=sys.stderr)

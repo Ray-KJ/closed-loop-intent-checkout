@@ -3,6 +3,7 @@
 import copy
 import json
 
+import collection_preview
 import httpx
 import pytest
 from collection_preview import create_app
@@ -76,6 +77,27 @@ def test_authenticates_through_core_then_supplies_current_catalog_to_llm():
     assert response.status_code == 200
     assert response.json() == RESULT
     assert calls == [("GET", "http://core:8000/catalog/options"), ("POST", "http://llm:8001/parse")]
+
+
+def test_default_preview_client_leaves_time_for_the_45_second_llm_budget(monkeypatch):
+    real_client = httpx.Client
+    upstream = []
+
+    def handler(request):
+        upstream.append(request)
+        assert request.extensions["timeout"]["read"] == 50
+        assert request.extensions["timeout"]["connect"] == 3
+        return httpx.Response(200, json=OPTIONS if request.url.host == "core" else RESULT)
+
+    def client(**kwargs):
+        return real_client(transport=httpx.MockTransport(handler), **kwargs)
+
+    app = create_app()
+    monkeypatch.setattr(collection_preview.httpx, "Client", client)
+    with TestClient(app) as browser:
+        response = browser.post("/intents/collect", headers={"X-Demo-User": "usr_01"}, json=PAYLOAD)
+    assert response.status_code == 200 and response.json() == RESULT
+    assert [request.url.path for request in upstream] == ["/catalog/options", "/parse"]
 
 
 def test_unknown_identity_never_calls_llm():

@@ -6,6 +6,7 @@ import httpx
 from pydantic import ValidationError
 
 from llm_service.schemas import ParseResult
+from llm_service.settings import LIVE_CHECK_TIMEOUT_SECONDS
 
 
 def run_checks(client: httpx.Client) -> None:
@@ -54,7 +55,9 @@ def run_checks(client: httpx.Client) -> None:
 
 def main() -> int:
     try:
-        with httpx.Client(base_url="http://127.0.0.1:8001", timeout=18) as client:
+        with httpx.Client(
+            base_url="http://127.0.0.1:8001", timeout=LIVE_CHECK_TIMEOUT_SECONDS
+        ) as client:
             run_checks(client)
     except httpx.HTTPStatusError as error:
         print(f"Parse check failed: HTTP {error.response.status_code}", file=sys.stderr)

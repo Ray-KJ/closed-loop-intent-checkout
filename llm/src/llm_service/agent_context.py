@@ -107,7 +107,10 @@ def compact_request(request):
         }
         for product, variants in selected
     ]
-    envelope["omitted_product_count"] = len(products) - len(selected)
+    # Excluded sellers/variants are not unseen alternatives. Count only eligible
+    # candidates removed by the prompt's capacity limit, after deduplication.
+    envelope["omitted_product_count"] = len(candidates) - len(selected)
+    envelope["known_cart_feasibility"] = cart_feasibility(request, selected)
     envelope["history"] = []
     for entry in request.history:
         proposal = entry.proposal
@@ -124,6 +127,40 @@ def compact_request(request):
             }
         )
     return envelope
+
+
+def cart_feasibility(request, selected):
+    """A structural snapshot, never a stock/soft check or checkout approval.
+
+    The cheapest eligible variant per slot proves whether ANY same-seller cart
+    in the visible shortlist can meet the combined total. It does not choose a
+    cart for the model or override Core's fresh checks.
+    """
+    totals = []
+    for seller in {product.seller_id for product, _ in selected}:
+        prices = []
+        for slot in request.slots:
+            options = [
+                variant.price
+                for product, _ in selected
+                if product.seller_id == seller
+                for variant in product.variants
+                if eligible(product, variant, slot, request)
+            ]
+            if not options:
+                break
+            prices.append(min(options) * slot.hard.qty)
+        if len(prices) == len(request.slots):
+            totals.append(sum(prices))
+    lowest = min(totals) if totals else None
+    return {
+        "complete": lowest is not None
+        and (request.max_total is None or lowest <= request.max_total),
+        "lowest_total_cents": lowest,
+        "unit_limits_cents": {
+            slot.id: unit_bound(slot, request.max_total) for slot in request.slots
+        },
+    }
 
 
 def bounded_searches(request, slots):

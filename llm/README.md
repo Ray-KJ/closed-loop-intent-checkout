@@ -4,7 +4,7 @@ Independent FastAPI service called by Core. Groq configuration, strict JSON
 validation, stateless `/parse`, listing-only `/judge` and `/agent/step` are implemented.
 Core's live HTTP agent wiring is merged (PR #52); scripted agents are test doubles.
 See [the reliability handoff](../docs/llm-reliability-handoff.md) for bounded 429
-handling, collection regressions and the remaining early-no-match proposal.
+handling, collection regressions and the early-no-match proposal deferred until after the demo.
 
 ## Configure and check Groq
 
@@ -15,7 +15,7 @@ From the repository root, run `make env`. Put your own values in the ignored
 GROQ_API_KEY=your-own-key
 GROQ_MODEL=qwen/qwen3.8-27b
 GROQ_TIMEOUT_SECONDS=12
-GROQ_CALL_BUDGET_SECONDS=18
+GROQ_CALL_BUDGET_SECONDS=45
 ```
 
 Create a key at https://console.groq.com/keys. Compose reads this file only for
@@ -51,22 +51,25 @@ Common safe error reasons:
 | `timeout` / `connection_failed` | Check provider availability and network access |
 | `invalid_response` / `incomplete_response` / `refused` | Treat as unavailable; never as a passing check |
 
-`GROQ_TIMEOUT_SECONDS` must be greater than 0 and below Core's 20-second timeout.
+`GROQ_TIMEOUT_SECONDS` must be greater than 0 and below 20 seconds; the default is 12.
 It bounds each HTTP network operation, not an absolute end-to-end deadline.
 Transient 429s retry at most twice: honor a valid `Retry-After`, or use 1/2-second
 bounded backoff when that header is absent. A present invalid header is not
 guessed. Clearly oversized requests or daily-quota errors are not retried.
-`GROQ_CALL_BUDGET_SECONDS` (default 18, maximum 60) is the shared scheduling budget
+`GROQ_CALL_BUDGET_SECONDS` (default 45, maximum 60) is the shared scheduling budget
 covering attempts, waits and any collection reply repair. The whole delay plus
 `min(1 s, configured network timeout)` must fit; the next attempt's network timeout
-is clamped to the remaining budget. A quick response after a 9 s wait can therefore
-recover under the 18 s default. Server waits are never shortened, and the budget
+is clamped to the remaining budget. Explicit smaller budgets remain supported.
+Server waits are never shortened, and the budget
 is not reset for retries or reply repair.
 Real conversation testing observed Retry-After waits up to 35 seconds: supporting those needs
-coordinated Core timeout >= 50 seconds and LLM budget 45. Keep the default 18
-until Core is adjusted; changing only the LLM would make Core time out first.
-See draft [C42](../core/contract-proposals.md#c42-bounded-provider-retries-and-coordinated-llm-call-timeouts)
-for the Core owner checklist and coordinated rollout; no API shape changes are proposed.
+the coordinated C42 profile: LLM budget 45 s, Core timeout 50 s (merged in PR #63),
+frontend collection/creation deadline 60 s. The five HTTP live checkers and optional
+collection preview wait 50 s so they do not abandon a recovering LLM call at 18/20 s.
+Existing ignored `llm/.env` files override the new default: update their budget to
+45 and recreate the service with `make llm`. No database reset is needed.
+See [C42](../core/contract-proposals.md#c42-bounded-provider-retries-and-coordinated-llm-call-timeouts)
+for the accepted profile and Core owner checklist; public API shapes are unchanged.
 Other errors are not retried, and redirects are not followed. Changes to `.env` need container
 recreation (`make llm`); source reload alone does not reload container environment.
 
@@ -77,6 +80,18 @@ distinguish an actual size/budget question from a contextual mention such as
 return the same 503; service logs add a safe internal `stage` label to identify
 which check failed without logging user text or provider bodies. See the
 [validation follow-up](../docs/llm-reliability-handoff.md#collection-validation-false-positives).
+
+The agent's private `omitted_product_count` counts only deduplicated products that
+have an eligible variant but were cut for shortlist capacity. Wrong-seller and
+other ineligible products do not imply unseen alternatives. Once a complete cart
+meets the structured requirements, the prompt asks for a pick instead of an extra
+color search for missing soft evidence; Core still runs the independent judge and
+all payment checks. A private `known_cart_feasibility` summary computes whether
+the visible shortlist can fill every slot from one seller within the combined
+budget, with quantity already included in the minimum total. It selects no items
+for the model and certifies neither soft evidence nor current stock. This is model
+guidance, not a guarantee that every live proposal
+will choose correctly, and the live pick regression remains strict.
 
 For native development, with Python 3.13 and uv:
 
