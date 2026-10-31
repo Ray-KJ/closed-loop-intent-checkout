@@ -21,8 +21,9 @@ from `/judge` never fails a run: check.py contains it as `exception` rows. Three
 error escape the background task instead, where the server logs them: getting the
 connection, reading the run, and recording the failure (`fail_run` refusing a run another
 process has already ended included).
-Such a run stays `running` until a worker exists (Q3's cost). No claim is taken on the run
-yet: the worker task adds one (Q3).
+Such a run stays `running` until Core next starts, whose startup fails it as
+`internal_error` (runs.fail_interrupted). No claim is taken on the run yet: the worker
+task adds one (Q3).
 
 Each step's proposal is checked before it runs (contracts §5 "Core ↔ LLM service"). An
 unknown kind is `unknown_kind`. A search's filters are parsed strictly: each failing key
@@ -181,7 +182,7 @@ def execute_run(
     executing as `internal_error`, each with a `run.failed` event. The failure and its
     `run.failed` commit together, so an error recording either rolls both back. An error
     getting the connection, reading the run, or recording the failure propagates, and the
-    run stays `running`.
+    run stays `running` until Core next starts, whose startup fails it as `internal_error`.
     """
     with pool.connection() as conn:
         run = conn.cursor(row_factory=dict_row).execute(_READ_RUN, [run_id]).fetchone()
