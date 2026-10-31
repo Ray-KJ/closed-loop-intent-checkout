@@ -6,13 +6,16 @@ import math
 import os
 from dataclasses import dataclass, field
 
+DEFAULT_CALL_BUDGET_SECONDS = 45
+LIVE_CHECK_TIMEOUT_SECONDS = 50
+
 
 @dataclass(frozen=True)
 class GroqSettings:
     api_key: str = field(default="", repr=False)
     model: str = "qwen/qwen3.8-27b"
     timeout_seconds: float = 12
-    call_budget_seconds: float = 18
+    call_budget_seconds: float = DEFAULT_CALL_BUDGET_SECONDS
 
     def __post_init__(self) -> None:
         if not self.model.strip():
@@ -33,7 +36,9 @@ class GroqSettings:
         except ValueError:
             raise ValueError("GROQ_TIMEOUT_SECONDS must be a number") from None
         try:
-            budget = float(os.environ.get("GROQ_CALL_BUDGET_SECONDS", "18"))
+            budget = float(
+                os.environ.get("GROQ_CALL_BUDGET_SECONDS", str(DEFAULT_CALL_BUDGET_SECONDS))
+            )
         except ValueError:
             raise ValueError("GROQ_CALL_BUDGET_SECONDS must be a number") from None
         return cls(

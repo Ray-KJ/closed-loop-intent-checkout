@@ -8,6 +8,7 @@ from test_agent import app_client, history, payload, product, search
 
 from llm_service.agent import AgentRequest, agent_step
 from llm_service.agent_context import compact_request
+from llm_service.check_agent import case_request
 
 
 def test_repeated_listing_text_is_sent_once_and_extra_metadata_is_not_sent():
@@ -46,6 +47,73 @@ def test_rejected_results_and_disallowed_or_over_budget_variants_cannot_enter_sh
     assert context["history"][0]["rejections"] == [{"code": "invalid_filters", "field": "color"}]
     assert context["max_total"] == 5000
     assert context["slots"][0]["hard"]["max_price"] == 3000
+    assert context["omitted_product_count"] == 0
+
+
+def test_shortlist_capacity_counts_only_eligible_deduplicated_products():
+    data = payload()
+    candidates = []
+    for number in range(15):
+        item = product()
+        item.update(product_id=f"eligible_{number:02}")
+        item["variants"][0].update(variant_id=f"variant_{number:02}", price=2000 + number)
+        candidates.append(item)
+    wrong_seller, too_expensive = product(), product()
+    wrong_seller.update(product_id="wrong_seller", seller_id="not_allowed")
+    too_expensive.update(product_id="too_expensive")
+    too_expensive["variants"][0]["price"] = 2600
+    data["history"] = [history(results=[*candidates, wrong_seller, too_expensive])] * 2
+    context = compact_request(AgentRequest.model_validate(data))
+    assert len(context["products"]) == 12
+    assert context["omitted_product_count"] == 3
+    assert all(item["product_id"].startswith("eligible_") for item in context["products"])
+
+
+def test_only_ineligible_results_do_not_imply_hidden_candidates():
+    data = payload()
+    item = product()
+    item["seller_id"] = "not_allowed"
+    data["history"] = [history(results=[item])]
+    context = compact_request(AgentRequest.model_validate(data))
+    assert context["products"] == []
+    assert context["omitted_product_count"] == 0
+
+
+def test_known_pick_case_has_a_complete_cart_and_correct_cent_arithmetic():
+    context = compact_request(AgentRequest.model_validate(case_request("pick")))
+    assert context["omitted_product_count"] == 0
+    assert context["known_cart_feasibility"] == {
+        "complete": True,
+        "lowest_total_cents": 4800,
+        "unit_limits_cents": {"slot1": 2500},
+    }
+    assert [product["product_id"] for product in context["products"]] == ["synthetic_var_allowed_M"]
+
+
+def test_common_seller_and_combined_total_are_required_before_claiming_a_complete_cart():
+    data = case_request("multi")
+    context = compact_request(AgentRequest.model_validate(data))
+    assert context["known_cart_feasibility"]["complete"] is True
+    assert context["known_cart_feasibility"]["lowest_total_cents"] == 1900
+    data["history"][0]["results"][3]["variants"][0]["price"] = 1300
+    context = compact_request(AgentRequest.model_validate(data))
+    assert context["known_cart_feasibility"]["complete"] is False
+    assert context["known_cart_feasibility"]["lowest_total_cents"] == 2100
+
+
+def test_incomplete_same_seller_cart_cannot_be_completed_using_another_store():
+    data = case_request("multi")
+    data["history"][0]["results"] = data["history"][0]["results"][1:]
+    data["history"][0]["results"][0]["seller_id"] = "seller_a"
+    context = compact_request(AgentRequest.model_validate(data))
+    assert context["known_cart_feasibility"]["complete"] is False
+    assert context["known_cart_feasibility"]["lowest_total_cents"] is None
+
+
+def test_no_history_has_no_complete_cart():
+    context = compact_request(AgentRequest.model_validate(payload()))
+    assert context["products"] == []
+    assert context["known_cart_feasibility"]["complete"] is False
 
 
 def test_exhausted_bounded_searches_never_loosen_budget_or_invent_a_pick():

@@ -16,6 +16,7 @@ from llm_service.schemas import (
     CollectRequest,
     StrictModel,
 )
+from llm_service.settings import LIVE_CHECK_TIMEOUT_SECONDS
 from pydantic import Field, ValidationError, model_validator
 
 
@@ -40,7 +41,7 @@ def create_app(
     core_url: str = "http://core:8000",
     llm_url: str = "http://llm:8001",
     client_factory: Callable[[], httpx.Client] = lambda: httpx.Client(
-        timeout=httpx.Timeout(20, connect=3), follow_redirects=False
+        timeout=httpx.Timeout(LIVE_CHECK_TIMEOUT_SECONDS, connect=3), follow_redirects=False
     ),
 ) -> FastAPI:
     app = FastAPI(title="Local collection preview (no purchase routes)")

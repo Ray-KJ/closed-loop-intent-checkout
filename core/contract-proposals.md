@@ -492,6 +492,13 @@ kind; a friendly no-match label would follow agreement.
 
 ## C42. Bounded provider retries and coordinated LLM call timeouts [draft]
 
+**Rollout update (2026-10-31).** The Core owner accepted C42 and merged the 50 s
+Core timeout plus connection-pool release in PR #63. The LLM follow-up enables
+the 45 s default/example and 50 s live-check/preview clients. The draft text and
+initial implementation status below are retained as history; they describe the
+earlier 18/20 s deployment, not the new defaults. Updating the formal contract
+remains with the Core owner; no API shape changes are introduced here.
+
 **Gap and observations.** Core never retries an LLM error (contracts §5), but the
 contract does not distinguish a provider retry inside one LLM call from retrying
 an agent step in Core. Only the LLM service sees Groq's HTTP 429 and `Retry-After`.

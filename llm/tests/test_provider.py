@@ -13,7 +13,8 @@ from llm_service import check_provider, provider
 from llm_service.provider import GroqClient, ProviderUnavailable, retry_after_seconds
 from llm_service.settings import GroqSettings
 
-SETTINGS = GroqSettings(api_key="test-only-secret", model="requested-model")
+# Keep explicit short-budget regressions alongside the new 45 s production default.
+SETTINGS = GroqSettings(api_key="test-only-secret", model="requested-model", call_budget_seconds=18)
 MESSAGES = [{"role": "user", "content": "Synthetic connection test"}]
 
 
@@ -173,9 +174,20 @@ def test_explicit_refusal_cannot_be_a_valid_answer():
 
 
 @pytest.mark.parametrize("timeout", [0, -1, 20, float("inf"), float("nan")])
-def test_timeout_configuration_stays_below_core_timeout(timeout):
+def test_operation_timeout_configuration_remains_bounded(timeout):
     with pytest.raises(ValueError, match="GROQ_TIMEOUT_SECONDS"):
         GroqSettings(timeout_seconds=timeout)
+
+
+def test_default_budget_matches_the_coordinated_core_profile(monkeypatch):
+    monkeypatch.delenv("GROQ_CALL_BUDGET_SECONDS", raising=False)
+    assert GroqSettings().call_budget_seconds == 45
+    assert GroqSettings.from_env().call_budget_seconds == 45
+
+
+def test_explicit_short_budget_remains_supported(monkeypatch):
+    monkeypatch.setenv("GROQ_CALL_BUDGET_SECONDS", "18")
+    assert GroqSettings.from_env().call_budget_seconds == 18
 
 
 def test_environment_loading_keeps_secret_out_of_repr(monkeypatch):
