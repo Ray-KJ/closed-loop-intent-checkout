@@ -94,11 +94,21 @@ def client_for(data, inspect=None, *, model_output=False):
     def handler(request):
         body = json.loads(request.content)
         if body["response_format"]["json_schema"]["name"] == "collection_reply":
-            state = json.loads(body["messages"][1]["content"])["computed"]
+            repair = json.loads(body["messages"][1]["content"])
+            state = repair["computed"]
+            chinese = (repair.get("reply_language") or "").startswith("Chinese")
             reply = (
-                "Your brief is ready to review and sign. Optional requirements are welcome."
-                if state["status"] == "ready"
-                else "Which missing choices would you like?"
+                (
+                    "條件齊全，可以檢查並簽署授權，也歡迎補充其他需求。"
+                    if state["status"] == "ready"
+                    else "請補充尚未回答的條件。"
+                )
+                if chinese
+                else (
+                    "Your brief is ready to review and sign. Optional requirements are welcome."
+                    if state["status"] == "ready"
+                    else "Which missing choices would you like?"
+                )
             )
             return httpx.Response(
                 200,
@@ -854,7 +864,7 @@ def test_invalid_confirmation_paths_are_rejected_instead_of_granting_permissions
 
 def test_user_language_and_unicode_are_forwarded_without_english_enum_language_override():
     text = "我想買深藍色長褲，M號"
-    data = answer(reply="我已記下你的需求，可以檢查購買內容。")
+    data = answer(reply="我已記下你的需求，可以檢查並簽署授權，也歡迎補充其他需求。")
 
     def inspect(body):
         envelope = json.loads(body["messages"][1]["content"])

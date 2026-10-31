@@ -70,6 +70,55 @@ def language(client: httpx.Client, options: dict) -> None:
     assert result.draft.max_total is None, "budget_invented"
 
 
+def followups(client: httpx.Client, options: dict) -> None:
+    # The browser separates the store clause before calling Core's collect route.
+    result = ask(client, options, "i want to buy one black m size dress, with cat pattern on top")
+    hard = result.draft.slots[0].hard
+    assert (hard.category, hard.color, hard.size, hard.qty) == ("Dress", ["Black"], "M", 1)
+    assert result.missing_fields == ["budget"], "budget_not_the_only_missing_choice"
+    before = result.draft.model_dump()["slots"]
+    for text in ["80", "keep it like now, i mean the budget is 80", "i want to keep it like now"]:
+        result = ask(
+            client,
+            options,
+            text,
+            current=result.draft.model_dump(),
+            confirmed_fields=result.confirmed_fields,
+        )
+        assert result.status == "ready" and result.missing_fields == [], "scope_reopened"
+        assert result.draft.max_total == 8000, "total_not_preserved"
+        assert result.draft.model_dump()["slots"] == before, "other_choices_changed"
+        assert (
+            "start fresh" not in result.reply.lower()
+            and "new purchase?" not in result.reply.lower()
+        ), "repeated_scope_question"
+
+
+def short_answers(client: httpx.Client, options: dict) -> None:
+    # Frontend maps "that's from Relay Clothing" to the unsigned allowed-store list.
+    first = ask(client, options, "i want to buy a black dress")
+    assert first.status == "needs_input"
+    assert first.draft.slots[0].hard.qty is None and first.draft.slots[0].hard.size is None
+    assert not has_cjk(first.reply), "first_reply_language_changed"
+    result = ask(
+        client,
+        options,
+        "80 dollars, one and m",
+        current=first.draft.model_dump(),
+        confirmed_fields=first.confirmed_fields,
+    )
+    hard = result.draft.slots[0].hard
+    assert result.status == "ready" and result.missing_fields == [], "short_answers_not_collected"
+    assert (hard.category, hard.color, hard.size, hard.qty) == ("Dress", ["Black"], "M", 1)
+    assert result.draft.max_total == 8000 and hard.max_price is None, "total_budget_wrong"
+    assert not has_cjk(result.reply), "english_followup_received_chinese"
+    assert "sign" in result.reply.lower(), "signing_action_missing"
+    assert not any(
+        term in result.reply.lower()
+        for term in ("whether to continue", "shall i", "would you like to proceed")
+    ), "extra_confirmation"
+
+
 def soft_details(client: httpx.Client, options: dict) -> None:
     current = {
         "slots": [
@@ -357,6 +406,8 @@ def main() -> int:
         "--case",
         choices=(
             "basics",
+            "followups",
+            "short-answers",
             "language",
             "soft-details",
             "soft-edit",
@@ -407,6 +458,8 @@ def main() -> int:
         ) as client:
             {
                 "basics": basics,
+                "followups": followups,
+                "short-answers": short_answers,
                 "language": language,
                 "soft-details": soft_details,
                 "soft-edit": soft_edit,
