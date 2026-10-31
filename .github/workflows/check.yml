@@ -14,6 +14,8 @@ jobs:
           persist-credentials: false
       - name: Check the shared development environment
         run: make check
+      - name: Apply database migrations
+        run: make migrate
       - name: Verify live services
         run: make up && make smoke
       - name: Collect service logs
