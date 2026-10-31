@@ -74,3 +74,27 @@ test('price control starts unselected even if the last cart is the trap, and ide
   expect(html).toContain('var_0525500003_M')
   expect(html).toMatch(/disabled="">Set demo price/)
 })
+
+test('same-name real and planted products have price-first labels with an explicit demo-copy marker', () => {
+  const product = (product_id, variant_id, price) => ({ product_id, prod_name: 'Mike jogger', seller_name: 'Relay Clothing', variants: [{ variant_id, price, color: 'Dark Blue', size: 'M' }] })
+  useResource.mockReturnValue({ data: { products: [product('real', 'var_0525500003_M', 4999), product('trap', 'var_demo_0525500003_M', 4499)] }, loading: false, error: '', reload: vi.fn() })
+  const html = renderToStaticMarkup(<DemoPriceControl onChanged={() => {}} />)
+  expect(html).toContain('SGD 49.99 · var_0525500003_M · Mike jogger')
+  expect(html).toContain('SGD 44.99 · Demo copy · var_demo_0525500003_M · Mike jogger')
+  expect(html).not.toContain('Demo copy · var_0525500003_M')
+})
+
+test('a retained cart is explicitly identified after a newer run finds no match', () => {
+  const value = { ...mandate(), status: 'APPROVED', latest_run: { state: 'completed', outcome: 'no_match' } }
+  const html = renderToStaticMarkup(<CartReview mandate={value} />)
+  expect(html).toContain('Cart from an earlier run')
+  expect(html).toContain('not a result from the latest run')
+  expect(html).toContain('checks its price and stock again before payment')
+  expect(renderToStaticMarkup(<CartReview mandate={{ ...value, order_id: 'paid' }} />)).not.toContain('Cart from an earlier run')
+})
+
+test('a running confirm-mode agent shows why approval is unavailable', () => {
+  const html = renderToStaticMarkup(<CartReview mandate={{ ...mandate(), latest_run: { state: 'running' } }} />)
+  expect(html).toContain('Agent run in progress')
+  expect(html).toContain('Cart approval is unavailable until the agent finishes')
+})

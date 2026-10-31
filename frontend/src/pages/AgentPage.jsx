@@ -12,6 +12,7 @@ import { ColorAllowlist } from '../components/ColorAllowlist'
 import { StoreAllowlist } from '../components/StoreAllowlist'
 import { BudgetFields } from '../components/BudgetFields'
 import { SizeSelector } from '../components/SizeSelector'
+import { storeControlReply } from '../lib/storeGuidance'
 
 export default function AgentPage() {
   const [params] = useSearchParams()
@@ -52,10 +53,12 @@ export function AgentWorkspace({ setup }) {
     event.preventDefault()
     const text = message.trim()
     if (!text || busy) return
-    const response = await chat.run(() => sendAgentMessage(text, draft))
+    chat.clearError()
+    const storeReply = storeControlReply(text, setup.sellers)
+    const response = storeReply ? { reply: storeReply } : await chat.run(() => sendAgentMessage(text, draft))
     if (response) {
       setMessages((current) => [...current, { role: 'user', text }, { role: 'agent', text: response.reply }])
-      setDraft((current) => ({ ...current, ...response.patch }))
+      if (response.patch) setDraft((current) => ({ ...current, ...response.patch }))
       setMessage(''); setSaved(false)
     }
   }
@@ -90,6 +93,7 @@ export function AgentWorkspace({ setup }) {
       <form className="chat-compose" onSubmit={send}><FormField label="Describe your purchase" as="textarea" rows={3} placeholder="For example, light-colored joggers…" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={onMessageKeyDown} disabled={busy} />
         <div className="row-between"><span className="small muted">Enter to send · Shift + Enter for a new line.</span><Button type="submit" disabled={busy || !message.trim()} aria-label="Send message"><Icon name="arrow" /></Button></div><ActionError error={chat.error} />
       </form>
+      <p className="small muted">Set store permissions in <a className="text-link" href="#allowed-stores">Allowed stores below</a>.</p>
     </Card>
     <Card className="authorization-draft"><div className="card-heading"><div><p className="eyebrow">YOUR PERMISSION, IN WRITING</p><h2>Purchase brief</h2></div><Button variant="outline" onClick={reset} disabled={busy}>New brief</Button></div>
       <form className="stack" onSubmit={save}>
@@ -108,7 +112,7 @@ export function AgentWorkspace({ setup }) {
             {!draft.soft.length && <p className="small muted">Add material, fit or care requirements if you wish.</p>}
             <div className="add-condition"><FormField label="Add a text requirement" placeholder="For example, cotton or relaxed fit" value={condition} onChange={(event) => setCondition(event.target.value)} /><Button variant="outline" aria-label="Add requirement" disabled={!condition.trim()} onClick={() => { update({ ...draft, soft: [...draft.soft, { id: `s_${crypto.randomUUID().slice(0, 8)}`, text: condition.trim() }] }); setCondition('') }}><Icon name="plus" /></Button></div>
           </div>
-          <StoreAllowlist sellers={setup.sellers} value={draft.seller_allowlist} onChange={(value) => update({ ...draft, seller_allowlist: value })} />
+          <div id="allowed-stores"><StoreAllowlist sellers={setup.sellers} value={draft.seller_allowlist} onChange={(value) => update({ ...draft, seller_allowlist: value })} /></div>
           <FormField label="Authorization expiry date" type="date" value={expiryLocal} min={expiryBounds.min} max={expiryBounds.max} error={expiryError} onChange={(event) => { setExpiryLocal(event.currentTarget.value); setSaved(false) }} hint="Valid through the selected Singapore date; expiry must be 1 hour to 30 days from now." />
           <fieldset className="mode-fieldset"><legend>How should your agent buy?</legend>
             {[['autonomous', 'Buy automatically', 'Checkout only when every requirement passes.'], ['confirm', 'Confirm before paying', 'Inspect the cart and evidence before approving payment.']].map(([mode, title, description]) => <label key={mode} className={`mode-option ${draft.mode === mode ? 'selected' : ''}`}><input type="radio" name="mode" checked={draft.mode === mode} onChange={() => update({ ...draft, mode })} /><span><strong>{title}</strong><small>{description}</small></span></label>)}

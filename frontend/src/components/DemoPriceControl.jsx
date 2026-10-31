@@ -26,10 +26,10 @@ export function DemoPriceControl({ onChanged }) {
     </form>
     <AsyncState resource={catalogue}><form className="stack mt" onSubmit={change}>
       <FormField label="Product and variant to reprice" as="select" required value={variant} onChange={(event) => { setVariant(event.target.value); setResult(null) }} disabled={action.pending || catalogue.loading}
-        hint="Choose explicitly. The latest cart may contain a blocked look-alike.">
+        hint="Price and variant ID come first. Demo copy marks the planted look-alike; choose explicitly before changing a price.">
         <option value="">Choose a product and variant</option>
         {catalogue.data?.products.flatMap((product) => product.variants.map((item) => <option key={item.variant_id} value={item.variant_id}>
-          {product.prod_name} · {item.color} · {item.size} · {product.seller_name} · {money(item.price)} · {item.variant_id}
+          {money(item.price)} · {item.variant_id.startsWith('var_demo_') ? 'Demo copy · ' : ''}{item.variant_id} · {product.prod_name} · {item.color} · {item.size} · {product.seller_name}
         </option>))}
       </FormField>
       {catalogue.data?.products.length === 0 && <p className="small muted">No products found. Try another search.</p>}

@@ -183,6 +183,16 @@ test('a failed cart is rejected before invoking WebAuthn or payment', async () =
   expect(fetch.mock.calls.some(([url]) => url.endsWith('/approve-cart'))).toBe(false)
 })
 
+test('a running agent is rejected before opening the signing prompt or posting approval', async () => {
+  detail.latest_run = { state: 'running', run_id: 'in_progress' }
+  detail.cart_approval_options = credentials
+  const get = vi.fn()
+  vi.stubGlobal('navigator', { credentials: { get } })
+  await expect(api.approveCart('int_core')).rejects.toMatchObject({ status: 409, reasons: ['run_in_progress'] })
+  expect(get).not.toHaveBeenCalled()
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('/approve-cart'))).toBe(false)
+})
+
 test('run returns its real id and never sends an idempotency header', async () => {
   expect(await api.runAuthorization('int_core')).toMatchObject({ run_id: 'run_1', run_started: true })
   const request = fetch.mock.calls.find(([url]) => url.endsWith('/run'))
