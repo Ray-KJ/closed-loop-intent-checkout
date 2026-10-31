@@ -1,4 +1,4 @@
-import { coreRequest, readEventStream } from './http'
+import { ApiError, coreRequest, readEventStream } from './http'
 import { isCollectionPreview } from './config'
 import { demoUsers } from '../mocks/user'
 import { makeDraft, welcomeMessage } from '../mocks/agent'
@@ -11,6 +11,8 @@ import { mandateView as view, singleFields, orderView, walletView } from './view
 import { followProgress } from './progress'
 
 const USER_KEY = 'relay.core.user'
+// Leave room for the proposed Core 50 s / LLM 45 s budget; never retry in the UI.
+const LLM_REQUEST_TIMEOUT_MS = 60000
 let selectedId = null
 try { selectedId = localStorage.getItem(USER_KEY) } catch { /* Session survives in memory. */ }
 export function getDemoUsers() {
@@ -100,12 +102,15 @@ export async function sendAgentMessage(message, draft) {
   // Never call LLM directly or treat legacy defaults as confirmed answers.
   let data
   try {
-    data = await call('/intents/collect', { method: 'POST', body: { raw_request: message, current: wireBrief(draft),
+    data = await call('/intents/collect', { method: 'POST', timeoutMs: LLM_REQUEST_TIMEOUT_MS, body: { raw_request: message, current: wireBrief(draft),
       confirmed_fields: draft.collection?.confirmed_fields || [], pending_switch: Boolean(draft.collection?.pending_switch),
     } })
   } catch (error) {
     if (error.status === 404 || error.status === 405) {
       throw new Error('The chat service has not enabled requirement collection yet. Your brief is unchanged. Complete the form to review your purchase, or try chat after the service is updated.')
+    }
+    if (error.reasons?.some((reason) => reason === 'llm_unavailable' || reason === 'request_timeout')) {
+      throw new ApiError('The chat service could not update your brief. Your existing choices are unchanged. Wait a moment, then resend this message.', error.status, error.detail)
     }
     throw error
   }
@@ -122,7 +127,7 @@ export async function createAuthorization(draft) {
   draft = normalizeBrief(draft)
   validateRequirements(draft); validateExpiry(draft.expires_at)
   const summary = requireReadyBrief(draft)
-  const created = await call('/intents', { method: 'POST', body: { raw_request: summary, mode: draft.mode } })
+  const created = await call('/intents', { method: 'POST', timeoutMs: LLM_REQUEST_TIMEOUT_MS, body: { raw_request: summary, mode: draft.mode } })
   const id = created.intent_id || created.mandate?.intent_id
   await updateAuthorization(id, { hard: draft.hard, soft: draft.soft, unit_max_price: draft.unit_max_price, seller_allowlist: draft.seller_allowlist, expires_at: draft.expires_at })
   savedDraft = null

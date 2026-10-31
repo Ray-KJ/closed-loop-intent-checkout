@@ -44,7 +44,7 @@ beforeEach(async () => {
   api = await import('./index')
   await api.signIn({ user_id: 'usr_01' })
 })
-afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks() })
 
 test('one-product UI always sends one slot and maps total budget without a unit-price limit', async () => {
   const draft = readyPurchase(makeDraft())
@@ -81,6 +81,32 @@ test('chat sends current slots and replaces the complete returned draft while re
   const request = fetch.mock.calls.find(([url]) => url === '/api/intents/collect')
   expect(JSON.parse(request[1].body).current).toMatchObject({ slots: [{ id: 'slot1' }], max_total: 6000 })
   expect(result.patch).toMatchObject({ hard: { category: 'Trousers', color: ['Black'], max_price: 4000 }, soft: [], raw_request: expect.stringContaining('Black') })
+})
+
+test('LLM-backed collection and creation have a longer deadline while ordinary reads keep theirs', async () => {
+  const timeout = vi.spyOn(AbortSignal, 'timeout')
+  await api.sendAgentMessage('black, under $40', readyPurchase(makeDraft()))
+  expect(timeout.mock.calls.map(([milliseconds]) => milliseconds)).toEqual([60000])
+  timeout.mockClear()
+  await api.createAuthorization(readyPurchase(makeDraft()))
+  expect(timeout.mock.calls[0][0]).toBe(60000)
+  expect(timeout.mock.calls.slice(1).every(([milliseconds]) => milliseconds === 30000)).toBe(true)
+})
+
+test.each(['llm_unavailable', 'request_timeout'])('failed chat preserves confirmed choices and can be resent without resetting: %s', async (reason) => {
+  const draft = readyPurchase(makeDraft())
+  const before = structuredClone(draft)
+  const message = 'with cat on top'
+  if (reason === 'llm_unavailable') fetch.mockResolvedValueOnce(new Response(JSON.stringify({ detail: { reasons: [reason] } }), { status: 503 }))
+  else fetch.mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'))
+  fetch.mockClear()
+  await expect(api.sendAgentMessage(message, draft)).rejects.toMatchObject({ message: expect.stringContaining('existing choices are unchanged'), reasons: [reason] })
+  expect(draft).toEqual(before)
+  expect(fetch).toHaveBeenCalledTimes(1)
+  const firstBody = fetch.mock.calls[0][1].body
+  await api.sendAgentMessage(message, draft)
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch.mock.calls[1][1].body).toBe(firstBody)
 })
 
 test.each([

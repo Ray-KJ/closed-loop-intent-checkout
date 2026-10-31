@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { coreRequest, readEventStream } from './http'
 import { enrollPasskey, signWithPasskey, encodeBase64url } from '../lib/webauthn'
 
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers() })
 test('HTTP carries the selected user in a header and preserves the agreed JSON payload', async () => {
   const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ intent_id: 'int_1' }), { status: 201 }))
   vi.stubGlobal('fetch', fetch)
@@ -20,6 +20,36 @@ test('missing user, network failure and Core errors never fall back to demo data
   await expect(coreRequest('/wallet', { userId: 'usr_01' })).rejects.toMatchObject({ status: 0 })
   fetch.mockResolvedValue(new Response(JSON.stringify({ detail: { reasons: ['expires_too_soon'] } }), { status: 422 }))
   await expect(coreRequest('/intents/int_1/register', { method: 'POST', userId: 'usr_01' })).rejects.toMatchObject({ status: 422, detail: { reasons: ['expires_too_soon'] } })
+})
+
+test.each([
+  { timeoutMs: undefined, succeeds: false },
+  { timeoutMs: 60000, succeeds: true },
+])('a 35-second response respects the request deadline: $timeoutMs', async ({ timeoutMs, succeeds }) => {
+  vi.useFakeTimers()
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((milliseconds) => {
+    const controller = new AbortController()
+    setTimeout(() => controller.abort(new DOMException('Timed out', 'TimeoutError')), milliseconds)
+    return controller.signal
+  })
+  vi.stubGlobal('fetch', vi.fn((url, { signal }) => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    setTimeout(() => resolve(new Response(JSON.stringify({ reply: 'Updated.' }))), 35000)
+  })))
+  const result = coreRequest('/intents/collect', { userId: 'usr_01', timeoutMs }).then((data) => ({ data }), (error) => ({ error }))
+  await vi.advanceTimersByTimeAsync(35000)
+  const outcome = await result
+  if (succeeds) expect(outcome.data).toEqual({ reply: 'Updated.' })
+  else expect(outcome.error).toMatchObject({ status: 0, reasons: ['request_timeout'], message: expect.stringContaining('too long') })
+})
+
+test('explicit cancellation stays an abort instead of being reported as a timeout', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  const timeout = vi.spyOn(AbortSignal, 'timeout')
+  vi.stubGlobal('fetch', vi.fn((url, { signal }) => Promise.reject(signal.reason)))
+  await expect(coreRequest('/wallet', { userId: 'usr_01', signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' })
+  expect(timeout).not.toHaveBeenCalled()
 })
 
 test('SSE carries custom headers and handles split UTF-8, CRLF, ids and multiline events', async () => {

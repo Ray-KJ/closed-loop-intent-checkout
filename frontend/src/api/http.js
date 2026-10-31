@@ -8,13 +8,14 @@ export class ApiError extends Error {
     this.field = detail?.field; this.allowed = detail?.allowed; this.value = detail?.value
   }
 }
-export async function coreRequest(path, { method = 'GET', body, userId, headers = {}, signal } = {}) {
+export async function coreRequest(path, { method = 'GET', body, userId, headers = {}, signal, timeoutMs = 30000 } = {}) {
   if (!userId) throw new ApiError('Choose a demo user first.', 401)
   let response
   try {
-    response = await fetch(`${CORE_BASE}${path}`, { method, signal: signal || AbortSignal.timeout(30000), headers: { Accept: 'application/json', 'X-Demo-User': userId, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+    response = await fetch(`${CORE_BASE}${path}`, { method, signal: signal || AbortSignal.timeout(timeoutMs), headers: { Accept: 'application/json', 'X-Demo-User': userId, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   } catch (error) {
     if (error.name === 'AbortError') throw error
+    if (error.name === 'TimeoutError') throw new ApiError('Core took too long to respond. Try again later.', 0, { reasons: ['request_timeout'] })
     throw new ApiError('Core is unavailable. Check the API service and proxy configuration.', 0)
   }
   if (!response.ok) {
