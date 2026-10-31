@@ -6,18 +6,24 @@ A run executes in a background task of the Core process, so a reload or crash le
 `internal_error`, each in its own transaction: the mandate locked `FOR KEY SHARE` first, then
 the run's end, then its `run.failed`, so a run read as failed always has the event.
 
-Every test uses a fresh user and APPROVED autonomous mandates, inserted by SQL, and inserts
-its runs by SQL (ended ones shaped to fit `runs_shape`). A cut-off run is a running run with
-a `run.started` and one `agent.step`, appended with `events.append_event`, as if the process
-died mid-way. Three tests start the app (clock at T1, a stand-in agent that proposes an
-unknown kind every step, an LLM service answering 404) and keep whatever escapes its startup;
-two call the sweep directly and keep what escapes it, so each named assert is the first to
-fail. The direct-call tests wrap `events.append_event` or `runs.fail_run` for the test's own
-run only: the shared test database may hold running runs earlier tests left behind, swept
-first, and those must not reach the wrapper. Assertions look only at the test's own mandates
-and runs.
+Every test on the shared test database uses a fresh user and APPROVED autonomous mandates,
+inserted by SQL, and inserts its runs by SQL (ended ones shaped to fit `runs_shape`). A
+cut-off run is a running run with a `run.started` and one `agent.step`, appended with
+`events.append_event`, as if the process died mid-way. Five tests start the app (clock at
+T1, a stand-in agent that proposes an unknown kind every step, an LLM service answering 404)
+and keep whatever escapes its startup; three call the sweep directly and keep what escapes
+it, so each named assert is the first to fail. Two of them wrap `events.append_event` or
+`runs.fail_run` for the test's own run only: the shared test database may hold running runs
+earlier tests left behind, swept first, and those must not reach the wrapper. Assertions look
+only at the test's own mandates and runs.
+
+The three tests on a database that is not fully migrated run on the scratch database
+(`scratch_database_url`, empty and recreated before every test), never the shared one: two on
+it as created, with no tables, and one migrated with `testdb.migrate` and then `run_events`
+dropped, with its own user, mandate and cut-off run.
 """
 
+import logging
 import secrets
 from datetime import timedelta
 
@@ -29,7 +35,7 @@ from fastapi.testclient import TestClient
 from psycopg import errors
 from psycopg.types.json import Jsonb
 
-from core import events, runs
+from core import events, runs, testdb
 from core.app import create_app
 from core.db import CONNECT_KWARGS
 from core.events import read_events
@@ -63,13 +69,20 @@ def conn(test_database_url: str):
 
 
 @pytest.fixture
+def scratch_conn(scratch_database_url: str):
+    """An autocommit connection to this test's scratch database."""
+    with psycopg.connect(scratch_database_url, connect_timeout=3, autocommit=True) as c:
+        yield c
+
+
+@pytest.fixture
 def start_app(test_database_url: str):
     """A function that starts the app and returns (client, what escaped its startup)."""
     clients: list[TestClient] = []
 
-    def _start_app() -> tuple[TestClient | None, Exception | None]:
+    def _start_app(url: str | None = None) -> tuple[TestClient | None, Exception | None]:
         app = create_app(
-            test_database_url,
+            url or test_database_url,
             llm_transport=httpx.MockTransport(lambda request: httpx.Response(404)),
             clock=Clock(T1),
             agent=UnknownKindAgent(),
@@ -85,6 +98,19 @@ def start_app(test_database_url: str):
     yield _start_app
     for client in clients:
         client.__exit__(None, None, None)
+
+
+def _user(conn) -> str:
+    """A new user `usr_t<16 hex>`, inserted on this connection (fresh_user writes only to the
+    shared test database)."""
+    user_id = "usr_t" + secrets.token_hex(8)
+    conn.execute("INSERT INTO users (user_id, name) VALUES (%s, 'Test User')", [user_id])
+    return user_id
+
+
+def _regclass(conn, name: str) -> str | None:
+    """to_regclass(name): the relation's name, or None when there is no such relation."""
+    return conn.execute("SELECT to_regclass(%s)::text", [name]).fetchone()[0]
 
 
 def _mandate(conn, user_id: str) -> str:
@@ -287,3 +313,51 @@ def test_sweep_locks_the_mandate_first(conn, fresh_user, monkeypatch, test_datab
     assert probes == ["refused"], "the mandate was not locked before the run's end"
     assert _row(conn, run_id)[1:4] == ("failed", None, "internal_error")
     assert escaped is None
+
+
+def test_startup_without_runs_table_skips_sweep(
+    scratch_database_url, scratch_conn, start_app, caplog
+):
+    caplog.set_level(logging.WARNING, logger="core.app")
+    assert _regclass(scratch_conn, "runs") is None, "scratch database already has a runs table"
+
+    client, error = start_app(scratch_database_url)
+
+    assert error is None, "startup failed on a database with no runs table"
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "core.app" and record.levelno == logging.WARNING
+    ]
+    assert warnings == ["no runs table at startup (database not migrated): sweep skipped"]
+    response = client.get("/health")
+    assert (response.status_code, response.json()) == (
+        200,
+        {"status": "ok", "database": "reachable"},
+    )
+
+
+def test_sweep_without_runs_table_is_reported(scratch_conn):
+    assert _regclass(scratch_conn, "runs") is None, "scratch database already has a runs table"
+
+    escaped = _sweep(scratch_conn)
+
+    assert isinstance(escaped, runs.RunsTableMissing), (
+        "the sweep did not report the missing runs table"
+    )
+
+
+def test_startup_stops_on_another_missing_table(scratch_database_url, scratch_conn, start_app):
+    testdb.migrate(scratch_database_url)
+    intent_id = _mandate(scratch_conn, _user(scratch_conn))
+    run_id = _cut_off(scratch_conn, intent_id)
+    scratch_conn.execute("DROP TABLE run_events CASCADE")
+    shape = (_regclass(scratch_conn, "runs") is not None, _regclass(scratch_conn, "run_events"))
+    assert shape == (True, None), "the scratch database is not shaped as the test needs"
+
+    _client, error = start_app(scratch_database_url)
+
+    assert isinstance(error, psycopg.errors.UndefinedTable), (
+        "startup went on past a missing run_events table"
+    )
+    assert _state(scratch_conn, run_id) == "running"

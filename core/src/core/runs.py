@@ -10,7 +10,8 @@ read the mandate's status: its callers decide which mandates may run. complete_r
 fail_run end a running run; one already ended is RunNotRunning. An outcome and reason that
 don't go together are refused by the `runs_shape` check alone, as psycopg's CheckViolation.
 fail_interrupted fails every running run as `internal_error`, each with its `run.failed`;
-the app calls it once at startup. latest_run answers the run with the highest `run_seq` in
+the app calls it once at startup; on a database with no `runs` table it raises
+RunsTableMissing instead. latest_run answers the run with the highest `run_seq` in
 the contract's run shape. is_watching is pure: a mandate watches while it is APPROVED, not
 expired, and its latest run ended `no_match` or `blocked` (C22, D40). A running run has no
 outcome, so a mandate with a run in progress is never watching.
@@ -38,6 +39,7 @@ _INSERT_RUN = (
     "INSERT INTO runs (run_id, intent_id, trigger, state, started_at)"
     " VALUES (%s, %s, %s, 'running', %s)"
 )
+_RUNS_TABLE = "SELECT to_regclass('runs')"
 _LOCK_RUN = "SELECT run_id, state FROM runs WHERE run_id = %s FOR UPDATE"
 _END_RUN = "UPDATE runs SET state = %s, outcome = %s, reason = %s, ended_at = %s WHERE run_id = %s"
 _LATEST_RUN = (
@@ -66,6 +68,10 @@ class RunNotRunning(Exception):
 
 class RunNotFound(LookupError):
     """No run has this id."""
+
+
+class RunsTableMissing(RuntimeError):
+    """The `runs` table does not exist (the database is not migrated)."""
 
 
 def start_run(
@@ -118,7 +124,9 @@ def fail_interrupted(conn: Connection, *, now: datetime) -> list[str]:
     `run.started`, moves no mandate and touches no cart, verdict or order. Nothing is
     caught: an error rolls back that run's transaction and propagates, leaving the runs
     already failed failed. Raises TypeError for a `now` without a timezone, before any
-    read or write.
+    read or write. Raises RunsTableMissing, before any write, when the `runs` table does
+    not exist (the database is not migrated): it reads whether the table exists first, and
+    this is the only error it reports rather than propagates as is.
 
     Single-process assumption: nothing marks which process owns a run (no claim yet), so
     this is right only while no other Core process executes runs on this database. A second
@@ -128,6 +136,8 @@ def fail_interrupted(conn: Connection, *, now: datetime) -> list[str]:
     already rolled back.
     """
     _require_aware(now)
+    if conn.execute(_RUNS_TABLE).fetchone()[0] is None:  # rule: sweep_needs_runs_table
+        raise RunsTableMissing("no runs table: the database is not migrated")
     rows = conn.execute(_RUNNING_RUNS).fetchall()
     swept = []
     for run_id, intent_id in rows:

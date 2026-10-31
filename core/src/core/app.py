@@ -13,8 +13,10 @@ the app's client (llm.LLMAgent), and tests pass their own.
 Before serving any request, the lifespan fails every run a restart left `running`
 (runs.fail_interrupted), synchronously, so it never fails a run this process started. That
 assumes one Core process per database, since nothing marks which process owns a run: run one
-Core per database and never add `--workers`. A database unreachable at startup skips the
-sweep with a warning and Core starts anyway; any other error from the sweep stops startup.
+Core per database and never add `--workers`. Two cases skip the sweep with a warning and Core
+starts anyway: a database unreachable at startup, and a database with no `runs` table (not
+migrated, so it can hold no running run). Any other error from the sweep, a different missing
+table included, stops startup.
 """
 
 import logging
@@ -65,6 +67,8 @@ def create_app(
                     swept = runs.fail_interrupted(conn, now=app.state.clock())  # noqa: E501  # rule: sweep_at_startup
             except _DATABASE_DOWN:  # rule: sweep_survives_database_down
                 _log.warning("database unreachable at startup: runs left running were not failed")
+            except runs.RunsTableMissing:  # rule: sweep_skips_unmigrated
+                _log.warning("no runs table at startup (database not migrated): sweep skipped")
             else:
                 if swept:
                     _log.warning(
