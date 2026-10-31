@@ -26,10 +26,15 @@ POST /intents/collect relays the LLM's collection result for the chat's unsigned
 with Core's catalog options, and stores nothing. The draft's fixed input rules are Core's
 (contracts §5, C34); catalog colours, readiness and `missing_fields` are the LLM's.
 
+The routes that call the LLM (collect, create and parse) hold no pool connection during the
+call. Their caller is read on a connection that is back in the pool before the route runs,
+and their reads take a short connection of their own.
+
 Lines marked `# rule:` are each guarded by a deletion test.
 """
 
 import re
+from contextlib import ExitStack
 from datetime import datetime
 from typing import Annotated, Literal, NotRequired, TypedDict, get_args
 from uuid import uuid4
@@ -39,13 +44,14 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from psycopg import Connection
+from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from core import checkout, fulfilment, intents, llm, orchestrator, passkeys, payment
 from core.catalog import SIZES, Category, catalog_options
 from core.checkout_gate import CheckoutRejected
 from core.checkout_gate import Reason as GateReason
-from core.db import get_conn
+from core.db import get_conn, get_pool
 from core.lifecycle import Reason as TransitionReason
 from core.lifecycle import TransitionRejected
 from core.mandates import (
@@ -66,6 +72,17 @@ router = APIRouter()
 
 Caller = Annotated[str, Depends(caller)]
 Conn = Annotated[Connection, Depends(get_conn)]
+Pool = Annotated[ConnectionPool, Depends(get_pool)]
+
+
+def _short_caller(pool: Pool, x_demo_user: Annotated[str | None, Header()] = None) -> str:
+    """FastAPI dependency: the caller, read on a connection that is back in the pool before
+    the route runs. The 401 `unknown_user` refusal is users.caller's."""
+    with pool.connection() as conn:
+        return caller(conn, x_demo_user)
+
+
+ShortCaller = Annotated[str, Depends(_short_caller)]
 # /run's connection is released when the route returns, before the 202 and the background
 # run: FastAPI tears down a request-scoped `yield` dependency only after background tasks.
 _RUN_CONN_KWARGS = {
@@ -443,36 +460,47 @@ IdempotencyKey = Annotated[str, Depends(idempotency_key)]
 
 @router.post("/intents", status_code=201, response_model=MandateView)
 def create_intent(
-    body: CreateIntent, user_id: Caller, conn: Conn, client: LLMClient, moment: Now
+    body: CreateIntent,
+    user_id: ShortCaller,  # rule: create_short_caller
+    pool: Pool,
+    client: LLMClient,
+    moment: Now,
 ) -> dict:
     try:
         parsed = llm.parse(client, body.raw_request, None)
     except llm.LLMUnavailable as e:
         raise refusal(503, "llm_unavailable") from e
     slots = [slot.model_dump() for slot in parsed.slots]
-    try:
-        check_vocabulary(conn, slots)
-    except UnknownValue as e:
-        raise refusal(422, "unknown_value", field=e.field, allowed=e.allowed) from e
-    try:
-        intent_id = create_mandate(
-            conn,
-            user_id=user_id,
-            raw_request=body.raw_request,
-            mode=body.mode,
-            slots=slots,
-            max_total=parsed.max_total,
-            seller_allowlist=None,
-            now=moment,
-        )
-    except ValidationError as e:
-        first = e.errors(include_url=False)[0]
-        raise refusal(422, "parse_invalid", field=_path(first["loc"]), value=first["input"]) from e
-    return intents.mandate_view(conn, intents.own_row(conn, intent_id, user_id), now=moment)
+    with pool.connection() as conn:
+        try:
+            check_vocabulary(conn, slots)
+        except UnknownValue as e:
+            raise refusal(422, "unknown_value", field=e.field, allowed=e.allowed) from e
+        try:
+            intent_id = create_mandate(
+                conn,
+                user_id=user_id,
+                raw_request=body.raw_request,
+                mode=body.mode,
+                slots=slots,
+                max_total=parsed.max_total,
+                seller_allowlist=None,
+                now=moment,
+            )
+        except ValidationError as e:
+            first = e.errors(include_url=False)[0]
+            raise refusal(
+                422, "parse_invalid", field=_path(first["loc"]), value=first["input"]
+            ) from e
+        return intents.mandate_view(conn, intents.own_row(conn, intent_id, user_id), now=moment)
 
 
 @router.post("/intents/parse", response_model=ParseOut)
-def parse_intent(body: ParseRequest, user_id: Caller, client: LLMClient) -> dict:
+def parse_intent(
+    body: ParseRequest,
+    user_id: ShortCaller,  # rule: parse_short_caller
+    client: LLMClient,
+) -> dict:
     current = body.current.model_dump() if body.current is not None else None
     try:
         return llm.parse(client, body.raw_request, current).model_dump()
@@ -483,14 +511,18 @@ def parse_intent(body: ParseRequest, user_id: Caller, client: LLMClient) -> dict
 @router.post(
     "/intents/collect",
     response_model=CollectOut,
-    dependencies=[Depends(caller)],  # rule: collect_caller
+    dependencies=[Depends(_short_caller)],  # rule: collect_caller
 )
-def collect_intent(body: CollectRequest, conn: Conn, client: LLMClient) -> dict:
-    options = catalog_options(conn).model_dump()
-    try:
-        return llm.collect(client, body.model_dump(), options).model_dump()
-    except llm.LLMUnavailable as e:
-        raise refusal(503, "llm_unavailable") from e
+def collect_intent(body: CollectRequest, pool: Pool, client: LLMClient) -> dict:
+    with ExitStack() as reads:
+        conn = reads.enter_context(pool.connection())
+        options = catalog_options(conn).model_dump()
+        # Released before the LLM call, which can take up to LLM_TIMEOUT_S.
+        reads.close()  # rule: collect_conn_released
+        try:
+            return llm.collect(client, body.model_dump(), options).model_dump()
+        except llm.LLMUnavailable as e:
+            raise refusal(503, "llm_unavailable") from e
 
 
 @router.patch("/intents/{intent_id}", response_model=MandateView)
