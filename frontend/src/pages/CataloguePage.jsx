@@ -3,6 +3,7 @@ import { getCatalogueOptions, getProducts, isCoreMode } from '../api'
 import { useResource } from '../hooks/useResource'
 import { Button, Card, FormField, AsyncState, EmptyState } from '../components/ui'
 import { ProductVisual } from '../components/ProductVisual'
+import { ProductOptions } from '../components/ProductOptions'
 import { Icon } from '../components/Icon'
 import { money } from '../lib/format'
 
@@ -32,7 +33,7 @@ export default function CataloguePage() {
     <AsyncState resource={resource}><div className="results-heading"><span>{data?.products.length} matching product(s) · Up to 20 per search</span><button className="text-button" onClick={() => setFilters(defaults)}>Reset filters</button></div>
       {data?.products.length ? <div className="product-grid">{data.products.map((product) => <Card key={product.product_id} className="product-card"><ProductVisual product={product} /><div className="product-card-body">
         <p className="eyebrow">{product.category}</p><h3>{product.prod_name}</h3><p className="small muted">Sold by {product.seller_name}</p><p className="product-description">{product.detail_desc}</p>
-        <p className="product-price">From {money(Math.min(...product.variants.map((variant) => variant.price)))}</p><p className="small muted variant-options">{product.variants.map((variant) => `${variant.color} / ${variant.size}`).join(' · ')}</p>
+        <p className="product-price">From {money(Math.min(...product.variants.map((variant) => variant.price)))}</p><ProductOptions variants={product.variants} />
         <Button to={`/agent?product=${product.product_id}&variant=${product.variants[0].variant_id}`} variant="outline">Use as a starting point <Icon name="arrow" size={16} /></Button>
       </div></Card>)}</div> : <Card><EmptyState title="No matching variants" action={<Button variant="outline" onClick={() => setFilters(defaults)}>Clear filters</Button>}>Try another color, size or price limit. Every filter must match the same in-stock variant.</EmptyState></Card>}
     </AsyncState>
