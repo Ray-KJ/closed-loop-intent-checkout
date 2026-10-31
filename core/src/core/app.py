@@ -23,7 +23,7 @@ from core.agent import Agent
 from core.db import make_pool
 from core.routes import ROUTERS
 
-LLM_TIMEOUT_S = 20
+LLM_TIMEOUT_S = 50
 
 
 def _system_clock() -> datetime:
