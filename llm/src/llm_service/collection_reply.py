@@ -14,13 +14,21 @@ _INVITATION = re.compile(
     re.IGNORECASE,
 )
 _SIZE_QUESTION = re.compile(
-    r"\b(?:what|which|tell me|specify|choose|select|confirm)[^.!?]{0,100}\bsize\b"
+    r"\b(?:what|which)(?:\s+(?:is|are))?(?:\s+(?:your|the|preferred|desired|clothing))*\s+size\b"
+    r"|\b(?:tell me|specify|choose|select|confirm)(?:\s+(?:your|the|a|preferred|desired))*\s+size\b"
+    r"|\b(?:what|which)\b[^.!?]{0,100}\b(?:category|quantity|colou?rs?|budget)"
+    r"\s*(?:,|and|or|/)\s*size\b"
     r"|(?:請問|请问|哪個|哪个|什麼|什么|選擇|选择)[^。！？?]{0,40}(?:尺寸|尺碼|尺码)",
     re.IGNORECASE,
 )
 _BUDGET_QUESTION = re.compile(
-    r"\b(?:what|which|how much|tell me|specify|provide|choose)[^.!?]{0,100}"
-    r"\b(?:budget|spending limit|price cap|unit cap)\b"
+    r"\b(?:what|which)(?:\s+(?:is|are))?(?:\s+(?:your|the|a|total|per-item|per-unit))*"
+    r"\s+(?:budget|spending limit|price cap|unit cap)\b"
+    r"|\b(?:tell me|specify|provide|choose)(?:\s+(?:your|the|a|total|per-item|per-unit))*"
+    r"\s+(?:budget|spending limit|price cap|unit cap)\b"
+    r"|\bhow much\b[^.!?]{0,80}\b(?:spend|budget)\b"
+    r"|\b(?:what|which)\b[^.!?]{0,100}\b(?:category|quantity|colou?rs?|size)"
+    r"\s*(?:,|and|or|/)\s*(?:total\s+)?budget\b"
     r"|(?:預算|预算)(?:是|為|为)?多少"
     r"|(?:請|请|提供|設定|设定)[^。！？?]{0,40}(?:預算|预算|單價上限|单价上限)",
     re.IGNORECASE,
@@ -84,5 +92,5 @@ def consistent_reply(result, request, client, *, restored_size=False, corrected_
         max_tokens=512,
     ).value.reply
     if (needs_decision and _INVITATION.search(reply)) or asks_answered_requirement(result, reply):
-        raise ProviderUnavailable("invalid_response")
+        raise ProviderUnavailable("invalid_response", stage="collection_reply")
     return reply

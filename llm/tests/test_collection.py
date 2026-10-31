@@ -409,6 +409,37 @@ def test_a_black_dress_request_cannot_acquire_a_model_invented_xs(instruction):
     assert "XS" not in response.text
 
 
+@pytest.mark.parametrize("text", ["quantity 1", "with cat on top"])
+def test_repeated_confirmed_size_with_old_evidence_does_not_break_a_follow_up(text):
+    current = draft()
+    data = answer(reply="Your changes are recorded.")
+    data["draft"]["slots"][0]["hard"]["size"] = {"values": ["M"], "quote": "size m"}
+    data["draft"]["slots"][0]["hard"]["color"] = None
+    if text == "quantity 1":
+        data["draft"]["slots"][0]["hard"]["qty"] = 1
+    else:
+        data["draft"]["slots"][0]["soft"].append({"id": "pattern", "text": "cat on top"})
+    with client_for(data, model_output=True) as client:
+        response = post(client, raw_request=text, current=current, confirmed_fields=all_fields())
+    assert response.status_code == 200
+    value = response.json()
+    hard = value["draft"]["slots"][0]["hard"]
+    assert hard == {**current["slots"][0]["hard"], "qty": 1 if text == "quantity 1" else 2}
+    assert "slot1.hard.size" in value["confirmed_fields"]
+    assert value["draft"]["max_total"] == current["max_total"]
+    assert value["draft"]["slots"][0]["soft"] == data["draft"]["slots"][0]["soft"]
+
+
+def test_invalid_size_logs_only_a_safe_stage_without_changing_the_public_error(caplog):
+    data = black_dress_answer({"values": ["XS"], "quote": ""})
+    with client_for(data) as client:
+        response = post(client, raw_request="black dress with PRIVATE_PATTERN")
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"reasons": ["llm_unavailable"]}}
+    assert "stage=collection_size" in caplog.text
+    assert "PRIVATE_PATTERN" not in caplog.text
+
+
 def test_an_unprovided_size_stays_pending_even_if_the_model_adds_an_any_confirmation():
     data = black_dress_answer({"values": [], "quote": ""})
     data["confirmed_fields"].append("slot1.hard.size")

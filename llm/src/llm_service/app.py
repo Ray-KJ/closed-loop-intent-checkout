@@ -44,7 +44,7 @@ def create_app(
                     return collect_request(body, client)
                 return parse_request(body, client)
         except ProviderUnavailable as error:
-            logger.warning("Parse unavailable: %s", error.reason)
+            logger.warning("Parse unavailable: %s stage=%s", error.reason, error.stage)
             raise HTTPException(
                 status_code=503,
                 detail={"reasons": ["llm_unavailable"]},
@@ -56,7 +56,7 @@ def create_app(
             with provider_factory(settings) as client:
                 return judge_request(body, client)
         except ProviderUnavailable as error:
-            logger.warning("Judge unavailable: %s", error.reason)
+            logger.warning("Judge unavailable: %s stage=%s", error.reason, error.stage)
             raise HTTPException(
                 status_code=503,
                 detail={"reasons": ["llm_unavailable"]},
@@ -68,7 +68,7 @@ def create_app(
             with provider_factory(settings) as client:
                 return agent_step(body, client)
         except ProviderUnavailable as error:
-            logger.warning("Agent step unavailable: %s", error.reason)
+            logger.warning("Agent step unavailable: %s stage=%s", error.reason, error.stage)
             raise HTTPException(
                 status_code=503,
                 detail={"reasons": ["llm_unavailable"]},

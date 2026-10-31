@@ -1,4 +1,4 @@
-"""A missing-header 429 is recoverable through each real FastAPI endpoint."""
+"""429 handling uses the same bounded policy through each real FastAPI endpoint."""
 
 from types import SimpleNamespace
 
@@ -22,9 +22,28 @@ from llm_service.settings import GroqSettings
 
 
 @pytest.mark.parametrize("case", ["parse", "collect", "judge", "agent"])
-def test_shared_retry_recovers_each_endpoint_without_changing_its_public_shape(monkeypatch, case):
+@pytest.mark.parametrize(
+    "delay,budget,succeeds",
+    [
+        (None, 18, True),
+        (9, 18, True),
+        (24, 45, True),
+        (31, 45, True),
+        (35, 45, True),
+        (24, 18, False),
+    ],
+)
+def test_shared_retry_keeps_each_endpoint_shape_and_budget(
+    monkeypatch, case, delay, budget, succeeds
+):
     waits = []
-    monkeypatch.setattr(provider, "time", SimpleNamespace(monotonic=lambda: 0, sleep=waits.append))
+    clock = SimpleNamespace(now=0.0)
+
+    def sleep(seconds):
+        waits.append(seconds)
+        clock.now += seconds
+
+    monkeypatch.setattr(provider, "time", SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep))
     collection = black_dress_answer({"values": [], "quote": ""})
     collection["draft"]["slots"][0]["hard"]["color"] = {
         "base": "selection",
@@ -52,19 +71,27 @@ def test_shared_retry_recovers_each_endpoint_without_changing_its_public_shape(m
 
     def handler(request):
         calls.append(request.content)
-        return httpx.Response(429) if len(calls) == 1 else success()
+        if len(calls) == 1:
+            return httpx.Response(429, headers={} if delay is None else {"Retry-After": str(delay)})
+        assert request.extensions["timeout"]["read"] == min(12, budget - clock.now)
+        return success()
 
     app = create_app(
-        GroqSettings(api_key="synthetic-key"),
+        GroqSettings(api_key="synthetic-key", call_budget_seconds=budget),
         provider_factory=lambda settings: GroqClient(
             settings, transport=httpx.MockTransport(handler)
         ),
     )
     with TestClient(app) as client:
         response = client.post(path, json=body)
+    if not succeeds:
+        assert response.status_code == 503
+        assert response.json() == {"detail": {"reasons": ["llm_unavailable"]}}
+        assert len(calls) == 1 and not waits
+        return
     assert response.status_code == 200
     assert len(calls) == 2 and calls[0] == calls[1]
-    assert waits == [1]
+    assert waits == [1 if delay is None else delay]
     value = response.json()
     if case == "collect":
         assert value["status"] == "needs_input" and "slot1.hard.size" in value["missing_fields"]

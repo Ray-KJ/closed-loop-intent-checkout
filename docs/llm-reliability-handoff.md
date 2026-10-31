@@ -32,23 +32,35 @@ daily/quota-exhaustion 429s, authentication errors, timeouts, 5xx and malformed
 model output do not trigger retries.
 All completions in one endpoint, including reply repair, share a configurable
 monotonic scheduling budget (`GROQ_CALL_BUDGET_SECONDS`, default 18, maximum 60).
-A retry is scheduled only if its entire requested
-delay plus the configured network timeout fits the remaining budget. With the
-default 12-second network timeout, that usually permits only short delays below
-about six seconds. Longer delays fail safely; they are never shortened to fit.
+A retry is scheduled only if its entire requested delay plus a useful network
+window fits the remaining budget: `min(1 s, configured network timeout)`. The next
+attempt's network timeout is clamped to the actual remainder, rather than requiring
+a full configured 12 s to remain. For example, a 9 s wait may now recover under the
+18 s budget if the response is quick enough. The wait itself is never shortened.
 
 HTTPX timeouts bound individual network operations, not a strict whole-response
 wall-clock deadline. The scheduling/post-response checks do not replace Core's
-20-second timeout, which remains the final outer limit. Increasing Core's timeout
+20-second HTTPX waiting limit, itself also per operation. Neither setting alone
+guarantees a hard aggregate wall-clock deadline. Increasing Core's timeout
 alone does not increase this service's default 18-second retry budget; coordinate
 both settings. Do not turn repeated long waits into silent
 fallbacks or success.
 
-Safe logs contain only `retry_after_seconds`, attempt and retry decision, never
+Safe logs contain only `retry_after_seconds`, attempt, retry decision and remaining
+budget, never
 provider bodies, all headers, prompts or keys. A client's `longest_retry_after`
 exposes the largest numeric delay observed within that check for reporting to
 Core. A run with no 429 cannot establish a maximum; synthetic delay tests are not
 observations of the real account's quota. Do not deliberately exhaust quota.
+
+The concrete timeout rollout and Core owner's checklist are in
+[C42](../core/contract-proposals.md#c42-bounded-provider-retries-and-coordinated-llm-call-timeouts),
+currently a draft. Frontend PR #61 allows 60 s for collection and creation, but
+Core/LLM defaults stay 20/18 until the Core change is agreed and deployed. A
+separate `invalid_response` in chat logs is not a rate-limit error and remains a
+validation concern; extending a timeout does not repair model output. This branch
+now handles two reproducible false positives, described below; genuinely invalid
+responses still fail closed.
 
 Provider references: [Groq rate limits](https://console.groq.com/docs/rate-limits),
 [Retry-After syntax](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After).
@@ -132,3 +144,68 @@ Live observations and their limits:
 
 The direct LLM-container checks bypass Core's timeout and do not establish Core
 end-to-end success. Full D40 scenes and real-catalog purchases remain separate.
+
+### 2026-10-31 rate-limit follow-up
+
+Branch `fix/llm-rate-limit-recovery` starts at main `bb2c092` (frontend PR #61).
+It allows a retry with a shorter remaining network window, keeps the complete
+server delay, and logs the remaining numeric budget. Long waits still require
+the coordinated profile in draft C42; normal configuration remains LLM 18 s /
+Core 20 s. Frontend already allows 60 s for collection/creation.
+
+One additional explicit live check used the current Core vocabulary (3 categories,
+42 colors, 5 sizes) and a one-off LLM container with budget 45 s, network timeout
+12 s. It did not change service configuration or call purchase/signing routes:
+
+| User turn | Observed wait before recovery | Verified draft |
+|---|---|---|
+| `i want to buy a black dress` | No 429 | Dress, Black; size/quantity/budget unanswered |
+| `size m` | 9 s | Dress and Black retained, size M |
+| `quantity 1` | 35 s | Dress, Black and M retained, quantity 1 |
+| `with cat on top` | 34 s | Existing choices retained; soft requirement `cat on top` |
+
+All four turns passed once. The last draft correctly stayed `needs_input` with
+only `budget` missing. No total or unit-price cap was invented. **35 s is now the
+largest observed Retry-After**, replacing the previous observed maximum of 31 s;
+it is not a guaranteed upper bound. This direct collection check bypasses Core's
+20 s timeout and does not prove a real Core chat can wait that long yet. It also
+does not establish that all intermittent `invalid_response` errors are repaired.
+
+### Collection validation false positives
+
+Two deterministic before/after reproductions identified small local fixes:
+
+- The model may repeat `values: ["M"]` and an old `quote: "size m"` on a later
+  `with cat on top` turn instead of using the unchanged-size sentinel. Previously
+  this always failed the fresh-quote check. Now an unrelated turn may carry only
+  the EXACT already-confirmed size, or preserve an existing confirmation when
+  an empty instruction has a stale quote. It cannot confirm a prefill, grant a
+  different size/Any, or override a size-related edit, alternatives or reset.
+  New sizes still need exact supporting evidence from the latest user message.
+- `What is your budget for a black dress in size M?` previously matched the broad
+  "what ... size" re-question detector. A valid answer could therefore waste a
+  reply-repair call and, if that repair used similar wording, return
+  `invalid_response`. The detector now targets actual requirement questions and
+  explicit lists, instead of treating any later size/budget mention as a question.
+  Premature signing and actual re-questions still trigger the existing bounded
+  repair and fail closed if the repair remains invalid.
+
+Neither fix adds model calls or retries invalid provider output. Internal safe
+stage labels now identify provider envelope/schema, collection switch,
+confirmations, size, colors, budget or reply failures. Logs include only those
+code labels, never user text, provider bodies or credentials. The public
+`503 llm_unavailable` DTO and Core behavior are unchanged.
+
+The older production logs had no stage labels, so we cannot prove that their
+intermittent errors came from either false positive. Wrong schemas, unsupported
+size claims, invalid confirmations and unsafe replies must still be refused;
+`invalid_response` is not globally disabled or guaranteed never to occur again.
+
+Verification after these fixes: Ruff passed and all **522 offline tests** passed,
+including the 429 regressions and unchanged/changed/unconfirmed/reset size cases.
+One additional live sequence, `i want to buy a black dress` → `m` → `1` →
+`with cat on top`, passed all four turns with the real 42-color vocabulary in an
+isolated 45 s container. The last three turns recovered waits of 9, 34 and 35 s.
+Dress/Black/M/quantity 1 remained intact, the cat requirement was added, and only
+the missing budget was requested. This remains a direct collection test, not
+evidence that Core's current 20 s configuration can handle those waits.

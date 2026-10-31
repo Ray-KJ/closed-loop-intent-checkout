@@ -22,6 +22,7 @@ from llm_service.settings import GroqSettings
 Result = TypeVar("Result", bound=BaseModel)
 logger = logging.getLogger(__name__)
 MAX_RATE_LIMIT_RETRIES = 2
+MIN_RETRY_WINDOW_SECONDS = 1.0
 
 
 def retry_after_seconds(value: str | None) -> float | None:
@@ -61,10 +62,12 @@ def rate_limit_reason(response: httpx.Response) -> str:
 class ProviderUnavailable(Exception):
     """A safe reason, never a raw provider response, prompt or credential."""
 
-    def __init__(self, reason: str, status_code: int | None = None):
+    def __init__(self, reason: str, status_code: int | None = None, *, stage: str | None = None):
         super().__init__(reason)
         self.reason = reason
         self.status_code = status_code
+        # Internal code labels only; never provider text, prompts or credentials.
+        self.stage = stage
 
 
 @dataclass(frozen=True)
@@ -150,18 +153,24 @@ class GroqClient:
             # not a fabricated server wait. Invalid PRESENT headers still fail.
             wait = delay if raw_delay is not None else float(2**attempt)
             remaining = self._deadline - time.monotonic()
+            # A quick response may fit even without a full configured timeout left.
+            # Keep the WHOLE server wait, reserve a useful attempt window, then let
+            # the next iteration clamp its network timeout to the actual remainder.
+            minimum_attempt = min(MIN_RETRY_WINDOW_SECONDS, self.settings.timeout_seconds)
             retry = (
                 reason == "rate_limited"
                 and wait is not None
                 and attempt < MAX_RATE_LIMIT_RETRIES
-                and wait + self.settings.timeout_seconds < remaining
+                and wait + minimum_attempt < remaining
             )
             # Numeric timing only. Never log headers, bodies, prompts or credentials.
             logger.warning(
-                "Groq rate limited: retry_after_seconds=%s attempt=%s retry=%s",
+                "Groq rate limited: retry_after_seconds=%s attempt=%s retry=%s "
+                "remaining_budget_seconds=%.3f",
                 delay,
                 attempt + 1,
                 retry,
+                max(0, remaining),
             )
             response.close()
             if not retry:
@@ -191,8 +200,10 @@ class GroqClient:
                 raise ProviderUnavailable("refused")
             content = choice["message"]["content"]
             if not isinstance(content, str) or not isinstance(model, str) or not model.strip():
-                raise ProviderUnavailable("invalid_response")
+                raise ProviderUnavailable("invalid_response", stage="provider_envelope")
             value = output.model_validate_json(content, strict=True)
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError, ValidationError):
-            raise ProviderUnavailable("invalid_response") from None
+        except ValidationError:
+            raise ProviderUnavailable("invalid_response", stage="provider_schema") from None
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+            raise ProviderUnavailable("invalid_response", stage="provider_envelope") from None
         return Completion(value=value, model=model)
