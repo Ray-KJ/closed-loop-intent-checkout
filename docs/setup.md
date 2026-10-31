@@ -78,6 +78,9 @@ uv run --frozen alembic upgrade head
 uv run --frozen uvicorn core.app:app --reload --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 2
 ```
 
+Run one Core per database: Core fails every run left `running` when it starts, so
+stop the compose `core` service before starting a native one, and never add `--workers`.
+
 In another terminal from the repository root:
 
 ```sh

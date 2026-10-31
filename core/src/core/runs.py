@@ -1,16 +1,19 @@
 """Runs: start a run of a mandate's request, end it, and read the latest one (D15, contracts
 §4 "Watching", §5 "Run").
 
-A run is a job row in Postgres; `running` is work the background worker will pick up.
-start_run inserts a running run and returns its `run_<16 hex>` id; a mandate already
-running is refused as RunInProgress, by the `runs_one_running` index, however two requests
-overlap. It does not read the mandate's status: its callers decide which mandates may run.
-complete_run and fail_run end a running run; one already ended is RunNotRunning. An outcome
-and reason that don't go together are refused by the `runs_shape` check alone, as psycopg's
-CheckViolation. latest_run answers the run with the highest `run_seq` in the contract's run
-shape. is_watching is pure: a mandate watches while it is APPROVED, not expired, and its
-latest run ended `no_match` or `blocked` (C22, D40). A running run has no outcome, so a
-mandate with a run in progress is never watching.
+A run is a job row in Postgres; `running` is work the background worker will pick up. Until
+a worker exists, a run cut off by a Core restart stays `running` until Core next starts,
+whose startup fails it as `internal_error` (fail_interrupted). start_run inserts a running
+run and returns its `run_<16 hex>` id; a mandate already running is refused as
+RunInProgress, by the `runs_one_running` index, however two requests overlap. It does not
+read the mandate's status: its callers decide which mandates may run. complete_run and
+fail_run end a running run; one already ended is RunNotRunning. An outcome and reason that
+don't go together are refused by the `runs_shape` check alone, as psycopg's CheckViolation.
+fail_interrupted fails every running run as `internal_error`, each with its `run.failed`;
+the app calls it once at startup. latest_run answers the run with the highest `run_seq` in
+the contract's run shape. is_watching is pure: a mandate watches while it is APPROVED, not
+expired, and its latest run ended `no_match` or `blocked` (C22, D40). A running run has no
+outcome, so a mandate with a run in progress is never watching.
 
 Lines marked `# rule:` are each guarded by a deletion test.
 """
@@ -22,8 +25,15 @@ from typing import Literal
 from psycopg import Connection, errors
 from psycopg.rows import dict_row
 
+from core import events
 from core.mandates import _format_time
 
+_KEY_SHARE_MANDATE = "SELECT 1 FROM mandates WHERE intent_id = %s FOR KEY SHARE"
+_RUNNING_RUNS = (
+    "SELECT run_id, intent_id FROM runs"
+    " WHERE state = 'running'"  # rule: sweep_running_only
+    " ORDER BY run_seq"
+)
 _INSERT_RUN = (
     "INSERT INTO runs (run_id, intent_id, trigger, state, started_at)"
     " VALUES (%s, %s, %s, 'running', %s)"
@@ -96,6 +106,42 @@ def complete_run(
 def fail_run(conn: Connection, run_id: str, *, reason: str, now: datetime) -> None:
     """End a running run as `failed`, with no outcome."""
     _end_run(conn, run_id, state="failed", outcome=None, reason=reason, now=now)
+
+
+def fail_interrupted(conn: Connection, *, now: datetime) -> list[str]:
+    """Fail every running run as `internal_error`, oldest first; return their run_ids.
+
+    A run is `running` here only because the Core process executing it died (a reload or a
+    crash cut it off). Each run ends in its own transaction, the shape of execute_run's
+    failure block (C27, C38): the mandate locked `FOR KEY SHARE` first, then the run's end,
+    then its `run.failed`, so a run read as failed always has the event. It writes no
+    `run.started`, moves no mandate and touches no cart, verdict or order. Nothing is
+    caught: an error rolls back that run's transaction and propagates, leaving the runs
+    already failed failed. Raises TypeError for a `now` without a timezone, before any
+    read or write.
+
+    Single-process assumption: nothing marks which process owns a run (no claim yet), so
+    this is right only while no other Core process executes runs on this database. A second
+    Core would fail the first one's live runs. The app calls it at startup, before serving
+    any request, so it never fails a run its own process started; under `--reload` the old
+    process has exited before the new one starts, so the dead run's open transaction is
+    already rolled back.
+    """
+    _require_aware(now)
+    rows = conn.execute(_RUNNING_RUNS).fetchall()
+    swept = []
+    for run_id, intent_id in rows:
+        with conn.transaction():  # rule: sweep_failure_with_event
+            conn.execute(_KEY_SHARE_MANDATE, [intent_id])  # rule: sweep_locks_mandate
+            fail_run(conn, run_id, reason="internal_error", now=now)
+            data = {
+                "run_id": run_id,
+                "reason": "internal_error",
+                "at": _format_time(now.astimezone(UTC)),
+            }
+            events.append_event(conn, intent_id, run_id, events.RUN_FAILED, data, at=now)
+        swept.append(run_id)
+    return swept
 
 
 def latest_run(conn: Connection, intent_id: str) -> dict | None:

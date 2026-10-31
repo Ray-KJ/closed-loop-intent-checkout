@@ -9,21 +9,34 @@ a hung service costs a request at most LLM_TIMEOUT_S; tests pass a fake transpor
 is the only source of the time for routes (core.users.now); tests pass a settable one.
 `agent` proposes each step of a run; it defaults to the LLM service's `/agent/step` over
 the app's client (llm.LLMAgent), and tests pass their own.
+
+Before serving any request, the lifespan fails every run a restart left `running`
+(runs.fail_interrupted), synchronously, so it never fails a run this process started. That
+assumes one Core process per database, since nothing marks which process owns a run: run one
+Core per database and never add `--workers`. A database unreachable at startup skips the
+sweep with a warning and Core starts anyway; any other error from the sweep stops startup.
 """
 
+import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 import httpx
 from fastapi import FastAPI
+from psycopg import OperationalError
+from psycopg_pool import PoolTimeout
 
-from core import llm, settings
+from core import llm, runs, settings
 from core.agent import Agent
 from core.db import make_pool
 from core.routes import ROUTERS
 
 LLM_TIMEOUT_S = 50
+
+_log = logging.getLogger(__name__)
+# The database is unreachable at startup: the sweep is skipped and Core starts anyway.
+_DATABASE_DOWN = (PoolTimeout, OperationalError)
 
 
 def _system_clock() -> datetime:
@@ -46,6 +59,19 @@ def create_app(
         pool.open(wait=False)
         app.state.pool = pool
         try:
+            try:
+                with pool.connection() as conn:
+                    swept = []
+                    swept = runs.fail_interrupted(conn, now=app.state.clock())  # noqa: E501  # rule: sweep_at_startup
+            except _DATABASE_DOWN:  # rule: sweep_survives_database_down
+                _log.warning("database unreachable at startup: runs left running were not failed")
+            else:
+                if swept:
+                    _log.warning(
+                        "failed %d run(s) a restart cut off, as internal_error: %s",
+                        len(swept),
+                        ", ".join(swept),
+                    )
             with httpx.Client(
                 base_url=settings.llm_service_url(),
                 transport=llm_transport,
