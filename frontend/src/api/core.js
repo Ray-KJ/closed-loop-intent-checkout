@@ -9,6 +9,7 @@ import { colorSet } from '../lib/colors'
 import { enrollPasskey, signWithPasskey } from '../lib/webauthn'
 import { mandateView as view, singleFields, orderView, walletView } from './views'
 import { followProgress } from './progress'
+import { runInProgress } from '../lib/purchase'
 
 const USER_KEY = 'relay.core.user'
 // Leave room for the proposed Core 50 s / LLM 45 s budget; never retry in the UI.
@@ -166,6 +167,7 @@ export async function runAuthorization(id) {
 }
 export async function approveCart(id, { idempotencyKey, expectedCartHash } = {}) {
   const detail = await getAuthorization(id)
+  if (runInProgress(detail)) throw new ApiError('The agent is already running. Wait for its result or refresh.', 409, { reasons: ['run_in_progress'] })
   if (expectedCartHash && detail.verdict?.cart_hash !== expectedCartHash) throw new Error('The cart changed. Review the latest purchase before approving.')
   if (detail.verdict?.overall === 'fail') throw new Error('This cart does not meet your requirements and cannot be approved.')
   if (!detail.cart_approval_options) throw new Error('Core must supply cart_approval_options before this cart can be signed.')

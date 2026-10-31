@@ -7,6 +7,7 @@ import { Card, FilterTabs, InfoCallout, StatusPill, KeyValueGrid } from './ui'
 import { money } from '../lib/format'
 import { sellerName } from '../lib/sellers'
 import { VerdictRows } from './VerdictRows'
+import { hasRetainedCart, runInProgress } from '../lib/purchase'
 
 export function CartReview({ mandate }) {
   const [view, setView] = useState('itemized')
@@ -18,6 +19,8 @@ export function CartReview({ mandate }) {
   const selectedVariant = product.data?.variants.find((variant) => variant.variant_id === cart?.items[0].variant_id)
   if (!cart || !verdict) return null
   return <Card className="verdict-card"><div className="card-heading"><div><p className="eyebrow">{mandate.order_id ? 'PURCHASE CHECK RECORD' : 'BEFORE MONEY MOVES'}</p><h2>{mandate.order_id ? 'Purchase and evidence' : 'Review the proposed purchase'}</h2></div><StatusPill status={verdict.overall} /></div>
+    {hasRetainedCart(mandate) && <InfoCallout tone="warning" title="Cart from an earlier run">The latest search found no new purchase. This is the previous checked cart, not a result from the latest run. Review it before approving; Core checks its price and stock again before payment.</InfoCallout>}
+    {!mandate.order_id && mandate.mode === 'confirm' && runInProgress(mandate) && <InfoCallout title="Agent run in progress">Cart approval is unavailable until the agent finishes. No approval can be submitted while it is running.</InfoCallout>}
     {product.data && <div className="detail-item"><ProductVisual product={product.data} variant={selectedVariant} small /><div><h3>{product.data.prod_name}</h3><p className="small muted">{selectedVariant?.color} · {selectedVariant?.size}</p><p className="small muted">{product.data.detail_desc}</p></div></div>}
     {product.error && <InfoCallout tone="danger">{product.error}</InfoCallout>}
     <KeyValueGrid entries={[

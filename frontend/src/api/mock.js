@@ -9,6 +9,7 @@ import { AUTHORIZATION_STATUS as A, AGENT_MODE as M, TERMINAL_STATES } from '../
 import { canonicalHash, signedMandate } from '../lib/canonical'
 import { colorSet } from '../lib/colors'
 import { demoUsers } from '../mocks/user'
+import { runInProgress } from '../lib/purchase'
 
 function requireUser(state) {
   if (!state.user) throw new Error('Sign in to your demo account first.')
@@ -255,12 +256,6 @@ async function executeRun(state, id, trigger = 'user', ownerCheck = true) {
   const candidates = [...merged.values()].sort((a, b) => a.product_id.localeCompare(b.product_id))
   const preferred = candidates.find((product) => product.product_id === state.preferences[id])
   const product = preferred || candidates[0]
-  mandate.latest_cart = null
-  mandate.verdict = null
-  mandate.checkout_hash = null
-  mandate.approval_record = null
-  mandate.product_snapshot = null
-  mandate.product_hash = null
   mandate.run_events = searches.map((event) => ({ ...event, results: event.results.map((candidate) => publicProduct(state, candidate)) }))
   addEvent(mandate, 'agent', `Searched the catalogue: ${candidates.length} matching product(s).`)
   if (!product) {
@@ -268,6 +263,12 @@ async function executeRun(state, id, trigger = 'user', ownerCheck = true) {
     mandate.run_note = 'No in-stock product matches the structured filters. No funds were moved. Adjust the brief in a new authorization or revoke this one.'
     return publicAuthorization(state, mandate)
   }
+  mandate.latest_cart = null
+  mandate.verdict = null
+  mandate.checkout_hash = null
+  mandate.approval_record = null
+  mandate.product_snapshot = null
+  mandate.product_hash = null
   const variant = product.variants.find((item) => item.variant_id === state.variantPreferences?.[id]) || product.variants[0]
   const actual = find(find(state.products, 'product_id', product.product_id, 'Product').variants, 'variant_id', variant.variant_id, 'Variant')
   const cart = { intent_id: mandate.intent_id, seller_id: product.seller_id,
@@ -293,8 +294,9 @@ async function executeRun(state, id, trigger = 'user', ownerCheck = true) {
     finish('checked_out')
     mandate.run_note = 'Every requirement passed. The order is in progress and wallet funds are in escrow.'
   } else {
-    finish(mandate.mode === M.CONFIRM ? 'awaiting_approval' : 'blocked')
-    mandate.run_note = mandate.mode === M.CONFIRM ? 'Review the proposed cart and verdicts before approving with your passkey. No funds have moved.' : 'Automatic checkout blocked: at least one requirement failed or could not be verified. No funds have moved.'
+    const awaitingApproval = mandate.mode === M.CONFIRM && mandate.verdict.overall !== 'fail'
+    finish(awaitingApproval ? 'awaiting_approval' : 'blocked')
+    mandate.run_note = awaitingApproval ? 'Review the proposed cart and verdicts before approving with your passkey. No funds have moved.' : 'Checkout blocked: at least one requirement failed or could not be verified. No funds have moved.'
   }
   return publicAuthorization(state, mandate)
 }
@@ -303,6 +305,7 @@ export const approveCart = (id, { idempotencyKey, expectedCartHash } = {}) => re
   const mandate = mandateFor(state, id)
   if (mandate.approval_record?.idempotency_key === idempotencyKey && idempotencyKey && mandate.order_id) return publicAuthorization(state, mandate)
   requireStage(mandate, A.APPROVED)
+  if (runInProgress(mandate)) throw new Error('The agent is already running. Wait for its result or refresh.')
   if (mandate.mode !== M.CONFIRM || !mandate.latest_cart || !mandate.verdict) throw new Error('Run the confirmation-mode agent before approving a cart.')
   if (mandate.verdict.overall === 'fail') throw new Error('This cart does not meet your requirements and cannot be approved.')
   const hash = await canonicalHash(mandate.latest_cart)
