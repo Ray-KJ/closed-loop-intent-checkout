@@ -15,6 +15,20 @@ from llm_service.settings import GroqSettings
 SETTINGS = GroqSettings(api_key="synthetic-agent-key", model="requested-model")
 
 
+def assert_context(body, data):
+    context = json.loads(body["messages"][1]["content"])
+    for key in ("slots", "max_total", "seller_allowlist"):
+        assert context[key] == data[key]
+    assert len(context["history"]) == len(data["history"])
+    for actual, original in zip(context["history"], data["history"], strict=True):
+        proposal = original["proposal"]
+        if isinstance(proposal, dict):
+            proposal = {key: value for key, value in proposal.items() if key != "rationale"}
+        assert actual["proposal"] == proposal
+        assert actual["rejections"] == original["rejections"]
+    return context
+
+
 def payload():
     return {
         "slots": [
@@ -129,7 +143,7 @@ def test_one_model_call_returns_flat_contract_proposal_without_executing_actions
         assert body["temperature"] == 0
         assert "tools" not in body
         assert body["messages"][0] == {"role": "system", "content": INSTRUCTIONS}
-        assert json.loads(body["messages"][1]["content"]) == data
+        assert_context(body, data)
         return provider_response(proposal)
 
     with app_client(handler) as client:
@@ -147,7 +161,7 @@ def test_signed_budgets_and_quantities_reach_model_without_conversion(unit, tota
     data["max_total"] = total
 
     def handler(request):
-        assert json.loads(json.loads(request.content)["messages"][1]["content"]) == data
+        assert_context(json.loads(request.content), data)
         return provider_response(search())
 
     with app_client(handler) as client:
@@ -164,7 +178,8 @@ def test_seller_permissions_are_preserved_including_explicit_any(allowed):
     data["history"] = [history(results=[wrong, product()])]
 
     def handler(request):
-        assert json.loads(json.loads(request.content)["messages"][1]["content"]) == data
+        context = assert_context(json.loads(request.content), data)
+        assert "var_known_M" in json.dumps(context["products"])
         return provider_response(pick())
 
     with app_client(handler) as client:
@@ -192,24 +207,25 @@ def test_rejected_malformed_history_survives_for_next_step_correction(bad, reaso
     data["history"] = [history(proposal=bad, results=[], rejections=[reason])]
 
     def handler(request):
-        assert json.loads(json.loads(request.content)["messages"][1]["content"]) == data
+        assert_context(json.loads(request.content), data)
         return provider_response(search())
 
     with app_client(handler) as client:
         assert client.post("/agent/step", json=data).json() == search()
 
 
-def test_empty_search_results_and_repeated_steps_are_not_silently_removed_or_locally_capped():
+def test_empty_search_tail_tries_an_unsearched_allowed_color_without_a_model_call():
     data = payload()
     data["history"] = [history(results=[]) for _ in range(11)]
 
     def handler(request):
-        assert json.loads(json.loads(request.content)["messages"][1]["content"]) == data
-        return provider_response(search())
+        pytest.fail("Already empty bounded searches must not spend more model quota")
 
     with app_client(handler) as client:
         response = client.post("/agent/step", json=data)
     assert response.status_code == 200 and response.json()["kind"] == "search"
+    assert response.json()["filters"]["color"] == "Black"
+    assert response.json()["filters"]["max_price"] == 2500
 
 
 def test_multi_slot_cart_is_one_pick_with_original_slot_ids_and_quantities():
@@ -227,14 +243,14 @@ def test_multi_slot_cart_is_one_pick_with_original_slot_ids_and_quantities():
     data["history"].append(history(results=[tee]))
 
     def handler(request):
-        assert json.loads(json.loads(request.content)["messages"][1]["content"]) == data
+        assert_context(json.loads(request.content), data)
         return provider_response(proposal)
 
     with app_client(handler) as client:
         assert client.post("/agent/step", json=data).json() == proposal
 
 
-def test_extra_catalog_metadata_and_unicode_are_retained_as_untrusted_data():
+def test_non_selection_metadata_is_omitted_but_listing_unicode_and_variant_facts_survive():
     data = payload()
     listing = product()
     listing["detail_desc"] = "純棉長褲，寬鬆剪裁。"
@@ -243,7 +259,10 @@ def test_extra_catalog_metadata_and_unicode_are_retained_as_untrusted_data():
     data["history"] = [history(results=[listing])]
 
     def handler(request):
-        assert json.loads(json.loads(request.content)["messages"][1]["content"]) == data
+        context = assert_context(json.loads(request.content), data)
+        assert context["products"][0]["detail_desc"] == "純棉長褲，寬鬆剪裁。"
+        assert "images" not in context["products"][0]
+        assert "metadata" not in context["products"][0]["variants"][0]
         return provider_response(pick())
 
     with app_client(handler) as client:
@@ -368,7 +387,11 @@ def test_provider_failure_is_safe_503_without_retries(status, caplog):
 
     def handler(request):
         calls.append(request)
-        return httpx.Response(status, text="private-body synthetic-agent-key")
+        return httpx.Response(
+            status,
+            text="private-body synthetic-agent-key",
+            headers={"Retry-After": "not-a-duration"},
+        )
 
     with app_client(handler) as client:
         response = client.post("/agent/step", json=payload())
@@ -405,7 +428,9 @@ def test_embedded_listing_and_old_rationale_instructions_stay_inside_data_messag
         body = json.loads(request.content)
         assert [message["role"] for message in body["messages"]] == ["system", "user"]
         assert injection not in body["messages"][0]["content"]
-        assert json.loads(body["messages"][1]["content"]) == data
+        context = assert_context(body, data)
+        assert injection in context["products"][0]["detail_desc"]
+        assert "rationale" not in context["history"][0]["proposal"]
         assert "tools" not in body
         return provider_response(pick())
 

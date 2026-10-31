@@ -1,6 +1,6 @@
 # Proposed contract changes (from Core build)
 
-Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C41 (C20 is in the contract PR that goes with `core/passkeys`).
+Proposals moved into PR #2 (docs/design, up to aca4d6e) are reviewed there, and their full text is in this file's git history. This file holds only gaps not yet moved into the contract. Next number: C42 (C20 is in the contract PR that goes with `core/passkeys`).
 
 **Status: DRAFT, not yet reviewed by the Core owner.** Nothing here is a team position until the owner has reviewed it and posted it on PR #2.
 
@@ -463,3 +463,29 @@ and review. Exact public validation/error mappings remain for Core owner review.
 - Unchanged: the agent's search results and the run step's `results` (what the agent was sent, C23, C37) carry no `image_url`, and the cart (§2) is hashed and stays as it is.
 - Freeze (D39): the variant field is a new field, always present and possibly `null`, which no existing reader of the product shape can break on, and the image route is a new route that changes no other route (D41, proposed). The order item's field keeps its type; it now carries a value where it was always `null`. Proposed as allowed under D39, for the team to confirm.
 **Affects.** contracts.md §5 ("Who is calling", the table, "Product") and §6. Frontend: nothing has to change; `ProductVisual` already reads `variant.image_url` and accepts a root-relative URL. LLM service: nothing.
+
+## C41 — Let an agent end an exhausted search without using all 12 steps [draft]
+
+**Gap.** §5 permits only `search` and `pick`; §4 defines `no_match` after 12 steps
+with no accepted pick. The LLM owner cannot implement the requested early end
+without changing Core's protocol. Returning a failed/empty pick or a provider 503
+would misrepresent normal no-match as a rejection or outage. Repeated bounded
+empty searches currently need no further model calls, but still consume Core
+steps and catalog requests.
+
+**Proposal for Core review (not implemented).** Permit the flat proposal
+`{"kind":"no_match","rationale":"No further useful permitted search is known."}`.
+Core records this as an accepted agent step with empty results/rejections, runs
+its usual revoke/expiry stop check, then ends with the existing `no_match` outcome
+and watch behavior. It must not price a cart, judge, approve or move funds. The
+proposal means the agent stopped this run, not that the entire catalog has been
+proven empty. Core keeps the 12-step cap as a fallback, and provider failures keep
+their existing `llm_unavailable` behavior with no scripted fallback.
+
+**Status.** Draft only. The LLM service still emits only `search`/`pick`, and Core
+has not been changed. Add Core event/outcome/watch/no-payment tests before enabling
+the proposed kind; then add it to the LLM output union and live checks together.
+
+**Affects.** contracts.md §4 (run outcomes) and §5 (allowed agent proposals), Core
+orchestrator and LLM agent. Existing frontend step fallback can display an unknown
+kind; a friendly no-match label would follow agreement.

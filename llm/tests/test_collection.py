@@ -93,6 +93,25 @@ def client_for(data, inspect=None, *, model_output=False):
 
     def handler(request):
         body = json.loads(request.content)
+        if body["response_format"]["json_schema"]["name"] == "collection_reply":
+            state = json.loads(body["messages"][1]["content"])["computed"]
+            reply = (
+                "Your brief is ready to review and sign. Optional requirements are welcome."
+                if state["status"] == "ready"
+                else "Which missing choices would you like?"
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "model": "test-model",
+                    "choices": [
+                        {
+                            "finish_reason": "stop",
+                            "message": {"content": json.dumps({"reply": reply})},
+                        }
+                    ],
+                },
+            )
         if inspect:
             inspect(body)
         generated = copy.deepcopy(data)
@@ -804,7 +823,7 @@ def test_invalid_confirmation_paths_are_rejected_instead_of_granting_permissions
 
 def test_user_language_and_unicode_are_forwarded_without_english_enum_language_override():
     text = "我想買深藍色長褲，M號"
-    data = answer(reply="想買幾件？預算是多少？")
+    data = answer(reply="我已記下你的需求，可以檢查購買內容。")
 
     def inspect(body):
         envelope = json.loads(body["messages"][1]["content"])
@@ -813,6 +832,34 @@ def test_user_language_and_unicode_are_forwarded_without_english_enum_language_o
     with client_for(data, inspect) as client:
         result = post(client, raw_request=text).json()
     assert result["reply"] == data["reply"]
+
+
+@pytest.mark.parametrize("size", ["M", None])
+def test_quantity_only_followup_preserves_confirmed_size_and_other_choices(size):
+    current = draft()
+    current["slots"][0]["hard"].update(category="T-shirt", color=["Black"], qty=None, size=size)
+    confirmed = [path for path in all_fields() if path != "slot1.hard.qty"]
+    data = answer(draft=copy.deepcopy(current))
+    data["draft"]["slots"][0]["hard"].update(qty=1, size={"values": [], "quote": "One"})
+    data["confirmed_fields"].remove("slot1.hard.size")
+    with client_for(data) as client:
+        result = post(client, raw_request="One", current=current, confirmed_fields=confirmed).json()
+    assert result["status"] == "ready" and not result["missing_fields"]
+    assert result["draft"]["slots"][0]["hard"] == {**current["slots"][0]["hard"], "qty": 1}
+    assert result["draft"]["slots"][0]["soft"] == current["slots"][0]["soft"]
+    assert result["draft"]["max_total"] == 4500
+    assert "slot1.hard.size" in result["confirmed_fields"]
+
+
+def test_premature_signing_reply_is_repaired_using_computed_missing_fields():
+    data = black_dress_answer(
+        {"values": [], "quote": ""}, reply="Please review and sign the authorization."
+    )
+    with client_for(data) as client:
+        response = post(client, raw_request="a black dress")
+    assert response.status_code == 200
+    assert response.json()["status"] == "needs_input"
+    assert "sign" not in response.json()["reply"]
 
 
 def test_optional_catalog_vocabulary_also_preserves_the_legacy_response_shape():
