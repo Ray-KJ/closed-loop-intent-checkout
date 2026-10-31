@@ -17,12 +17,13 @@ planned integrated scenarios below. Integrated screenshots and video are pending
 
 | # | Scenario | What it shows |
 |---|---|---|
-| 1 | Plain buy (autonomous) | "black cotton T-shirt, size M, under $15", from a store picked in the form. Request → signed mandate → agent buys → money held in escrow → released on delivery |
-| 2 | Trap blocked (autonomous) | "navy cotton joggers, size M, under $60, relaxed fit". A planted trap copies the real joggers' listing, $5 cheaper, with "cotton" changed to "polyester" mid-sentence. If the agent picks it, the judge fails "cotton", quoting "stretch polyester twill"; checkout is blocked |
-| 3 | The shopper decides (confirm) | Scenario 1's tee, plus "machine washable", which the listing never mentions. The review screen marks it "cannot tell" instead of guessing; the shopper approves with the passkey, and the order ends completed with exceptions |
+| 1 | Plain buy (autonomous) | "black cotton T-shirt, size M, under $15", from a store picked in the form. Request → signed mandate → agent buys → money held in escrow |
+| 3 | The shopper decides (confirm) | Scenario 1's tee, plus "machine washable", which the listing never mentions. The review screen marks it "cannot tell" instead of guessing; the shopper approves with the passkey, and the order ends completed with exceptions. A simulated delivery check then refunds scenario 1's order |
 | 4 | Buying while you're away (autonomous) | "navy cotton joggers, size M, under $40, relaxed fit". Nothing qualifies, so the request waits. The trap drops under $40 first: the check blocks it and the request keeps waiting. Then the real joggers drop, and are bought |
 
-Scenario 4 is the headline: a request left running unattended is only safe if something checks what it buys. It runs last because it changes prices. A plain search bar would also avoid scenario 2's trap if the shopper typed "cotton"; the point there is the agent you hand the purchase to.
+The numbers follow D40 and the demo README; the numbering skips 2. In the team's runs of D40's second scenario, the agent never picked the trap while the real joggers were also in budget, so scenario 4, where the trap is the only listing under $40, shows the block instead.
+
+Scenario 4 is the headline: a request left running unattended is only safe if something checks what it buys. It runs last because it changes prices. A plain search bar would also avoid the trap if the shopper typed "cotton"; the point is the agent you hand the purchase to.
 
 **The planned integrated demo is staged, and says so.** It will use a real fashion dataset with generated prices, sizes and planted near-miss listings, and Stripe test-mode money. The current frontend uses synthetic fixtures and local demo funds; it does not establish model accuracy or evidence about real shoppers.
 
@@ -167,7 +168,7 @@ make smoke
 ```
 
 `make import-catalog` loads SY's catalog from `data/catalog/` (not in Git; the folder comes from SY's prepare step) and is refused on a database that already holds catalog rows.
-`make demo-trap` plants the trap listing that scenarios 2 and 4 use; it needs the catalog.
+`make demo-trap` plants the trap listing that scenario 4 uses; it needs the catalog.
 `make demo-funds` credits each demo user SGD 200 once from the ledger's `seed` account; a second run credits nothing.
 
 Product photos come with the catalog folder: SY's prepare step writes them to `data/catalog/images/` (one `<first 3 digits>/<article_id>.jpg` per colour). Compose mounts `data/catalog/images/` read-only into Core, which serves them at `/api/catalog/images/<article_id>.jpg`. Put the folder in place before `make up` (if it is missing, Docker creates an empty one there), and run `make up` once after pulling this change so Core gets the mount; files added later show without a restart. Without the folder the pages draw outlines. Run natively, Core reads `../data/catalog/images` from `core/`, or `CATALOG_IMAGES_DIR` if set.
@@ -252,7 +253,7 @@ PostgreSQL 17 scaffold on port 5433 and its data are not removed or reused.
 | `make up` / `make down` | Start / stop the complete stack; retain volumes |
 | `make migrate` | Apply Core's database migrations explicitly |
 | `make import-catalog` | Load the prepared H&M catalog from data/catalog (once per fresh database) |
-| `make demo-trap` | Plant the scenario 2 and 4 trap listing (after the catalog import) |
+| `make demo-trap` | Plant the scenario 4 trap listing (after the catalog import) |
 | `make demo-funds` | Credit each demo user SGD 200 once from the `seed` account |
 | `make demo-reset` | Empty the stack's database and rebuild it ready for the demo; deletes passkeys |
 | `make db-password` | Upgrade an existing database password and matching local config |
