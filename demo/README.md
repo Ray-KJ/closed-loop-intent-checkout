@@ -103,7 +103,7 @@ The three scenarios below are the planned integrated showcase and end-to-end scr
 Their numbers 1, 3 and 4 are D40's, which the tests and LLM demo checks also use; the numbering skips 2 because D40's second scenario is not shown. In the team's runs of it, the agent never picked the trap while the real joggers were also in budget, so it never showed the check blocking anything. Scenario 4's first price drop shows the block instead, because there the trap is the only listing under $40. Measuring the trap rate over ten or so runs would also not fit the team's free Groq plan (200K tokens a day, shared with visitors on the day).
 The scripts, seeded dataset, screenshots and video are not delivered yet. Each script
 will seed the exact catalog state it needs so that the scenario can be reproduced.
-Scenario 4 is the headline but runs last, because it changes prices.
+Live run order: scenarios 1, 4, 3. Scenario 1 is the intro and leaves its order held in escrow for scenario 3's delivery check, so it comes first; scenario 4 is the headline and goes second. Scenario 4's price changes touch only the joggers, so they do not affect scenarios 1 or 3.
 
 **The integrated demo will be staged, and say so.** The planned catalog is a real fashion dataset with generated prices, sizes and planted near-miss listings; the money will be Stripe test mode; the shopper will be a seeded demo user. The showcase is intended to demonstrate the mechanism, not real shopper behavior.
 

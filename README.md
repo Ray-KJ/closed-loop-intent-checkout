@@ -23,7 +23,7 @@ planned integrated scenarios below. Integrated screenshots and video are pending
 
 The numbers follow D40 and the demo README; the numbering skips 2. In the team's runs of D40's second scenario, the agent never picked the trap while the real joggers were also in budget, so scenario 4, where the trap is the only listing under $40, shows the block instead.
 
-Scenario 4 is the headline: a request left running unattended is only safe if something checks what it buys. It runs last because it changes prices. A plain search bar would also avoid the trap if the shopper typed "cotton"; the point is the agent you hand the purchase to.
+Scenario 4 is the headline: a request left running unattended is only safe if something checks what it buys. It runs second in the live demo, after scenario 1 and before scenario 3. A plain search bar would also avoid the trap if the shopper typed "cotton"; the point is the agent you hand the purchase to.
 
 **The planned integrated demo is staged, and says so.** It will use a real fashion dataset with generated prices, sizes and planted near-miss listings, and Stripe test-mode money. The current frontend uses synthetic fixtures and local demo funds; it does not establish model accuracy or evidence about real shoppers.
 
