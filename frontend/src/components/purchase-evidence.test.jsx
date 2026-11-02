@@ -130,3 +130,14 @@ test('listing text and unsupported action details never become executable markup
   expect(progress).not.toContain('<script>')
   expect(progress).toContain('It was not executed.')
 })
+
+test('agent reasoning uses dollar labels without changing recorded proposals or rendering markup', () => {
+  const value = event({ proposal: { kind: 'pick', variant_id: 'var_recorded_M', qty: 1, rationale: '<script>untrusted()</script> 3999 cents is within the 4000-cent per-unit cap.' } })
+  const original = structuredClone(value)
+  const html = renderToStaticMarkup(<AgentProgress mandate={{ run_events: [value] }} />)
+  expect(html).toContain('SGD 39.99 is within the SGD 40.00 per-unit cap.')
+  expect(html).not.toContain('3999 cents')
+  expect(html).toContain('&lt;script&gt;')
+  expect(html).not.toContain('<script>')
+  expect(value).toEqual(original)
+})
