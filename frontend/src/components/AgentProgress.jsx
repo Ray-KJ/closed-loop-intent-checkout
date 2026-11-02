@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { isCoreMode } from '../api'
 import { dateTime, money } from '../lib/format'
 import { sellerName } from '../lib/sellers'
-import { rejectionMessage } from '../lib/agentProgress'
+import { reasoningForDisplay, rejectionMessage } from '../lib/agentProgress'
 import { Card } from './ui'
 
 const text = (value) => typeof value === 'string' ? value : JSON.stringify(value ?? '')
@@ -47,7 +47,7 @@ export function AgentProgress({ mandate }) {
       const rejected = event.accepted === false || reasons.length > 0
       const at = event.at && Number.isFinite(new Date(event.at).getTime()) ? dateTime(event.at) : null
       return <li key={`${event.run_id || 'demo'}-${event.step ?? index}`}><span className="timeline-dot" /><div><strong>Step {event.step} · {kind === 'search' ? 'Search catalogue' : kind === 'pick' ? 'Pick a variant' : `Proposed action: ${text(kind)}`}</strong>
-        <p>{text(proposal.rationale)}</p>
+        <p>{reasoningForDisplay(proposal.rationale)}</p>
         {rejected ? <div className="agent-rejections"><p>Proposal not executed</p><ul aria-label="Reasons proposal was rejected">{reasons.length ? reasons.map((reason, position) => <li key={position}>{rejectionMessage(reason, proposal, mandate)}</li>) : <li>Core rejected this proposal; no reason details were provided.</li>}</ul></div> : kind === 'search' ? <SearchResults event={event} sellers={mandate.seller_details} /> : <p className="small muted">{kind === 'pick' ? `${text(proposal.variant_id || item?.variant_id)} · Quantity ${text(proposal.qty ?? item?.qty)}` : 'This action was not executed.'}</p>}
         {at && <time dateTime={event.at}>{at} SGT</time>}
       </div></li>

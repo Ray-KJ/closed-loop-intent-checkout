@@ -1,6 +1,21 @@
 const text = (value) => typeof value === 'string' ? value : JSON.stringify(value ?? '')
 const fields = { q: 'search text', category: 'category', color: 'color', size: 'size', max_price: 'unit price limit' }
 
+// Presentation only: leave stored reasoning and every structured amount untouched.
+// Unlabelled numbers, IDs, fractions and ranges are not inferred as SGD cents.
+export function reasoningForDisplay(value) {
+  return text(value).replace(/(?<![\p{L}\p{N}_.,+−-])(?:SGD\s*)?(\d{1,3}(?:,\d{3})+|\d+)(?:\s*[-‐‑–]\s*|\s+)(?:SGD\s+)?cents?\b/giu, (original, digits, offset, source) => {
+    const prefix = source.slice(0, offset)
+    if (/(?:\b[A-Z]{3}|US\$|\p{Sc})\s*$/u.test(prefix) || /\b(?:usd|eur|gbp|aud|cad|myr)\s*$/i.test(prefix)) return original
+    // Do not convert just the last endpoint of a shared-unit range or alternative.
+    if (/\d[\d,.]*\s*(?:to|and|or|[-–—−/])\s*$/i.test(prefix)) return original
+    const cents = digits.replaceAll(',', '')
+    if (!Number.isSafeInteger(Number(cents))) return original
+    const exact = BigInt(cents)
+    return `SGD ${exact / 100n}.${String(exact % 100n).padStart(2, '0')}`
+  })
+}
+
 function slotLabel(slot, mandate) {
   const index = mandate.slots?.findIndex((item) => item.id === slot) ?? -1
   const entry = index >= 0 ? mandate.slots[index] : null
