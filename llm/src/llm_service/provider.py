@@ -23,6 +23,7 @@ Result = TypeVar("Result", bound=BaseModel)
 logger = logging.getLogger(__name__)
 MAX_RATE_LIMIT_RETRIES = 2
 MIN_RETRY_WINDOW_SECONDS = 1.0
+CONNECT_TIMEOUT_SECONDS = 10.0
 
 
 def retry_after_seconds(value: str | None) -> float | None:
@@ -84,7 +85,10 @@ class GroqClient:
         self._http = httpx.Client(
             base_url="https://api.groq.com/openai/v1/",
             headers={"Authorization": f"Bearer {settings.api_key}"},
-            timeout=httpx.Timeout(settings.timeout_seconds, connect=3),
+            timeout=httpx.Timeout(
+                settings.timeout_seconds,
+                connect=min(CONNECT_TIMEOUT_SECONDS, settings.timeout_seconds),
+            ),
             follow_redirects=False,
             transport=transport,
         )
@@ -134,7 +138,9 @@ class GroqClient:
                             },
                         },
                     },
-                    timeout=httpx.Timeout(network_timeout, connect=min(3, network_timeout)),
+                    timeout=httpx.Timeout(
+                        network_timeout, connect=min(CONNECT_TIMEOUT_SECONDS, network_timeout)
+                    ),
                 )
             except httpx.TimeoutException:
                 raise ProviderUnavailable("timeout") from None
