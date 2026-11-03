@@ -132,6 +132,7 @@ def test_errors_are_sanitized_and_never_retried(status, reason):
     "error,reason",
     [
         (httpx.ReadTimeout, "timeout"),
+        (httpx.ConnectTimeout, "timeout"),
         (httpx.ConnectError, "connection_failed"),
     ],
 )
@@ -156,6 +157,28 @@ def test_missing_key_never_attempts_network():
 
     with pytest.raises(ProviderUnavailable, match="not_configured"):
         ask(handler, GroqSettings())
+
+
+@pytest.mark.parametrize(
+    "operation_timeout,budget,expected_connect",
+    [(12, 45, 10), (8, 45, 8), (12, 5, 5)],
+)
+def test_connect_timeout_allows_slower_networks_but_respects_other_limits(
+    monkeypatch, operation_timeout, budget, expected_connect
+):
+    fake_clock(monkeypatch)
+    settings = GroqSettings(
+        api_key="test-only-secret",
+        timeout_seconds=operation_timeout,
+        call_budget_seconds=budget,
+    )
+
+    def handler(request):
+        assert request.extensions["timeout"]["connect"] == expected_connect
+        assert request.extensions["timeout"]["read"] == min(operation_timeout, budget)
+        return httpx.Response(200, json=envelope())
+
+    assert ask(handler, settings).value.price == 4999
 
 
 @pytest.mark.parametrize("finish", ["length", "tool_calls", None])
@@ -311,7 +334,7 @@ def test_retry_uses_the_remaining_window_instead_of_reserving_a_full_timeout(
             return httpx.Response(429, headers={"Retry-After": str(delay)})
         remaining = SETTINGS.call_budget_seconds - elapsed - delay
         assert request.extensions["timeout"]["read"] == remaining
-        assert request.extensions["timeout"]["connect"] == min(3, remaining)
+        assert request.extensions["timeout"]["connect"] == min(10, remaining)
         clock.now += 0.2
         return httpx.Response(200, json=envelope())
 
