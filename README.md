@@ -12,8 +12,8 @@ Shopping agents buy the wrong thing. Ask for "navy cotton joggers, size M, under
 
 ## See it first
 
-[`demo/`](demo/README.md) provides a runnable local UI walkthrough and tracks the
-planned integrated scenarios below. Integrated screenshots and video are pending.
+[`demo/`](demo/README.md) provides the integrated Core-mode walkthroughs below and
+an optional browser-local fixture walkthrough. Integrated screenshots and video are pending.
 
 | # | Scenario | What it shows |
 |---|---|---|
@@ -25,7 +25,7 @@ The numbers follow D40 and the demo README; the numbering skips 2. In the team's
 
 Scenario 4 is the headline: a request left running unattended is only safe if something checks what it buys. It runs second in the live demo, after scenario 1 and before scenario 3. A plain search bar would also avoid the trap if the shopper typed "cotton"; the point is the agent you hand the purchase to.
 
-**The planned integrated demo is staged, and says so.** It will use a real fashion dataset with generated prices, sizes and planted near-miss listings, and Stripe test-mode money. The current frontend uses synthetic fixtures and local demo funds; it does not establish model accuracy or evidence about real shoppers.
+**The integrated demo is staged, and says so.** Core mode uses a real fashion dataset with generated prices, sizes and planted near-miss listings, live Groq calls and demo funds from Core's ledger. The optional browser-local demo uses synthetic fixtures. Neither mode moves real money or establishes model accuracy or evidence about real shoppers. Stripe top-ups are not integrated.
 
 ---
 
@@ -33,7 +33,7 @@ Scenario 4 is the headline: a request left running unattended is only safe if so
 
 > **The agent proposes; Core decides.** A model can be fooled. The code that moves money takes no instructions from it.
 
-- **The agent cannot act.** It proposes searches and a final pick; Core runs them. The service that reads seller-written text has no database access and no credentials.
+- **The agent cannot act.** It proposes searches and a final pick; Core runs them. The service that reads seller-written text has no database access or Core/wallet credentials.
 - **Nothing is paid before it is checked.** Every constraint gets a verdict with evidence, and the cart that gets paid must be byte-for-byte the cart that was checked.
 - **A wrong purchase can still be undone.** Money sits in escrow until delivery matches the request.
 
@@ -51,10 +51,10 @@ Terms the rest of this file assumes:
 ```mermaid
 flowchart TB
   FE["React app + passkey"]
-  STRIPE["Stripe (external)"]
+  STRIPE["Stripe (future integration)"]
   PROV["LLM provider (external)"]
   subgraph CORE["Core API (one app, one database)"]
-    API["API layer: validation, demo login, progress stream, Stripe webhook"]
+    API["API layer: validation, demo login, progress stream"]
     ORCH["Orchestrator: runs the fixed procedure"]
     INT["Intent store: mandates, passkey challenges, transition log"]
     RULES["Rules: hard constraints, pure function"]
@@ -65,11 +65,11 @@ flowchart TB
     CACHE["Verdict cache"]
     DB[("Postgres")]
   end
-  LLM["LLM service: parse, agent step, judge. No database, no credentials"]
+  LLM["LLM service: parse, agent step, judge. No database or payment credentials"]
   FE --> API
-  FE -->|card details go straight to Stripe| STRIPE
-  API -->|"create PaymentIntent (secret key)"| STRIPE
-  STRIPE -->|webhook| API
+  FE -.->|"future: card details"| STRIPE
+  API -.->|"future: create PaymentIntent"| STRIPE
+  STRIPE -.->|"future: verified webhook"| API
   API --> ORCH
   API --> INT
   API --> FUL
@@ -131,18 +131,34 @@ frontend talks to Core by default (Compose sets `VITE_API_MODE=core`). On `main`
   revoke), agent runs with a progress stream, `/approve-cart` for confirm mode, checkout
   into escrow, the wallet, orders with ship and deliver, and the demo controls (demo funds,
   price changes, reset).
-- LLM service: Groq-backed `/parse`, `/agent/step` and `/judge`. Core calls `/parse` when a
-  request is entered, and `/agent/step` and `/judge` live during each run.
+- LLM service: Groq-backed `/parse`, `/agent/step` and `/judge`. Chat uses Core's
+  `/intents/collect`, which calls `/parse` in collection mode. Core calls
+  `/agent/step` and `/judge` live during each run.
 - Frontend: catalogue, authorizations, agent evidence, wallet and orders, one product per
   purchase.
 
-Not yet wired: Stripe test top-ups. The frontend has the top-up form, but Core has no
-top-up route, so the demo wallet is funded from the ledger's `seed` account
+Not yet wired: Stripe test top-ups. A frontend component exists but is hidden from
+the wallet; Core has no top-up route. The demo wallet is funded from the ledger's `seed` account
 (see the first-run steps below). The browser-local mode (`VITE_API_MODE=demo`) still runs on mock data
 and simulated passkeys.
 
-Known limit: a run's model calls can hit Groq's per-minute token limit, and the run then
-ends `llm_unavailable`. Start the agent again to retry.
+Known limit: model calls can hit Groq's rate limits. The LLM service retries transient
+429s at most twice within its shared budget; an unrecovered agent failure ends the
+run `llm_unavailable`. Start the agent again to retry.
+
+### Frontend and LLM documentation
+
+| Area | Start and check | Design and implemented features |
+|---|---|---|
+| Frontend | [Frontend README](frontend/README.md) | [Pages, purchase flow, UI decisions and Core integration](docs/frontend-design.md) |
+| LLM | [LLM README](llm/README.md) | [Groq integration, parsing, collection, agent proposals and judgement](docs/llm-design.md) |
+
+The frontend includes catalogue filters and photos, chat with an editable purchase
+brief, passkey review/signing, live agent progress and evidence, price-watch states,
+orders and wallet history. The LLM service extracts and collects requirements,
+proposes searches/picks, and judges listing evidence. The design documents explain
+these features and link to their implementation; [demo steps](demo/README.md)
+cover the purchase walkthroughs.
 
 Frontend handoff: [API URL/input/output list](docs/frontend-api-list.md),
 [detailed API requirements](docs/frontend-api-requirements.md),
@@ -294,7 +310,7 @@ These are constraints, not gaps:
 - **Check out on a fail in autonomous mode.** The agent has no way around the gate; it never calls checkout.
 - **Pass a soft constraint without evidence.** A quote that is not in the listing becomes an exception. An LLM error or timeout becomes an exception, never a pass.
 - **Trust a price the agent wrote.** Carts are priced from the database.
-- **Move real money.** Top-ups use Stripe test mode; escrow is our own ledger.
+- **Move real money.** Demo funds and escrow use our own ledger. Stripe top-ups are not integrated.
 - **Check products outside its own catalog.** That is the point of a closed loop. No agent identity checks, no multi-party payment network.
 - **Promise the judge cannot be fooled.** Seller text can mislead a model. Hard constraints are checked in code, escrow refunds a wrong delivery, and listings with injected instructions are part of the evaluation.
 
@@ -310,7 +326,7 @@ TODO after the demo. Three questions, each with its decision rule fixed in advan
 
 ```
 ├── frontend/       React app
-├── core/           FastAPI: intent, rules, catalog, ledger, Stripe
+├── core/           FastAPI: intent, rules, catalog, ledger, orders
 ├── llm/            FastAPI: parse, agent step, judge
 ├── eval/           trap set, eval runner, results
 ├── demo/           scenario scripts, screenshots, video link
@@ -326,12 +342,17 @@ Product catalog built from the H&M Personalized Fashion Recommendations dataset 
 
 ## Team
 
-| Area | Owner |
-|---|---|
-| Frontend, review screens, demo flows | TODO |
-| LLM service, trap generation, eval | TODO |
-| Core API, ledger, Stripe, contracts | TODO |
+| Contributor | Matriculation number | Responsibilities |
+|---|---|---|
+| Huang Kuan-Hsin |  | Frontend design, pages and Core API integration; Groq-backed LLM parsing, requirement collection, agent proposals and judgement |
+| Chang Kai-Jie | To be supplied | Core API, database integration, agent orchestration, hard checks, passkeys, ledger, orders and contracts |
+| Yu Ching-Tang |  | Data generation, video recording and business analysis |
+
+Chang Kai-Jie will supply his matriculation number before final submission. The table records responsibilities;
+evaluation results and demo media are tracked separately below.
 
 ## Status
 
-In development. The design is agreed and recorded in `docs/`; the services are being built. Demo at the NUS School of Computing Term Project Showcase on 11 November; evaluation results follow before the final submission.
+Integrated prototype: Core mode connects the frontend, database and live Groq-backed
+LLM service. The showcase walkthrough is documented in `demo/`. Evaluation results,
+demo media and final team identifiers remain to be added before final submission.

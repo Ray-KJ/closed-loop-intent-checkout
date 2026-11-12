@@ -1,6 +1,6 @@
 # Frontend alignment and integration gaps
 
-Updated against main `a2d296c` and C34/C35 decisions on 2026-10-29.
+Documentation refreshed on 2026-11-12 against main `7ba2e31`.
 [Contracts](../docs/contracts.md) define the shared protocol. The UI handles **one
 product per purchase** using exactly one wire slot. Its existing quantity and total
 budget controls remain. Core mode also preserves and edits the independent per-unit
@@ -21,7 +21,7 @@ There is no flat-schema switch or multi-product editor.
 | Progress | Uses latest_run state/outcome/reason; follows watching requests across completed runs; reconnects with Last-Event-ID and rereads detail | Run worker and SSE routes |
 | Price demo | Searchable catalogue selector starts empty; product, variant, seller and current price identify the explicit target, independently of the latest cart | Demo price route plus run worker |
 | Orders | Displays purchased item snapshots and seller from the order, without reconstructing history from today's catalog | Order list/detail and simulator routes |
-| Wallet | Uses escrow_held and entry kind/order_id; Add demo funds stays available in Core mode with a stable retry key | Wallet/demo-funds routes; Stripe is an additional optional path |
+| Wallet | Uses escrow_held and entry kind/order_id; Add demo funds stays available in Core mode with a stable retry key | Wallet/demo-funds routes; Stripe is not integrated and its control is hidden |
 | Errors | Structured reasons, invalid values and FastAPI validation are readable; failed requests retain their details | Shared refusal format |
 | Images | Product/variant image_url with a labeled missing/broken-image fallback | Dataset image import |
 
@@ -31,9 +31,9 @@ Main includes health, catalog search/detail/sellers/options, passkey begin/finis
 intent create/parse/collect/patch/register/sign/list/detail, run/events, cart approval/revoke,
 wallet/demo-funds, order list/detail/ship/deliver, and the demo price-change route.
 Core also includes the run orchestrator and price-watch execution. The LLM model
-endpoints parse, judge and agent step are implemented, while Core agent HTTP wiring
-is still pending. Collection uses the real Core route; complete purchase demos
-still need integrated verification.
+endpoints parse, judge and agent step are implemented, and Core's production HTTP
+agent adapter is wired in. Collection uses the real Core route. Complete purchase
+verification requires the live stack; offline tests alone do not establish it.
 
 The frontend adapter follows the documented target API; missing routes remain visible
 errors. A successful frontend build or mock test does not establish end-to-end Core,
@@ -50,6 +50,6 @@ Legacy signed payloads are not rewritten. Local fixtures and deterministic verdi
 are demonstrations, not model evaluations or the planned integrated dataset.
 
 Database credentials and exposed ports are handled by the [setup workflow](../docs/setup.md).
-LLM implementation, dataset/trap generation and integrated scenario scripts remain
-separate workstreams. See the [walkthrough](../demo/README.md)
+The LLM service, catalog import and demo trap are implemented. Broader evaluation
+and the standalone scenario scripts/media remain separate work. See the [walkthrough](../demo/README.md)
 and [detailed API requirements](../docs/frontend-api-requirements.md).
