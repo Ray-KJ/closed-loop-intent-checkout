@@ -46,6 +46,24 @@ Terms the rest of this file assumes:
 
 ---
 
+## How it compares
+
+| | What the shopper hands over | Checked before payment | If the wrong item arrives |
+|---|---|---|---|
+| [Amazon Auto Buy](https://www.amazon.com/gp/help/customer/display.html?nodeId=TsaUdPSIWqy1tZhF09) | The timing, on one listing the shopper picked | Only the price: one unit is ordered with the default card and address once it drops to the target, with no confirmation | Cancel within 24 hours, otherwise the usual returns |
+| [Amazon Buy for Me](https://www.aboutamazon.com/news/retail/amazon-shopping-app-buy-for-me-brands) (US beta, announced April 2025) | Checkout on another brand's site, for an item the shopper tapped | The shopper confirms the order details on an Amazon checkout page | Delivery, returns and service are the brand store's |
+| [delta Mandate](https://blog.delta.network/we-gave-an-agent-shopify-cli-28-8-of-its-purchases-were-wrong/) (live preview) | The product choice, to an agent shopping Shopify stores | A tool the agent calls reads the product's attributes from the source and blocks a mismatch | A reimbursement guarantee if a check passes wrongly; not included in the live preview |
+| [Ant International AMP](https://github.com/ant-intl/AMP) (Alipay+ wallets) | Payment to merchants the network does not own | Merchant, amount, remaining budget and expiry; not the product | Found after payment; responsibility is traced through the signature chain, and refunds follow each party's own rules |
+| This project | The product choice, inside one marketplace | Every constraint: hard ones in code, soft ones by a model quoting the listing; only the exact checked cart can be paid | The money is still in escrow, so it is refunded |
+
+Amazon's two features hand off part of the purchase but leave the product choice with the shopper. Payment networks check where the money goes and how much, not what is bought.
+
+The closest design is delta Mandate, which runs the same kind of attribute check before payment, across stores. The differences are where the check sits and what backs it. Here the check is part of checkout itself: the agent can only propose searches and a pick, so it has no path to payment around the check. And a wrong delivery is refunded from money that was never released, instead of reimbursed afterwards. The cost is scope: this works only inside one marketplace's own catalog.
+
+The full comparison with AMP, row by row against its code, is in the [PRD](docs/prd.md).
+
+---
+
 ## How it works
 
 ```mermaid
