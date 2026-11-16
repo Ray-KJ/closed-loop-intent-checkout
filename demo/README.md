@@ -1,15 +1,27 @@
-# Demo walkthrough and planned integration
+# Demo walkthroughs
 
-## Run the current local frontend
+## Integrated app (Core mode, default)
 
-From the repository root, with Docker Desktop running:
+Follow the repository's [first-run steps](../README.md#requirements-and-first-run)
+to configure Groq, migrate the database, import the catalog and seed demo funds.
+After setup, run `make up` and open `http://localhost:5173`. Compose defaults to
+Core mode: database catalog, live LLM calls, browser passkeys and Core ledger demo
+funds. Stripe top-ups are not integrated. Use the [integrated showcase](#integrated-showcase-core-mode)
+walkthroughs below for scenarios 1, 4, 3.
+
+## Browser-local fixture walkthrough (optional)
+
+The following examples use synthetic browser-local data, not Core records.
+Set `VITE_API_MODE=demo` in the root `.env`, then run from the repository root
+with Docker Desktop running:
 
 ```sh
 make up
 make frontend-check
 ```
 
-Open `http://localhost:5173`. For only the frontend, use `make frontend`.
+Open `http://localhost:5173`. With that explicit mode set, `make frontend` also
+starts the frontend and its Compose prerequisites.
 The UI uses browser-local synthetic fixtures, a simulated passkey and demo wallet
 funds; it does not call Core/LLM, Stripe or a real payment provider.
 State persists under `relay.demo.v2`, so balances and stock depend on earlier runs.
@@ -94,18 +106,21 @@ the amount to available wallet funds. Before shipment, **Revoke and refund** is 
 separate path; it records REVOKED. No automatic acceptance countdown is used.
 
 These are manual fixture demonstrations, not live-LLM evaluations or automated
-end-to-end tests. Synthetic listings still lack real photos; the image renderer uses a labeled fallback. See
-[API requirements](../docs/frontend-api-list.md) for the pending server work.
+end-to-end tests. Synthetic listings still lack real photos; the image renderer uses a labeled fallback.
+To return to the integrated app, set `VITE_API_MODE=core` in the root `.env` and
+run `make up`. The [API requirements inventory](../docs/frontend-api-list.md)
+deliberately keeps entries pending; it is not an implementation status report.
 
-## Planned integrated showcase
+## Integrated showcase (Core mode)
 
-The three scenarios below are the planned integrated showcase and end-to-end scripts (D40).
+The three scenarios below describe the integrated showcase walkthroughs (D40).
 Their numbers 1, 3 and 4 are D40's, which the tests and LLM demo checks also use; the numbering skips 2 because D40's second scenario is not shown. In the team's runs of it, the agent never picked the trap while the real joggers were also in budget, so it never showed the check blocking anything. Scenario 4's first price drop shows the block instead, because there the trap is the only listing under $40. Measuring the trap rate over ten or so runs would also not fit the team's free Groq plan (200K tokens a day, shared with visitors on the day).
-The scripts, seeded dataset, screenshots and video are not delivered yet. Each script
-will seed the exact catalog state it needs so that the scenario can be reproduced.
+Core provides catalog import, a planted trap and demo funds. The standalone scenario
+scripts, screenshots and video listed as TODO below are not supplied in this repository;
+follow the manual steps with the catalog and demo setup in place.
 Live run order: scenarios 1, 4, 3. Scenario 1 is the intro and leaves its order held in escrow for scenario 3's delivery check, so it comes first; scenario 4 is the headline and goes second. Scenario 4's price changes touch only the joggers, so they do not affect scenarios 1 or 3.
 
-**The integrated demo will be staged, and say so.** The planned catalog is a real fashion dataset with generated prices, sizes and planted near-miss listings; the money will be Stripe test mode; the shopper will be a seeded demo user. The showcase is intended to demonstrate the mechanism, not real shopper behavior.
+**The integrated demo is staged, and says so.** The catalog is a real fashion dataset with generated prices, sizes and planted near-miss listings; money is demo funds from Core's seed ledger, not Stripe. The shopper is a seeded demo user. The showcase demonstrates the mechanism, not real shopper behavior.
 
 Full video: TODO (link to an unlisted upload; videos are not committed).
 

@@ -81,8 +81,8 @@ The frontend remains one-product UI even though formal Core/LLM types support
 1–3 slots. No mandate statuses, signed fields, permissions or budget semantics
 change here. The per-unit input remains hidden but existing explicit caps survive.
 
-The LLM agent endpoint is implemented separately. Core's ScriptedAgent default
-still needs HTTP wiring and provider-error run mapping; see
+The LLM agent endpoint and Core's production HTTP adapter/provider-error run mapping
+are implemented. ScriptedAgent is a test stand-in; see
 [the agent handoff](llm-agent-integration.md). Broad model accuracy and complete
 D40 purchase/price-watch evaluation remain separate from these boundary checks.
 

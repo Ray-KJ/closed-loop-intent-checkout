@@ -1,8 +1,25 @@
 # Relay frontend
 
-React, Vite and React Router with shared components and plain CSS.
+React, Vite and React Router, with shared components and plain CSS. The frontend
+lets a shopper describe clothes, review and sign a purchase authorization, follow
+the agent, and inspect the resulting order and wallet entries.
 
-Run `make frontend` from the repository root (Docker), or use Node from `.nvmrc`:
+## Start
+
+For the integrated app, follow the repository's [first-run steps](../README.md#requirements-and-first-run)
+for configuration, migrations, catalog and demo funds. With that setup complete:
+
+```sh
+make up
+```
+
+Open http://localhost:5173. **Docker Compose defaults to Core mode**: the UI calls
+Core, which calls the live LLM service. Set a Groq key in `llm/.env` for chat and
+agent runs; see the [LLM README](../llm/README.md). Select a seeded user at `/login`
+and enrol a passkey in Settings before signing. The account switcher is a demo
+identity selector, not a production login system.
+
+For host development, use Node from `.nvmrc`:
 
 ```sh
 cd frontend
@@ -10,181 +27,75 @@ npm ci
 npm run dev
 ```
 
-Run `make frontend-check` for lint, tests and production build.
-It runs them in demo mode; a hand-run `docker compose run frontend npm run test` gets the service's Core mode instead.
+A bare native Vite start defaults to browser-local demo mode. To use Core natively,
+copy `.env.example` to `frontend/.env.local`, set `VITE_API_MODE=core` and
+`VITE_CORE_API_BASE=/api`, configure `CORE_PROXY_TARGET` to a reachable Core, then
+restart Vite. See the [native setup guide](../docs/setup.md) for backend ports.
+Keep the localhost origin for local WebAuthn registration and signing.
 
-## Purchase flow
+## Implemented features
 
-The team chose one product per purchase. The UI keeps one editable brief, quantity
-and total budget. The per-item price input is hidden; explicit per-item limits from chat remain preserved; it does
-not add multi-item slots. Both limits survive parsing, follow-ups and draft edits.
-Choose product/variant → review requirements, allowed colors/stores and expiry date
-→ confirm the brief → sign → start the agent → inspect evidence → checkout/escrow
-→ shipment → matching release or mismatch refund.
+| Area | What the shopper can do |
+|---|---|
+| Catalogue | Search and filter clothes; see photos, variants and sellers; use a product as a starting point |
+| Purchase brief | Chat and edit the same structured requirements; save a partial brief locally |
+| Authorization | Choose quantity, budget, colors, one size or Any, stores, expiry and buying mode; review and sign with a passkey |
+| Agent progress | Follow search/pick steps, expand search results and read rejection reasons |
+| Evidence | Read each requirement's pass, fail or Cannot tell result and available listing quote |
+| Price watch | See waiting/blocked runs and use a clearly marked demo price control |
+| Orders | Inspect purchase snapshots and evidence; simulate shipment, delivery and refunds |
+| Wallet | See available/held funds, readable transaction history and order links; add demo funds |
 
-Allowed colors are alternatives, not simultaneous requirements. Expiry is date only:
-the entire selected Singapore date is included, then permission ends at the next
-midnight. Edits and registration require 1 hour to 30 days remaining. Signing does
-not extend expiry. Lists use the API's expired flag and fetch selected detail
-separately; reads do not rewrite the mandate state.
+The UI supports **one product per purchase**, with an explicit quantity. Colors
+are alternatives; size is one size or explicit Any. A new brief assumes neither
+quantity nor budget. Chat-entered per-unit caps and the total budget are preserved
+separately, even though the per-unit input is hidden. Multiple sizes remain deferred.
 
-## Local demo (default)
+The normal flow is: catalogue or chat → editable brief → review/confirm → passkey
+signature → start agent → evidence → order/escrow → simulated delivery.
+Signing authorizes the agent; a ready chat reply does not itself sign or pay.
 
-Choose an existing user at `/login`, without email/password signup. New predefined
-local identities receive SGD 200 once. Older local identities, orders and ledger
-entries remain accessible. Mock state uses `relay.demo.v2`, with an in-memory
-fallback if storage is blocked. Switching away and back does not reseed a wallet.
+## Core mode and browser-local demo
 
-Passkeys, parsing, judging, stock and ledger transfers are simulated. The fixture
-agent searches each allowed color and picks one variant. Failed or unverifiable
-checks block autonomous checkout. Confirm mode can approve an exception (displayed
-as Cannot tell), but a failed cart cannot be approved. Order snapshots retain the
-checked listing. Delivery with accepted exceptions completes WITH_EXCEPTIONS.
-Requests with no match or an autonomous blocked cart watch for price drops until
-expiry; the authorization page includes a demo price-change control.
+| Mode | Data and behavior |
+|---|---|
+| Core (Compose default) | Core database/catalog, live Groq calls, real browser passkeys and Core ledger demo funds |
+| Demo (native Vite default) | Browser-local synthetic products, simulated parsing/judging/passkeys and wallet; no Core or Groq calls |
 
-GET list/detail are read-only. Attempting an expired transition can persist EXPIRED;
-revoking an already-expired authorization succeeds with EXPIRED. Paid records do not
-expire. Intent/order reads are scoped to the selected user; demo ship/deliver controls
-can be operated by any selected user. Real server enforcement is still required.
+To use browser-local demo in Docker, set `VITE_API_MODE=demo` in the **root** `.env`
+and run `make up`. Return it to `core` and run `make up` to restore integration.
+`frontend/.env.local` cannot override a mode already set by Compose.
 
-## Five sample authorizations
+Core requests send `X-Demo-User`. The frontend calls `/intents/collect` for chat;
+Core supplies catalog options and calls LLM collect mode. Agent HTTP integration
+is implemented. Progress uses fetch-based SSE and resumes with `Last-Event-ID`.
+API failures are shown without switching to mock data. Provider keys stay out of
+the browser. Stripe top-ups are **not integrated** and are hidden from the wallet;
+Core's demo funds and escrow use its ledger, with no real payments.
 
-Settings → Prepare five samples configures the normal local authorization list with
-one revoked, one expired, one failed/refunded, one completed/released and one
-signed request watching for a price drop. Existing terminal
-examples are reused. Older duplicates are archived from the list, with their
-records, orders and ledger retained. Active permissions must be finished or revoked
-first. Preparation is once per user; repeating it does not duplicate records or funds.
-New purchases can subsequently be added normally. These are mock-store records,
-not a separate preview page or backend/LLM results. Demo funding is added only if a
-missing sample purchase needs it. Expired authorizations have no Revoke button.
+In browser-local demo, Settings → **Prepare five samples** adds/reuses revoked,
+expired, failed/refunded, completed/released and price-watch examples. Mock state
+uses `relay.demo.v2`; switching users does not reset it. Core mode uses database
+records and does not automatically create these local samples.
 
-## Core integration mode
+## Check
 
-Copy `.env.example` to `frontend/.env.local` and configure:
-
-```dotenv
-VITE_API_MODE=core
-VITE_CORE_API_BASE=/api
-```
-
-Restart Vite. Configure CORE_PROXY_TARGET and VITE_DEMO_USERS_JSON with the team's
-API address and actual seeded users. Keep `http://localhost:5173` for WebAuthn.
-
-Docker Compose starts the frontend in Core mode: `compose.yaml` sets
-`VITE_API_MODE=core`, `VITE_CORE_API_BASE=/api` and CORE_PROXY_TARGET (its Core
-container). Vite does not let `.env` files override a variable already set in the
-container, so the mounted frontend/.env.local cannot switch Docker back to demo; set
-`VITE_API_MODE=demo` in the root `.env` and run `make up` instead. The other VITE
-settings, such as VITE_DEMO_USERS_JSON, still come from frontend/.env.local.
-
-Core mode calls the real API with X-Demo-User and never falls back to mock data.
-It uses browser WebAuthn registration/signing and fetch-based SSE. Stripe test
-Payment Element needs VITE_STRIPE_PUBLISHABLE_KEY=pk_test_... and a Core-created
-client_secret. Only the verified server webhook credits the wallet.
-
-The wire format always uses exactly one slot. The UI total budget maps to
-max_total, while the per-item cap maps to slot hard.max_price. Either can be null;
-neither is derived from the other. Parsing receives
-current slots and returns the complete replacement. Order pages display bought
-item snapshots, and wallet pages use escrow_held and transaction kinds.
-
-Core mode keeps Add demo funds, with an idempotency key reused on retry. It follows
-latest_run and watching via SSE, resumes with Last-Event-ID after disconnects,
-and never repeats a purchase POST merely because a stream disconnected. Failures
-show structured refusal reasons rather than substituting demo data.
-
-Core currently includes the catalog lists, wallet/order routes, run/events,
-approval/revoke and the run worker, as well as passkeys, mandate routes and demo
-price changes. LLM `/parse`, `/judge` and `/agent/step` are implemented.
-Core collection is available through `/intents/collect`; agent HTTP wiring remains pending. The price control requires an explicit catalogue variant selection
-and never takes its default from the latest cart. See PRD_ALIGNMENT.md for
-the route inventory and the API list for all required endpoints.
-
-## Team handoff
-
-- [API URL/input/output list](../docs/frontend-api-list.md): every entry remains a pending requirement.
-- [Detailed API requirements](../docs/frontend-api-requirements.md).
-- [Current alignment and branch findings](PRD_ALIGNMENT.md).
-- [Required product data and images](../docs/product-data-requirements.md).
-- [Local demo walkthrough](../demo/README.md).
-
-ProductVisual renders product/variant image_url when available. Missing or broken
-photos use a labeled fallback; synthetic fixtures still have no real photos.
-
-## Requirement collection
-
-Blank briefs have no assumed quantity or budget. Color/size choices distinguish
-unanswered from explicitly any. Starting products suggest category/color/size; the
-shopper confirms them and sets quantity and spending limits. Chat updates only the
-active brief summary; rejected requests and the transcript stay in chat. Category
-switches offer keep/reset, and review explains missing decisions. Partial briefs
-and conversations can be saved locally; Core-mode drafts survive page reloads.
-
-The color palette shows all API-provided colors as clickable swatches with named
-removable chips. There is no color search/text input or unanswered-state button. Swatches are illustrative, not verified product RGB values. Any-size is
-explicit; multiple-size lists are still outside the signed contract. Both price
-limits are preserved independently; an explicit unit cap remains visible in the
-purchase/signing summary even though its input is hidden.
-
-The frontend calls Core `POST /intents/collect` with a flat request and reads its
-bare collection result; see [the integration handoff](../docs/frontend-collection-integration.md).
-Core supplies the catalog vocabulary. A 404/405 means chat is unavailable, while
-422 remains validation and 503 remains service failure. No demo fallback or
-browser-to-LLM connection is used. Demo mode is explicitly labelled simulated.
-
-Size buttons select one size. C35 is deferred: "S or M" asks the shopper to pick
-one, and old saved multi-size drafts keep their other requirements while asking
-for size re-selection. Neither Any nor one of the old sizes is silently chosen.
-
-## Optional isolated live chat preview
-
-An optional local adapter can connect the real UI to the real LLM without editing
-Core's production routes. It reads authenticated current options from Core, then
-calls LLM `/parse` in collect mode. It has no DB/provider credentials, no host port,
-and no purchase routes. The browser still has no provider key or direct LLM URL.
+From the repository root:
 
 ```sh
-docker compose -f compose.yaml -f compose.collection-preview.yaml up -d --build --wait collection-preview frontend
+make frontend-check
 ```
 
-Open http://localhost:5173/agent and choose an existing demo user if needed. The
-page must say **Live LLM test**. Start a new brief, then try:
+This runs lint, offline tests and a production build in demo mode. Tests cover
+Core request serialization and errors, brief choices, signing helpers, progress,
+evidence and simulated lifecycle behavior. They do not make Groq calls or prove
+browser passkey/device behavior or end-to-end model accuracy.
 
-1. `I want light colors, with a total budget of SGD 50.`
-2. `One dress, size M.`
-3. `It should be cotton and machine washable.`
+## Design and integration details
 
-The first message saves the light selection and budget, asking for category,
-size and quantity. The next completes those decisions. Optional text conditions
-remain editable; this chat preview does not run `/judge` or checkout. Current DB options have Black, Dark
-Blue and White, so only White is proposed for light colors. No 42-color catalog
-is fabricated. The full vocabulary becomes available after real catalog import.
-
-This uses Groq quota; failures/rate limits are shown, never replaced by simulated
-responses. Purchasing/signing and other Core mutations are disabled in this mode.
-Saved preview briefs use separate local storage from normal Core/demo drafts.
-It is a development testing aid; normal Core mode uses the real collect route.
-
-To restore normal Core mode and stop the adapter, without deleting any volumes:
-
-```sh
-docker compose up -d --force-recreate frontend
-docker compose -f compose.yaml -f compose.collection-preview.yaml stop collection-preview
-```
-
-Offline adapter checks (no model calls):
-
-```sh
-docker compose run --rm --no-deps -v "$PWD/scripts:/preview" llm uv run --frozen pytest /preview/test_collection_preview.py
-```
-
-## Contract alignment
-
-[C34](../core/contract-proposals.md) accepts the separate collect DTO and public
-route; catalog options are supplied only to collection. Detailed dialogue rules
-remain partly draft and reviewed-draft creation is deferred. C35 multi-size
-support is deferred, so frontend and LLM collect do not send size_allowlist.
-Formal contracts were not edited by this compatibility fix. All colors remain
-available as API-provided swatches, and explicit per-unit caps remain preserved.
+- [Frontend design](../docs/frontend-design.md): pages, visual decisions, shared components and optional live chat preview.
+- [Collection integration](../docs/frontend-collection-integration.md): chat DTOs, store choices, readiness and creation.
+- [Shared contract](../docs/contracts.md): authoritative API and lifecycle rules.
+- [API URL/input/output list](../docs/frontend-api-list.md): requirements inventory, not an implementation tracker; entries deliberately remain pending.
+- [Alignment notes](PRD_ALIGNMENT.md) and [detailed API requirements](../docs/frontend-api-requirements.md).
+- [Demo walkthrough](../demo/README.md) and [required product data/images](../docs/product-data-requirements.md).
