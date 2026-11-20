@@ -13,7 +13,8 @@ Shopping agents buy the wrong thing. Ask for "navy cotton joggers, size M, under
 ## See it first
 
 [`demo/`](demo/README.md) provides the integrated Core-mode walkthroughs below and
-an optional browser-local fixture walkthrough. Integrated screenshots and video are pending.
+an optional browser-local fixture walkthrough. A recorded walkthrough is on
+[YouTube](https://youtu.be/fQAj6lxn_cU), and the STePS poster is [here](https://i.imgur.com/o9Qk6UX.png).
 
 | # | Scenario | What it shows |
 |---|---|---|
@@ -346,8 +347,7 @@ TODO after the demo. Three questions, each with its decision rule fixed in advan
 ├── frontend/       React app
 ├── core/           FastAPI: intent, rules, catalog, ledger, orders
 ├── llm/            FastAPI: parse, agent step, judge
-├── eval/           trap set, eval runner, results
-├── demo/           scenario scripts, screenshots, video link
+├── demo/           scenario walkthroughs, video and poster links
 ├── data/scripts/   dataset download + import
 ├── db/init/        Fresh-database extension initialization
 ├── scripts/        Read-only live environment check
@@ -363,14 +363,12 @@ Product catalog built from the H&M Personalized Fashion Recommendations dataset 
 | Contributor | Matriculation number | Responsibilities |
 |---|---|---|
 | Huang Kuan-Hsin |  | Frontend design, pages and Core API integration; Groq-backed LLM parsing, requirement collection, agent proposals and judgement |
-| Chang Kai-Jie | To be supplied | Core API, database integration, agent orchestration, hard checks, passkeys, ledger, orders and contracts |
+| Chang Kai-Jie |  | Core API, database integration, agent orchestration, hard checks, passkeys, ledger, orders and contracts |
 | Yu Ching-Tang |  | Data generation, video recording and business analysis |
-
-Chang Kai-Jie will supply his matriculation number before final submission. The table records responsibilities;
-evaluation results and demo media are tracked separately below.
 
 ## Status
 
 Integrated prototype: Core mode connects the frontend, database and live Groq-backed
-LLM service. The showcase walkthrough is documented in `demo/`. Evaluation results,
-demo media and final team identifiers remain to be added before final submission.
+LLM service. The showcase walkthrough is documented in `demo/`, with the
+[demo video](https://youtu.be/fQAj6lxn_cU) and [poster](https://i.imgur.com/o9Qk6UX.png).
+Evaluation results remain to be added.

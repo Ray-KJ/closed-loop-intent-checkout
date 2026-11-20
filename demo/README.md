@@ -124,14 +124,13 @@ deliberately keeps entries pending; it is not an implementation status report.
 
 The three scenarios below describe the integrated showcase walkthroughs (D40).
 Their numbers 1, 3 and 4 are D40's, which the tests and LLM demo checks also use; the numbering skips 2 because D40's second scenario is not shown. In the team's runs of it, the agent never picked the trap while the real joggers were also in budget, so it never showed the check blocking anything. Scenario 4's first price drop shows the block instead, because there the trap is the only listing under $40. Measuring the trap rate over ten or so runs would also not fit the team's free Groq plan (200K tokens a day, shared with visitors on the day).
-Core provides catalog import, a planted trap and demo funds. The standalone scenario
-scripts, screenshots and video listed as TODO below are not supplied in this repository;
-follow the manual steps with the catalog and demo setup in place.
+Core provides catalog import, a planted trap and demo funds. There are no standalone
+scenario scripts; follow the manual steps with the catalog and demo setup in place.
 Live run order: scenarios 1, 4, 3. Scenario 1 is the intro and leaves its order held in escrow for scenario 3's delivery check, so it comes first; scenario 4 is the headline and goes second. Scenario 4's price changes touch only the joggers, so they do not affect scenarios 1 or 3.
 
 **The integrated demo is staged, and says so.** The catalog is a real fashion dataset with generated prices, sizes and planted near-miss listings; money is demo funds from Core's seed ledger, not Stripe. The shopper is a seeded demo user. The showcase demonstrates the mechanism, not real shopper behavior.
 
-Full video: TODO (link to an unlisted upload; videos are not committed).
+Full video: [YouTube](https://youtu.be/fQAj6lxn_cU) (videos are not committed).
 
 **Shared seed data.**
 - The real joggers: `prd_0525500`, Dark Blue, size M, seller `sel_03`, $49.99. Its H&M text starts "Relaxed-fit joggers in stretch cotton twill", so it passes "relaxed fit" and "cotton". Import its name as "Mike jogger": some of its H&M rows, including the first one (`0525500001`) and a Dark Blue one (`0525500035`), are named "Mike Slim Jogger", and the judge reads the name, so it could fail the real item on "relaxed fit".
@@ -147,10 +146,6 @@ Full video: TODO (link to an unlisted upload; videos are not committed).
 
 The agent buys the tee; every constraint passes, "cotton" with the quote "premium cotton jersey". The order ends with the money held in escrow, and stays there: scenario 3 uses this order for its delivery check.
 
-TODO: 2–3 screenshots (mandate review, agent progress, order in escrow) and the verdict JSON the run produced.
-
-Run: TODO `python demo/scenario_1_plain_buy.py`
-
 ### 3. The shopper decides (confirm)
 
 **Request:** "black cotton T-shirt, size M, under $15, machine washable" · **Mode:** confirm · **Store:** `sel_01` (Everyday Apparel), as scenario 1
@@ -163,10 +158,6 @@ The listing says nothing about washing. The review screen shows size, price and 
 2. In the order page's **Fulfilment simulator** card (marked "DEMO ONLY"), choose **Mark shipped**, then **Delivery mismatch · Refund**.
 
 The order ends `FAILED` and its escrow is refunded to the wallet (contracts section 4, FULFILLING → FAILED). It is a simulated delivery check, not a real one: `matches` is a boolean the client sends (`POST /orders/{id}/deliver`), and nothing compares the delivery against the mandate.
-
-TODO: the review screen (itemised version), the completed order, and the refunded order.
-
-Run: TODO `python demo/scenario_3_shopper_decides.py`
 
 ### 4. Buying while you're away (autonomous)
 
@@ -181,10 +172,8 @@ If the agent leaves the trap alone at step 1, that run ends with no match (`no_m
 
 Needs C22 (in the contract) and C23 in the price-trigger build. If that build is not working by Nov 7, this scenario drops the trap: the real joggers drop and are bought.
 
-TODO: the waiting state, the blocked price-drop run, and the order.
-
-Run: TODO `python demo/scenario_4_price_watch.py`
-
 ## Poster
 
-TODO after 11 November: the STePS poster as a PDF.
+![STePS poster](https://i.imgur.com/o9Qk6UX.png)
+
+[Open the poster in full size](https://i.imgur.com/o9Qk6UX.png).
