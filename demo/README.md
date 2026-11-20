@@ -1,4 +1,4 @@
-# Recorded course demo
+# Recorded project demo video
 
 [Watch the Relay IT5007 group project demo on YouTube](https://youtu.be/fQAj6lxn_cU)
 
