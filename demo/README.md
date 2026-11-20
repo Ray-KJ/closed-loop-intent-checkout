@@ -8,6 +8,8 @@ The video demonstrates three scenarios:
 2. **Price watching:** let Relay watch for a price within budget and buy when the requirements and prior authorization allow it.
 3. **Unsuitable purchase blocked:** a cheaper item fails the cotton requirement because it contains polyester; Relay shows the failed check and supporting evidence.
 
+The video's numbering is its own. In the walkthroughs below, its first scenario is scenario 1, and its second and third are the two price drops of scenario 4. Scenario 3 (confirm mode) is not in the video.
+
 # Demo walkthroughs
 ## Integrated app (Core mode, default)
 
@@ -170,7 +172,7 @@ Start: real joggers $49.99, trap $44.99, so the first run finds nothing and the 
 
 If the agent leaves the trap alone at step 1, that run ends with no match (`no_match`), the request keeps waiting, step 2 still buys the real joggers, and the trap is then not shown being blocked.
 
-Needs C22 (in the contract) and C23 in the price-trigger build. If that build is not working by Nov 7, this scenario drops the trap: the real joggers drop and are bought.
+Needs C22 (in the contract) and C23 in the price-trigger build.
 
 ## Poster
 
