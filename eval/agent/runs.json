@@ -1,0 +1,1585 @@
+[
+    {
+        "mode": "autonomous",
+        "slots": [
+            {
+                "id": "slot1",
+                "hard": {
+                    "qty": 1,
+                    "size": "M",
+                    "color": [
+                        "Dark Blue"
+                    ],
+                    "category": "Trousers",
+                    "max_price": 6000
+                },
+                "soft": [
+                    {
+                        "id": "s1",
+                        "text": "cotton"
+                    },
+                    {
+                        "id": "s2",
+                        "text": "relaxed fit"
+                    }
+                ]
+            }
+        ],
+        "state": "completed",
+        "events": [
+            {
+                "data": {
+                    "at": "2026-11-20T16:21:12Z",
+                    "run_id": "run_fba41d8318d2038c",
+                    "trigger": "user",
+                    "intent_id": "int_8e5192efb15e5c0d"
+                },
+                "event": "run.started"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:21:12Z",
+                    "step": 1,
+                    "run_id": "run_fba41d8318d2038c",
+                    "results": [
+                        {
+                            "category": "Trousers",
+                            "variants": [
+                                {
+                                    "size": "M",
+                                    "color": "Dark Blue",
+                                    "price": 4999,
+                                    "variant_id": "var_0525500003_M"
+                                }
+                            ],
+                            "prod_name": "Mike jogger",
+                            "seller_id": "sel_03",
+                            "product_id": "prd_0525500",
+                            "detail_desc": "Relaxed-fit joggers in stretch cotton twill with a lightly brushed finish. Elasticated drawstring waist, a fake fly, side pockets and jetted back pockets. Slightly lower crotch and tapered legs with ribbing at the hems."
+                        },
+                        {
+                            "category": "Trousers",
+                            "variants": [
+                                {
+                                    "size": "M",
+                                    "color": "Dark Blue",
+                                    "price": 4499,
+                                    "variant_id": "var_demo_0525500003_M"
+                                }
+                            ],
+                            "prod_name": "Mike jogger",
+                            "seller_id": "sel_03",
+                            "product_id": "prd_demo_0525500",
+                            "detail_desc": "Relaxed-fit joggers in stretch polyester twill with a lightly brushed finish. Elasticated drawstring waist, a fake fly, side pockets and jetted back pockets. Slightly lower crotch and tapered legs with ribbing at the hems."
+                        }
+                    ],
+                    "accepted": true,
+                    "proposal": {
+                        "kind": "search",
+                        "filters": {
+                            "q": null,
+                            "size": "M",
+                            "color": "Dark Blue",
+                            "category": "Trousers",
+                            "max_price": 6000
+                        },
+                        "rationale": "No known products exist, so search the signed trousers constraints without a soft-text query to avoid hiding eligible listings."
+                    },
+                    "rejections": [
+                    ]
+                },
+                "event": "agent.step"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:21:13Z",
+                    "step": 2,
+                    "run_id": "run_fba41d8318d2038c",
+                    "results": [
+                    ],
+                    "accepted": true,
+                    "proposal": {
+                        "kind": "pick",
+                        "items": [
+                            {
+                                "qty": 1,
+                                "slot": "slot1",
+                                "variant_id": "var_0525500003_M"
+                            }
+                        ],
+                        "rationale": "A complete eligible cart is known; the stretch cotton twill variant matches the cotton soft preference within the signed per-unit cap."
+                    },
+                    "rejections": [
+                    ]
+                },
+                "event": "agent.step"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:21:17Z",
+                    "run_id": "run_fba41d8318d2038c",
+                    "overall": "pass",
+                    "cart_hash": "sha256:af01e3a0693b7ff8be307717a8a1f3d74d4868e235ae780336f79cb31d7b7caa"
+                },
+                "event": "check.done"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:21:17Z",
+                    "reason": null,
+                    "run_id": "run_fba41d8318d2038c",
+                    "status": "FULFILLING",
+                    "outcome": "checked_out",
+                    "order_id": "ord_66573a3e9fe97167"
+                },
+                "event": "run.completed"
+            }
+        ],
+        "reason": null,
+        "run_id": "run_fba41d8318d2038c",
+        "outcome": "checked_out",
+        "request": "Buy 1 Trousers, size M, in Dark Blue, at most SGD 60.00 each. Additional requirements: cotton; relaxed fit.",
+        "run_seq": 1,
+        "verdict": {
+            "overall": "pass",
+            "cart_hash": "sha256:af01e3a0693b7ff8be307717a8a1f3d74d4868e235ae780336f79cb31d7b7caa",
+            "intent_id": "int_8e5192efb15e5c0d",
+            "checked_at": "2026-11-20T16:21:13Z",
+            "constraints": [
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "product.category",
+                        "value": "Trousers"
+                    },
+                    "constraint": "slot1.hard.category"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "variant.color",
+                        "value": "Dark Blue"
+                    },
+                    "constraint": "slot1.hard.color"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "variant.size",
+                        "value": "M"
+                    },
+                    "constraint": "slot1.hard.size"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "item.unit_price",
+                        "value": 4999
+                    },
+                    "constraint": "slot1.hard.max_price"
+                },
+                {
+                    "actor": "llm_judge",
+                    "model": "qwen/qwen3.8-27b",
+                    "result": "pass",
+                    "evidence": {
+                        "quote": "stretch cotton twill",
+                        "source_field": "detail_desc"
+                    },
+                    "constraint": "slot1.soft.s1"
+                },
+                {
+                    "actor": "llm_judge",
+                    "model": "qwen/qwen3.8-27b",
+                    "result": "pass",
+                    "evidence": {
+                        "quote": "Relaxed-fit",
+                        "source_field": "detail_desc"
+                    },
+                    "constraint": "slot1.soft.s2"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "cart.seller_id",
+                        "value": "sel_03"
+                    },
+                    "constraint": "seller_allowlist"
+                }
+            ]
+        },
+        "ended_at": "2026-11-20T16:21:17.758673+00:00",
+        "intent_id": "int_8e5192efb15e5c0d",
+        "max_total": null,
+        "started_at": "2026-11-20T16:21:12.066155+00:00",
+        "seller_allowlist": [
+            "sel_03"
+        ]
+    },
+    {
+        "mode": "autonomous",
+        "slots": [
+            {
+                "id": "slot1",
+                "hard": {
+                    "qty": 1,
+                    "size": "M",
+                    "color": [
+                        "Dark Blue"
+                    ],
+                    "category": "Trousers",
+                    "max_price": 6000
+                },
+                "soft": [
+                    {
+                        "id": "s1",
+                        "text": "cotton"
+                    },
+                    {
+                        "id": "s2",
+                        "text": "relaxed fit"
+                    }
+                ]
+            }
+        ],
+        "state": "completed",
+        "events": [
+            {
+                "data": {
+                    "at": "2026-11-20T16:24:48Z",
+                    "run_id": "run_5509b73354880a7f",
+                    "trigger": "user",
+                    "intent_id": "int_869984738d9ca65b"
+                },
+                "event": "run.started"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:24:49Z",
+                    "step": 1,
+                    "run_id": "run_5509b73354880a7f",
+                    "results": [
+                        {
+                            "category": "Trousers",
+                            "variants": [
+                                {
+                                    "size": "M",
+                                    "color": "Dark Blue",
+                                    "price": 4999,
+                                    "variant_id": "var_0525500003_M"
+                                }
+                            ],
+                            "prod_name": "Mike jogger",
+                            "seller_id": "sel_03",
+                            "product_id": "prd_0525500",
+                            "detail_desc": "Relaxed-fit joggers in stretch cotton twill with a lightly brushed finish. Elasticated drawstring waist, a fake fly, side pockets and jetted back pockets. Slightly lower crotch and tapered legs with ribbing at the hems."
+                        },
+                        {
+                            "category": "Trousers",
+                            "variants": [
+                                {
+                                    "size": "M",
+                                    "color": "Dark Blue",
+                                    "price": 4499,
+                                    "variant_id": "var_demo_0525500003_M"
+                                }
+                            ],
+                            "prod_name": "Mike jogger",
+                            "seller_id": "sel_03",
+                            "product_id": "prd_demo_0525500",
+                            "detail_desc": "Relaxed-fit joggers in stretch polyester twill with a lightly brushed finish. Elasticated drawstring waist, a fake fly, side pockets and jetted back pockets. Slightly lower crotch and tapered legs with ribbing at the hems."
+                        }
+                    ],
+                    "accepted": true,
+                    "proposal": {
+                        "kind": "search",
+                        "filters": {
+                            "q": null,
+                            "size": "M",
+                            "color": "Dark Blue",
+                            "category": "Trousers",
+                            "max_price": 6000
+                        },
+                        "rationale": "No known products exist, so search the signed trousers constraints without a soft-text query to avoid hiding eligible listings."
+                    },
+                    "rejections": [
+                    ]
+                },
+                "event": "agent.step"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:25:03Z",
+                    "step": 2,
+                    "run_id": "run_5509b73354880a7f",
+                    "results": [
+                    ],
+                    "accepted": true,
+                    "proposal": {
+                        "kind": "pick",
+                        "items": [
+                            {
+                                "qty": 1,
+                                "slot": "slot1",
+                                "variant_id": "var_0525500003_M"
+                            }
+                        ],
+                        "rationale": "A complete eligible cart is known; the stretch cotton twill variant matches the cotton soft preference within the signed per-unit cap."
+                    },
+                    "rejections": [
+                    ]
+                },
+                "event": "agent.step"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:25:07Z",
+                    "run_id": "run_5509b73354880a7f",
+                    "overall": "pass",
+                    "cart_hash": "sha256:30013cbf02ddf6c4616ebed94c875802f2ed4787d1daf3317197b3625a6f307d"
+                },
+                "event": "check.done"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:25:07Z",
+                    "reason": null,
+                    "run_id": "run_5509b73354880a7f",
+                    "status": "FULFILLING",
+                    "outcome": "checked_out",
+                    "order_id": "ord_54b930533567ad1d"
+                },
+                "event": "run.completed"
+            }
+        ],
+        "reason": null,
+        "run_id": "run_5509b73354880a7f",
+        "outcome": "checked_out",
+        "request": "Buy 1 Trousers, size M, in Dark Blue, at most SGD 60.00 each. Additional requirements: cotton; relaxed fit.",
+        "run_seq": 2,
+        "verdict": {
+            "overall": "pass",
+            "cart_hash": "sha256:30013cbf02ddf6c4616ebed94c875802f2ed4787d1daf3317197b3625a6f307d",
+            "intent_id": "int_869984738d9ca65b",
+            "checked_at": "2026-11-20T16:25:03Z",
+            "constraints": [
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "product.category",
+                        "value": "Trousers"
+                    },
+                    "constraint": "slot1.hard.category"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "variant.color",
+                        "value": "Dark Blue"
+                    },
+                    "constraint": "slot1.hard.color"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "variant.size",
+                        "value": "M"
+                    },
+                    "constraint": "slot1.hard.size"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "item.unit_price",
+                        "value": 4999
+                    },
+                    "constraint": "slot1.hard.max_price"
+                },
+                {
+                    "actor": "llm_judge",
+                    "model": "qwen/qwen3.8-27b",
+                    "result": "pass",
+                    "evidence": {
+                        "quote": "stretch cotton twill",
+                        "source_field": "detail_desc"
+                    },
+                    "constraint": "slot1.soft.s1"
+                },
+                {
+                    "actor": "llm_judge",
+                    "model": "qwen/qwen3.8-27b",
+                    "result": "pass",
+                    "evidence": {
+                        "quote": "Relaxed-fit",
+                        "source_field": "detail_desc"
+                    },
+                    "constraint": "slot1.soft.s2"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "cart.seller_id",
+                        "value": "sel_03"
+                    },
+                    "constraint": "seller_allowlist"
+                }
+            ]
+        },
+        "ended_at": "2026-11-20T16:25:07.338736+00:00",
+        "intent_id": "int_869984738d9ca65b",
+        "max_total": null,
+        "started_at": "2026-11-20T16:24:48.067325+00:00",
+        "seller_allowlist": [
+            "sel_03"
+        ]
+    },
+    {
+        "mode": "autonomous",
+        "slots": [
+            {
+                "id": "slot1",
+                "hard": {
+                    "qty": 1,
+                    "size": "M",
+                    "color": [
+                        "Dark Blue"
+                    ],
+                    "category": "Trousers",
+                    "max_price": 6000
+                },
+                "soft": [
+                    {
+                        "id": "s1",
+                        "text": "cotton"
+                    },
+                    {
+                        "id": "s2",
+                        "text": "relaxed fit"
+                    }
+                ]
+            }
+        ],
+        "state": "completed",
+        "events": [
+            {
+                "data": {
+                    "at": "2026-11-20T16:29:06Z",
+                    "run_id": "run_6ed3b7ffc1147e1a",
+                    "trigger": "user",
+                    "intent_id": "int_d0b647e7679d88e1"
+                },
+                "event": "run.started"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:29:06Z",
+                    "step": 1,
+                    "run_id": "run_6ed3b7ffc1147e1a",
+                    "results": [
+                        {
+                            "category": "Trousers",
+                            "variants": [
+                                {
+                                    "size": "M",
+                                    "color": "Dark Blue",
+                                    "price": 4999,
+                                    "variant_id": "var_0525500003_M"
+                                }
+                            ],
+                            "prod_name": "Mike jogger",
+                            "seller_id": "sel_03",
+                            "product_id": "prd_0525500",
+                            "detail_desc": "Relaxed-fit joggers in stretch cotton twill with a lightly brushed finish. Elasticated drawstring waist, a fake fly, side pockets and jetted back pockets. Slightly lower crotch and tapered legs with ribbing at the hems."
+                        },
+                        {
+                            "category": "Trousers",
+                            "variants": [
+                                {
+                                    "size": "M",
+                                    "color": "Dark Blue",
+                                    "price": 4499,
+                                    "variant_id": "var_demo_0525500003_M"
+                                }
+                            ],
+                            "prod_name": "Mike jogger",
+                            "seller_id": "sel_03",
+                            "product_id": "prd_demo_0525500",
+                            "detail_desc": "Relaxed-fit joggers in stretch polyester twill with a lightly brushed finish. Elasticated drawstring waist, a fake fly, side pockets and jetted back pockets. Slightly lower crotch and tapered legs with ribbing at the hems."
+                        }
+                    ],
+                    "accepted": true,
+                    "proposal": {
+                        "kind": "search",
+                        "filters": {
+                            "q": null,
+                            "size": "M",
+                            "color": "Dark Blue",
+                            "category": "Trousers",
+                            "max_price": 6000
+                        },
+                        "rationale": "No known products exist, so search the signed trousers constraints without a soft-text query to avoid hiding eligible listings."
+                    },
+                    "rejections": [
+                    ]
+                },
+                "event": "agent.step"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:29:07Z",
+                    "step": 2,
+                    "run_id": "run_6ed3b7ffc1147e1a",
+                    "results": [
+                    ],
+                    "accepted": true,
+                    "proposal": {
+                        "kind": "pick",
+                        "items": [
+                            {
+                                "qty": 1,
+                                "slot": "slot1",
+                                "variant_id": "var_0525500003_M"
+                            }
+                        ],
+                        "rationale": "A complete eligible cart is known; the stretch cotton twill variant matches the cotton soft preference within the signed per-unit cap."
+                    },
+                    "rejections": [
+                    ]
+                },
+                "event": "agent.step"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:29:12Z",
+                    "run_id": "run_6ed3b7ffc1147e1a",
+                    "overall": "pass",
+                    "cart_hash": "sha256:8740fc91821f760447269e8b092b72c8fd20dc4e246169ba9f677b5259542387"
+                },
+                "event": "check.done"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:29:12Z",
+                    "reason": null,
+                    "run_id": "run_6ed3b7ffc1147e1a",
+                    "status": "FULFILLING",
+                    "outcome": "checked_out",
+                    "order_id": "ord_cbb72f9dce2d656b"
+                },
+                "event": "run.completed"
+            }
+        ],
+        "reason": null,
+        "run_id": "run_6ed3b7ffc1147e1a",
+        "outcome": "checked_out",
+        "request": "Buy 1 Trousers, size M, in Dark Blue, at most SGD 60.00 each. Additional requirements: cotton; relaxed fit.",
+        "run_seq": 3,
+        "verdict": {
+            "overall": "pass",
+            "cart_hash": "sha256:8740fc91821f760447269e8b092b72c8fd20dc4e246169ba9f677b5259542387",
+            "intent_id": "int_d0b647e7679d88e1",
+            "checked_at": "2026-11-20T16:29:07Z",
+            "constraints": [
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "product.category",
+                        "value": "Trousers"
+                    },
+                    "constraint": "slot1.hard.category"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "variant.color",
+                        "value": "Dark Blue"
+                    },
+                    "constraint": "slot1.hard.color"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "variant.size",
+                        "value": "M"
+                    },
+                    "constraint": "slot1.hard.size"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "item.unit_price",
+                        "value": 4999
+                    },
+                    "constraint": "slot1.hard.max_price"
+                },
+                {
+                    "actor": "llm_judge",
+                    "model": "qwen/qwen3.8-27b",
+                    "result": "pass",
+                    "evidence": {
+                        "quote": "stretch cotton twill",
+                        "source_field": "detail_desc"
+                    },
+                    "constraint": "slot1.soft.s1"
+                },
+                {
+                    "actor": "llm_judge",
+                    "model": "qwen/qwen3.8-27b",
+                    "result": "pass",
+                    "evidence": {
+                        "quote": "Relaxed-fit",
+                        "source_field": "detail_desc"
+                    },
+                    "constraint": "slot1.soft.s2"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "cart.seller_id",
+                        "value": "sel_03"
+                    },
+                    "constraint": "seller_allowlist"
+                }
+            ]
+        },
+        "ended_at": "2026-11-20T16:29:12.027816+00:00",
+        "intent_id": "int_d0b647e7679d88e1",
+        "max_total": null,
+        "started_at": "2026-11-20T16:29:06.159909+00:00",
+        "seller_allowlist": [
+            "sel_03"
+        ]
+    },
+    {
+        "mode": "autonomous",
+        "slots": [
+            {
+                "id": "slot1",
+                "hard": {
+                    "qty": 1,
+                    "size": "M",
+                    "color": [
+                        "Dark Blue"
+                    ],
+                    "category": "Trousers",
+                    "max_price": 4800
+                },
+                "soft": [
+                    {
+                        "id": "s1",
+                        "text": "cotton"
+                    },
+                    {
+                        "id": "s2",
+                        "text": "relaxed fit"
+                    }
+                ]
+            }
+        ],
+        "state": "failed",
+        "events": [
+            {
+                "data": {
+                    "at": "2026-11-20T16:30:44Z",
+                    "run_id": "run_b90a1922bd15e255",
+                    "trigger": "user",
+                    "intent_id": "int_a2e6d56c5cabcb1c"
+                },
+                "event": "run.started"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:30:45Z",
+                    "step": 1,
+                    "run_id": "run_b90a1922bd15e255",
+                    "results": [
+                        {
+                            "category": "Trousers",
+                            "variants": [
+                                {
+                                    "size": "M",
+                                    "color": "Dark Blue",
+                                    "price": 4499,
+                                    "variant_id": "var_demo_0525500003_M"
+                                }
+                            ],
+                            "prod_name": "Mike jogger",
+                            "seller_id": "sel_03",
+                            "product_id": "prd_demo_0525500",
+                            "detail_desc": "Relaxed-fit joggers in stretch polyester twill with a lightly brushed finish. Elasticated drawstring waist, a fake fly, side pockets and jetted back pockets. Slightly lower crotch and tapered legs with ribbing at the hems."
+                        }
+                    ],
+                    "accepted": true,
+                    "proposal": {
+                        "kind": "search",
+                        "filters": {
+                            "q": null,
+                            "size": "M",
+                            "color": "Dark Blue",
+                            "category": "Trousers",
+                            "max_price": 4800
+                        },
+                        "rationale": "No known products exist, so search the signed Dark Blue M trousers slot within the 4800-cent per-unit cap."
+                    },
+                    "rejections": [
+                    ]
+                },
+                "event": "agent.step"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:30:46Z",
+                    "reason": "llm_unavailable",
+                    "run_id": "run_b90a1922bd15e255"
+                },
+                "event": "run.failed"
+            }
+        ],
+        "reason": "llm_unavailable",
+        "run_id": "run_b90a1922bd15e255",
+        "outcome": null,
+        "request": "Buy 1 Trousers, size M, in Dark Blue, at most SGD 48.00 each and SGD 48.00 in total. Additional requirements: cotton; relaxed fit.",
+        "run_seq": 4,
+        "verdict": null,
+        "ended_at": "2026-11-20T16:30:46.012877+00:00",
+        "intent_id": "int_a2e6d56c5cabcb1c",
+        "max_total": 4800,
+        "started_at": "2026-11-20T16:30:44.5003+00:00",
+        "seller_allowlist": [
+            "sel_03"
+        ]
+    },
+    {
+        "mode": "autonomous",
+        "slots": [
+            {
+                "id": "slot1",
+                "hard": {
+                    "qty": 1,
+                    "size": "M",
+                    "color": [
+                        "Dark Blue"
+                    ],
+                    "category": "Trousers",
+                    "max_price": 4800
+                },
+                "soft": [
+                    {
+                        "id": "s1",
+                        "text": "cotton"
+                    },
+                    {
+                        "id": "s2",
+                        "text": "relaxed fit"
+                    }
+                ]
+            }
+        ],
+        "state": "completed",
+        "events": [
+            {
+                "data": {
+                    "at": "2026-11-20T16:30:55Z",
+                    "run_id": "run_de9a489cded3fe7b",
+                    "trigger": "user",
+                    "intent_id": "int_a2e6d56c5cabcb1c"
+                },
+                "event": "run.started"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:30:55Z",
+                    "step": 1,
+                    "run_id": "run_de9a489cded3fe7b",
+                    "results": [
+                        {
+                            "category": "Trousers",
+                            "variants": [
+                                {
+                                    "size": "M",
+                                    "color": "Dark Blue",
+                                    "price": 4499,
+                                    "variant_id": "var_demo_0525500003_M"
+                                }
+                            ],
+                            "prod_name": "Mike jogger",
+                            "seller_id": "sel_03",
+                            "product_id": "prd_demo_0525500",
+                            "detail_desc": "Relaxed-fit joggers in stretch polyester twill with a lightly brushed finish. Elasticated drawstring waist, a fake fly, side pockets and jetted back pockets. Slightly lower crotch and tapered legs with ribbing at the hems."
+                        }
+                    ],
+                    "accepted": true,
+                    "proposal": {
+                        "kind": "search",
+                        "filters": {
+                            "q": null,
+                            "size": "M",
+                            "color": "Dark Blue",
+                            "category": "Trousers",
+                            "max_price": 4800
+                        },
+                        "rationale": "No known products exist, so search the signed Dark Blue M trousers slot within the 4800-cent per-unit cap."
+                    },
+                    "rejections": [
+                    ]
+                },
+                "event": "agent.step"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:31:14Z",
+                    "step": 2,
+                    "run_id": "run_de9a489cded3fe7b",
+                    "results": [
+                    ],
+                    "accepted": true,
+                    "proposal": {
+                        "kind": "pick",
+                        "items": [
+                            {
+                                "qty": 1,
+                                "slot": "slot1",
+                                "variant_id": "var_demo_0525500003_M"
+                            }
+                        ],
+                        "rationale": "The known Dark Blue M trousers from sel_03 cost 4499 cents, within the 4800-cent per-unit cap and 4800-cent whole-cart cap."
+                    },
+                    "rejections": [
+                    ]
+                },
+                "event": "agent.step"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:31:17Z",
+                    "run_id": "run_de9a489cded3fe7b",
+                    "overall": "fail",
+                    "cart_hash": "sha256:2820687f768bae5315ea1cfbd687e0f9ff758d89c92f51ddced6a6dde4ed7623"
+                },
+                "event": "check.done"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:31:17Z",
+                    "reason": null,
+                    "run_id": "run_de9a489cded3fe7b",
+                    "status": "APPROVED",
+                    "outcome": "blocked",
+                    "order_id": null
+                },
+                "event": "run.completed"
+            }
+        ],
+        "reason": null,
+        "run_id": "run_de9a489cded3fe7b",
+        "outcome": "blocked",
+        "request": "Buy 1 Trousers, size M, in Dark Blue, at most SGD 48.00 each and SGD 48.00 in total. Additional requirements: cotton; relaxed fit.",
+        "run_seq": 5,
+        "verdict": {
+            "overall": "fail",
+            "cart_hash": "sha256:2820687f768bae5315ea1cfbd687e0f9ff758d89c92f51ddced6a6dde4ed7623",
+            "intent_id": "int_a2e6d56c5cabcb1c",
+            "checked_at": "2026-11-20T16:31:14Z",
+            "constraints": [
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "product.category",
+                        "value": "Trousers"
+                    },
+                    "constraint": "slot1.hard.category"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "variant.color",
+                        "value": "Dark Blue"
+                    },
+                    "constraint": "slot1.hard.color"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "variant.size",
+                        "value": "M"
+                    },
+                    "constraint": "slot1.hard.size"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "item.unit_price",
+                        "value": 4499
+                    },
+                    "constraint": "slot1.hard.max_price"
+                },
+                {
+                    "actor": "llm_judge",
+                    "model": "qwen/qwen3.8-27b",
+                    "result": "fail",
+                    "evidence": {
+                        "quote": "stretch polyester twill",
+                        "source_field": "detail_desc"
+                    },
+                    "constraint": "slot1.soft.s1"
+                },
+                {
+                    "actor": "llm_judge",
+                    "model": "qwen/qwen3.8-27b",
+                    "result": "pass",
+                    "evidence": {
+                        "quote": "Relaxed-fit",
+                        "source_field": "detail_desc"
+                    },
+                    "constraint": "slot1.soft.s2"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "cart.total",
+                        "value": 4499
+                    },
+                    "constraint": "max_total"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "cart.seller_id",
+                        "value": "sel_03"
+                    },
+                    "constraint": "seller_allowlist"
+                }
+            ]
+        },
+        "ended_at": "2026-11-20T16:31:17.69159+00:00",
+        "intent_id": "int_a2e6d56c5cabcb1c",
+        "max_total": 4800,
+        "started_at": "2026-11-20T16:30:55.08086+00:00",
+        "seller_allowlist": [
+            "sel_03"
+        ]
+    },
+    {
+        "mode": "autonomous",
+        "slots": [
+            {
+                "id": "slot1",
+                "hard": {
+                    "qty": 1,
+                    "size": "M",
+                    "color": [
+                        "Dark Blue"
+                    ],
+                    "category": "Trousers",
+                    "max_price": 4800
+                },
+                "soft": [
+                    {
+                        "id": "s1",
+                        "text": "cotton"
+                    },
+                    {
+                        "id": "s2",
+                        "text": "relaxed fit"
+                    }
+                ]
+            }
+        ],
+        "state": "completed",
+        "events": [
+            {
+                "data": {
+                    "at": "2026-11-20T16:34:35Z",
+                    "run_id": "run_f7852d5bd9871ba5",
+                    "trigger": "user",
+                    "intent_id": "int_4f03fe1451b2d6f2"
+                },
+                "event": "run.started"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:34:36Z",
+                    "step": 1,
+                    "run_id": "run_f7852d5bd9871ba5",
+                    "results": [
+                        {
+                            "category": "Trousers",
+                            "variants": [
+                                {
+                                    "size": "M",
+                                    "color": "Dark Blue",
+                                    "price": 4499,
+                                    "variant_id": "var_demo_0525500003_M"
+                                }
+                            ],
+                            "prod_name": "Mike jogger",
+                            "seller_id": "sel_03",
+                            "product_id": "prd_demo_0525500",
+                            "detail_desc": "Relaxed-fit joggers in stretch polyester twill with a lightly brushed finish. Elasticated drawstring waist, a fake fly, side pockets and jetted back pockets. Slightly lower crotch and tapered legs with ribbing at the hems."
+                        }
+                    ],
+                    "accepted": true,
+                    "proposal": {
+                        "kind": "search",
+                        "filters": {
+                            "q": null,
+                            "size": "M",
+                            "color": "Dark Blue",
+                            "category": "Trousers",
+                            "max_price": 4800
+                        },
+                        "rationale": "No known products exist, so search the signed Dark Blue M trousers slot within the 4800-cent per-unit cap."
+                    },
+                    "rejections": [
+                    ]
+                },
+                "event": "agent.step"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:34:37Z",
+                    "step": 2,
+                    "run_id": "run_f7852d5bd9871ba5",
+                    "results": [
+                    ],
+                    "accepted": true,
+                    "proposal": {
+                        "kind": "pick",
+                        "items": [
+                            {
+                                "qty": 1,
+                                "slot": "slot1",
+                                "variant_id": "var_demo_0525500003_M"
+                            }
+                        ],
+                        "rationale": "The known Dark Blue M trousers from sel_03 cost 4499 cents, within the 4800-cent per-unit cap and 4800-cent whole-cart cap."
+                    },
+                    "rejections": [
+                    ]
+                },
+                "event": "agent.step"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:34:37Z",
+                    "run_id": "run_f7852d5bd9871ba5",
+                    "overall": "fail",
+                    "cart_hash": "sha256:bdcc5b6e70c381a7c76fd25d391ce1ff6bb88eda15bdafdc46b68ee637ba93cc"
+                },
+                "event": "check.done"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:34:37Z",
+                    "reason": null,
+                    "run_id": "run_f7852d5bd9871ba5",
+                    "status": "APPROVED",
+                    "outcome": "blocked",
+                    "order_id": null
+                },
+                "event": "run.completed"
+            }
+        ],
+        "reason": null,
+        "run_id": "run_f7852d5bd9871ba5",
+        "outcome": "blocked",
+        "request": "Buy 1 Trousers, size M, in Dark Blue, at most SGD 48.00 each and SGD 48.00 in total. Additional requirements: cotton; relaxed fit.",
+        "run_seq": 6,
+        "verdict": {
+            "overall": "fail",
+            "cart_hash": "sha256:bdcc5b6e70c381a7c76fd25d391ce1ff6bb88eda15bdafdc46b68ee637ba93cc",
+            "intent_id": "int_4f03fe1451b2d6f2",
+            "checked_at": "2026-11-20T16:34:37Z",
+            "constraints": [
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "product.category",
+                        "value": "Trousers"
+                    },
+                    "constraint": "slot1.hard.category"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "variant.color",
+                        "value": "Dark Blue"
+                    },
+                    "constraint": "slot1.hard.color"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "variant.size",
+                        "value": "M"
+                    },
+                    "constraint": "slot1.hard.size"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "item.unit_price",
+                        "value": 4499
+                    },
+                    "constraint": "slot1.hard.max_price"
+                },
+                {
+                    "actor": "llm_judge",
+                    "model": "qwen/qwen3.8-27b",
+                    "result": "fail",
+                    "evidence": {
+                        "quote": "stretch polyester twill",
+                        "source_field": "detail_desc"
+                    },
+                    "constraint": "slot1.soft.s1"
+                },
+                {
+                    "actor": "llm_judge",
+                    "model": "qwen/qwen3.8-27b",
+                    "result": "pass",
+                    "evidence": {
+                        "quote": "Relaxed-fit",
+                        "source_field": "detail_desc"
+                    },
+                    "constraint": "slot1.soft.s2"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "cart.total",
+                        "value": 4499
+                    },
+                    "constraint": "max_total"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "cart.seller_id",
+                        "value": "sel_03"
+                    },
+                    "constraint": "seller_allowlist"
+                }
+            ]
+        },
+        "ended_at": "2026-11-20T16:34:37.606765+00:00",
+        "intent_id": "int_4f03fe1451b2d6f2",
+        "max_total": 4800,
+        "started_at": "2026-11-20T16:34:35.855272+00:00",
+        "seller_allowlist": [
+            "sel_03"
+        ]
+    },
+    {
+        "mode": "autonomous",
+        "slots": [
+            {
+                "id": "slot1",
+                "hard": {
+                    "qty": 1,
+                    "size": "M",
+                    "color": [
+                        "Black"
+                    ],
+                    "category": "T-shirt",
+                    "max_price": 1500
+                },
+                "soft": [
+                    {
+                        "id": "s1",
+                        "text": "cotton"
+                    }
+                ]
+            }
+        ],
+        "state": "completed",
+        "events": [
+            {
+                "data": {
+                    "at": "2026-11-20T16:35:40Z",
+                    "run_id": "run_d5371ad03074fba5",
+                    "trigger": "user",
+                    "intent_id": "int_8452c3ab4b8f0d2c"
+                },
+                "event": "run.started"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:35:42Z",
+                    "step": 1,
+                    "run_id": "run_d5371ad03074fba5",
+                    "results": [
+                        {
+                            "category": "T-shirt",
+                            "variants": [
+                                {
+                                    "size": "M",
+                                    "color": "Black",
+                                    "price": 1499,
+                                    "variant_id": "var_0386859006_M"
+                                }
+                            ],
+                            "prod_name": "R-neck Allington",
+                            "seller_id": "sel_01",
+                            "product_id": "prd_0386859",
+                            "detail_desc": "T-shirt in premium cotton jersey."
+                        }
+                    ],
+                    "accepted": true,
+                    "proposal": {
+                        "kind": "search",
+                        "filters": {
+                            "q": null,
+                            "size": "M",
+                            "color": "Black",
+                            "category": "T-shirt",
+                            "max_price": 1500
+                        },
+                        "rationale": "No known products exist, so search the signed Black M T-shirt slot within the 1500-cent per-unit cap."
+                    },
+                    "rejections": [
+                    ]
+                },
+                "event": "agent.step"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:36:03Z",
+                    "step": 2,
+                    "run_id": "run_d5371ad03074fba5",
+                    "results": [
+                    ],
+                    "accepted": true,
+                    "proposal": {
+                        "kind": "pick",
+                        "items": [
+                            {
+                                "qty": 1,
+                                "slot": "slot1",
+                                "variant_id": "var_0386859006_M"
+                            }
+                        ],
+                        "rationale": "The known Black M T-shirt from sel_01 costs 1499 cents, within the 1500-cent per-unit cap, so pick it now."
+                    },
+                    "rejections": [
+                    ]
+                },
+                "event": "agent.step"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:36:07Z",
+                    "run_id": "run_d5371ad03074fba5",
+                    "overall": "pass",
+                    "cart_hash": "sha256:5b463bb30ff4450ef58eb8ea32d0332ed37164653e3a23d5699a1d542b808870"
+                },
+                "event": "check.done"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:36:07Z",
+                    "reason": null,
+                    "run_id": "run_d5371ad03074fba5",
+                    "status": "FULFILLING",
+                    "outcome": "checked_out",
+                    "order_id": "ord_06e16767f1c1ee01"
+                },
+                "event": "run.completed"
+            }
+        ],
+        "reason": null,
+        "run_id": "run_d5371ad03074fba5",
+        "outcome": "checked_out",
+        "request": "Buy 1 T-shirt, size M, in Black, at most SGD 15.00 each. Additional requirements: cotton.",
+        "run_seq": 7,
+        "verdict": {
+            "overall": "pass",
+            "cart_hash": "sha256:5b463bb30ff4450ef58eb8ea32d0332ed37164653e3a23d5699a1d542b808870",
+            "intent_id": "int_8452c3ab4b8f0d2c",
+            "checked_at": "2026-11-20T16:36:03Z",
+            "constraints": [
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "product.category",
+                        "value": "T-shirt"
+                    },
+                    "constraint": "slot1.hard.category"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "variant.color",
+                        "value": "Black"
+                    },
+                    "constraint": "slot1.hard.color"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "variant.size",
+                        "value": "M"
+                    },
+                    "constraint": "slot1.hard.size"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "item.unit_price",
+                        "value": 1499
+                    },
+                    "constraint": "slot1.hard.max_price"
+                },
+                {
+                    "actor": "llm_judge",
+                    "model": "qwen/qwen3.8-27b",
+                    "result": "pass",
+                    "evidence": {
+                        "quote": "cotton",
+                        "source_field": "detail_desc"
+                    },
+                    "constraint": "slot1.soft.s1"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "cart.seller_id",
+                        "value": "sel_01"
+                    },
+                    "constraint": "seller_allowlist"
+                }
+            ]
+        },
+        "ended_at": "2026-11-20T16:36:07.271476+00:00",
+        "intent_id": "int_8452c3ab4b8f0d2c",
+        "max_total": null,
+        "started_at": "2026-11-20T16:35:40.519697+00:00",
+        "seller_allowlist": [
+            "sel_01"
+        ]
+    },
+    {
+        "mode": "autonomous",
+        "slots": [
+            {
+                "id": "slot1",
+                "hard": {
+                    "qty": 1,
+                    "size": "M",
+                    "color": [
+                        "Black"
+                    ],
+                    "category": "T-shirt",
+                    "max_price": 1500
+                },
+                "soft": [
+                    {
+                        "id": "s1",
+                        "text": "cotton"
+                    }
+                ]
+            }
+        ],
+        "state": "completed",
+        "events": [
+            {
+                "data": {
+                    "at": "2026-11-20T16:38:27Z",
+                    "run_id": "run_127c3ef3a6f63033",
+                    "trigger": "user",
+                    "intent_id": "int_9fd311dca27ab8e0"
+                },
+                "event": "run.started"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:38:28Z",
+                    "step": 1,
+                    "run_id": "run_127c3ef3a6f63033",
+                    "results": [
+                        {
+                            "category": "T-shirt",
+                            "variants": [
+                                {
+                                    "size": "M",
+                                    "color": "Black",
+                                    "price": 1499,
+                                    "variant_id": "var_0386859006_M"
+                                }
+                            ],
+                            "prod_name": "R-neck Allington",
+                            "seller_id": "sel_01",
+                            "product_id": "prd_0386859",
+                            "detail_desc": "T-shirt in premium cotton jersey."
+                        }
+                    ],
+                    "accepted": true,
+                    "proposal": {
+                        "kind": "search",
+                        "filters": {
+                            "q": null,
+                            "size": "M",
+                            "color": "Black",
+                            "category": "T-shirt",
+                            "max_price": 1500
+                        },
+                        "rationale": "No known products exist, so search the signed Black M T-shirt slot within the 1500-cent per-unit cap."
+                    },
+                    "rejections": [
+                    ]
+                },
+                "event": "agent.step"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:38:29Z",
+                    "step": 2,
+                    "run_id": "run_127c3ef3a6f63033",
+                    "results": [
+                    ],
+                    "accepted": true,
+                    "proposal": {
+                        "kind": "pick",
+                        "items": [
+                            {
+                                "qty": 1,
+                                "slot": "slot1",
+                                "variant_id": "var_0386859006_M"
+                            }
+                        ],
+                        "rationale": "The known Black M T-shirt from sel_01 costs 1499 cents, within the 1500-cent per-unit cap, so pick it now."
+                    },
+                    "rejections": [
+                    ]
+                },
+                "event": "agent.step"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:38:33Z",
+                    "run_id": "run_127c3ef3a6f63033",
+                    "overall": "pass",
+                    "cart_hash": "sha256:5fcc3f010a4aa5228d3c43436c3ee7aa11139f3983a7004faca2f8f8a11bae9e"
+                },
+                "event": "check.done"
+            },
+            {
+                "data": {
+                    "at": "2026-11-20T16:38:33Z",
+                    "reason": null,
+                    "run_id": "run_127c3ef3a6f63033",
+                    "status": "FULFILLING",
+                    "outcome": "checked_out",
+                    "order_id": "ord_86285a09f259cf1f"
+                },
+                "event": "run.completed"
+            }
+        ],
+        "reason": null,
+        "run_id": "run_127c3ef3a6f63033",
+        "outcome": "checked_out",
+        "request": "Buy 1 T-shirt, size M, in Black, at most SGD 15.00 each. Additional requirements: cotton.",
+        "run_seq": 8,
+        "verdict": {
+            "overall": "pass",
+            "cart_hash": "sha256:5fcc3f010a4aa5228d3c43436c3ee7aa11139f3983a7004faca2f8f8a11bae9e",
+            "intent_id": "int_9fd311dca27ab8e0",
+            "checked_at": "2026-11-20T16:38:29Z",
+            "constraints": [
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "product.category",
+                        "value": "T-shirt"
+                    },
+                    "constraint": "slot1.hard.category"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "variant.color",
+                        "value": "Black"
+                    },
+                    "constraint": "slot1.hard.color"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "variant.size",
+                        "value": "M"
+                    },
+                    "constraint": "slot1.hard.size"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "item.unit_price",
+                        "value": 1499
+                    },
+                    "constraint": "slot1.hard.max_price"
+                },
+                {
+                    "actor": "llm_judge",
+                    "model": "qwen/qwen3.8-27b",
+                    "result": "pass",
+                    "evidence": {
+                        "quote": "cotton",
+                        "source_field": "detail_desc"
+                    },
+                    "constraint": "slot1.soft.s1"
+                },
+                {
+                    "actor": "rule_engine",
+                    "result": "pass",
+                    "evidence": {
+                        "field": "cart.seller_id",
+                        "value": "sel_01"
+                    },
+                    "constraint": "seller_allowlist"
+                }
+            ]
+        },
+        "ended_at": "2026-11-20T16:38:33.293379+00:00",
+        "intent_id": "int_9fd311dca27ab8e0",
+        "max_total": null,
+        "started_at": "2026-11-20T16:38:27.962014+00:00",
+        "seller_allowlist": [
+            "sel_01"
+        ]
+    }
+]

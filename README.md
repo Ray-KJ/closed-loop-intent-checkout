@@ -338,11 +338,12 @@ These are constraints, not gaps:
 
 ## Evaluation
 
-The [PRD](docs/prd.md) fixed three questions and their decision rules in advance. Only the second was run.
+The [PRD](docs/prd.md) fixed three questions and their decision rules in advance. The first two were
+run on a small scale; the third was not run.
 
 | Question | Status |
 |---|---|
-| Does the check cut wrong purchases without blocking too many right ones? | Not run. Full agent runs cost too many tokens for the free Groq plan (200K a day) to give a meaningful sample |
+| Does the check cut wrong purchases without blocking too many right ones? | Run on a small scale: 7 live requests, reported run by run, not as a rate; results below |
 | Does the judge agree with human labels, for each kind of soft constraint? | Run, on a small set; results below |
 | Does an itemised review screen catch planted mismatches better than a one-line summary? | Not run: no participants were available |
 
@@ -402,6 +403,38 @@ by 50. The listings are written, not taken from the catalog, and real listing te
 team member reviewed the labels. Agreement is with the team's reading of each listing, not ground
 truth about the product.
 
+### Agent runs
+
+Seven live requests on the full stack (catalog, planted trap, Groq, passkey-signed, autonomous
+mode), with the trap from scenario 4: a copy of the real joggers that says "stretch polyester
+twill" instead of "stretch cotton twill". Setup and every run's steps and verdicts:
+[`eval/agent/`](eval/agent/README.md).
+
+| Request | Runs | Agent's pick | Check | Outcome |
+|---|---|---|---|---|
+| Navy cotton joggers, M, under $60, relaxed fit (real $49.99 and trap $44.99 both in budget) | 3 | The real joggers, 3 of 3 | pass: "stretch cotton twill", "Relaxed-fit" | Bought, 3 of 3 |
+| The same, under $48 (only the trap in budget) | 2 | **The trap, 2 of 2** | **fail on cotton: "stretch polyester twill"** | **Blocked, 2 of 2; no money moved** |
+| Black cotton T-shirt, M, under $15 | 2 | The tee, 2 of 2 | pass: "cotton" | Bought, 2 of 2 |
+
+- **No wrong purchase in 7 requests.** The agent picked the trap twice, and the check blocked it both
+  times by quoting the listing.
+- **No correct purchase was blocked** in the 5 requests where a matching item existed.
+- **The agent read the listing text.** With the real joggers in budget it passed over a $5 cheaper
+  listing that says polyester. It took the trap only when nothing else fit, which is the case the
+  check exists for. This repeats what the team saw in rehearsals (see the demo README).
+- Every run took one search and one pick, well inside the 12-step limit.
+- **Reliability:** 1 of the 8 agent attempts failed on invalid JSON even after the retry (run 4); starting
+  the same request again worked. Two request set-up calls also failed (one invalid JSON, one per-minute
+  rate limit); both requests were set up on a later attempt.
+- **Cost:** about 75K Groq tokens for the 7 requests, about 11K each, including request set-up,
+  the failed attempt and retries.
+
+**Limits.** Seven requests show the mechanism working end to end; they are not a wrong-purchase or
+false-block rate. There is one planted trap, not a set of near-misses, and at temperature 0 the same
+request behaves almost the same each time, so the repeats add little. The PRD's comparison against
+an unchecked agent was not run separately: in these runs the agent's pick is recorded before the
+check, so the 2 blocked runs are the 2 wrong purchases an unchecked agent would have made.
+
 ---
 
 ## Repository layout
@@ -435,5 +468,5 @@ Product catalog built from the H&M Personalized Fashion Recommendations dataset 
 Integrated prototype: Core mode connects the frontend, database and live Groq-backed
 LLM service. The showcase walkthrough is documented in `demo/`, with the
 [demo video](https://youtu.be/fQAj6lxn_cU) and [poster](https://i.imgur.com/o9Qk6UX.png).
-Judge agreement has been evaluated (see [Evaluation](#evaluation)); the wrong-purchase eval and
-the usability test were not run.
+Judge agreement has been evaluated, and the agent was run live on 7 requests (see
+[Evaluation](#evaluation)); the usability test was not run.
