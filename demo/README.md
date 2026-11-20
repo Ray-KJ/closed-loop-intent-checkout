@@ -1,5 +1,14 @@
-# Demo walkthroughs
+# Recorded course demo
 
+[Watch the Relay IT5007 group project demo on YouTube](https://youtu.be/fQAj6lxn_cU)
+
+The video demonstrates three scenarios:
+
+1. **Automatic checkout:** describe a purchase, authorize Relay, review requirement checks, and complete checkout using demo funds.
+2. **Price watching:** let Relay watch for a price within budget and buy when the requirements and prior authorization allow it.
+3. **Unsuitable purchase blocked:** a cheaper item fails the cotton requirement because it contains polyester; Relay shows the failed check and supporting evidence.
+
+# Demo walkthroughs
 ## Integrated app (Core mode, default)
 
 Follow the repository's [first-run steps](../README.md#requirements-and-first-run)
