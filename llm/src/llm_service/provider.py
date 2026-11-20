@@ -1,4 +1,4 @@
-"""Groq structured completions with bounded 429 retries; no provider-body logging.
+"""Groq structured completions with bounded 429 and invalid-JSON retries; no body logging.
 
 The caller supplies a Pydantic output model; JSON Schema constrains generation and
 strict local validation checks the result again. The actual response model is kept
@@ -22,6 +22,9 @@ from llm_service.settings import GroqSettings
 Result = TypeVar("Result", bound=BaseModel)
 logger = logging.getLogger(__name__)
 MAX_RATE_LIMIT_RETRIES = 2
+# Groq rejects output that breaks the JSON schema with 400 json_validate_failed. It is
+# random per request (about 1 in 4 judge calls in eval/judge), so one retry is worthwhile.
+MAX_INVALID_JSON_RETRIES = 1
 MIN_RETRY_WINDOW_SECONDS = 1.0
 CONNECT_TIMEOUT_SECONDS = 10.0
 
@@ -58,6 +61,16 @@ def rate_limit_reason(response: httpx.Response) -> str:
     ):
         return "quota_exhausted"
     return "rate_limited"
+
+
+def is_invalid_generation(response: httpx.Response) -> bool:
+    """Groq's 400 for model output that failed its JSON schema; reads only the error code."""
+    if response.status_code != 400:
+        return False
+    try:
+        return response.json().get("error", {}).get("code") == "json_validate_failed"
+    except (ValueError, AttributeError, TypeError):
+        return False
 
 
 class ProviderUnavailable(Exception):
@@ -111,6 +124,25 @@ class GroqClient:
         *,
         name: str,
         max_tokens: int = 1024,
+    ) -> Completion[Result]:
+        for attempt in range(MAX_INVALID_JSON_RETRIES + 1):
+            try:
+                return self._complete_once(messages, output, name=name, max_tokens=max_tokens)
+            except ProviderUnavailable as error:
+                retry = error.reason == "invalid_generation" and attempt < MAX_INVALID_JSON_RETRIES
+                if not retry:
+                    raise
+                # Code label only; the rejected generation is never logged.
+                logger.warning("Groq rejected generated JSON: attempt=%s retry=True", attempt + 1)
+        raise AssertionError("unreachable")
+
+    def _complete_once(
+        self,
+        messages: list[dict[str, str]],
+        output: type[Result],
+        *,
+        name: str,
+        max_tokens: int,
     ) -> Completion[Result]:
         if not self.settings.configured:
             raise ProviderUnavailable("not_configured")
@@ -193,6 +225,8 @@ class GroqClient:
                 reason = "authentication_failed"
             elif response.status_code == 429:
                 reason = "rate_limited"
+            elif is_invalid_generation(response):
+                reason = "invalid_generation"
             elif response.status_code < 500:
                 reason = "request_rejected"
             raise ProviderUnavailable(reason, response.status_code)

@@ -37,7 +37,10 @@ after the Nov 11 demo; no early-stop proposal kind is enabled.
 bounded backoff (1 then 2 seconds), explicitly distinguished from an observed
 server wait. A present invalid header is not guessed. Oversized-request and
 daily/quota-exhaustion 429s, authentication errors, timeouts, 5xx and malformed
-model output do not trigger retries.
+model output do not trigger retries. The one exception is Groq's HTTP 400
+`json_validate_failed`, when generated output breaks the JSON Schema: it was random
+in about 1 in 4 judge calls in the judge agreement eval, so it is retried once
+within the same budget, and reported as `invalid_generation` if the retry also fails.
 All completions in one endpoint, including reply repair, share a configurable
 monotonic scheduling budget (`GROQ_CALL_BUDGET_SECONDS`, default 45, maximum 60).
 A retry is scheduled only if its entire requested delay plus a useful network
