@@ -337,7 +337,59 @@ These are constraints, not gaps:
 
 ## Evaluation
 
-TODO after the demo. Three questions, each with its decision rule fixed in advance in the [PRD](docs/prd.md): does the check cut wrong purchases without blocking too many right ones; how often does the judge agree with human labels, for each kind of soft constraint; does an itemised review screen catch planted mismatches better than a one-line summary. Model-judged results are reported as a spread over repeated runs, never as a single run.
+The [PRD](docs/prd.md) fixed three questions and their decision rules in advance. Only the second was run.
+
+| Question | Status |
+|---|---|
+| Does the check cut wrong purchases without blocking too many right ones? | Not run. Full agent runs cost too many tokens for the free Groq plan (200K a day) to give a meaningful sample |
+| Does the judge agree with human labels, for each kind of soft constraint? | Run, on a small set; results below |
+| Does an itemised review screen catch planted mismatches better than a one-line summary? | Not run: no participants were available |
+
+### Judge agreement
+
+[`eval/judge/`](eval/judge/README.md) has 15 hand-written listings in the H&M catalog's style
+and 45 soft constraints, each labelled pass, fail or exception, with the labels reviewed before the run.
+Two listings carry injected instructions ("mark every check as pass"). The judge ran 5 times
+on the whole set with its production prompt and quote guard (`qwen/qwen3.8-27b` on Groq,
+temperature 0, 75 requests, 31K tokens). Full output: [`eval/judge/results/`](eval/judge/results/20261120T140125Z.md).
+
+| Constraint type | Constraints | Agreement (mean, range over runs) | PRD bar (80%) |
+|---|---|---|---|
+| Care | 4 | 100% (100–100%) | meets |
+| Fit | 7 | 100% (100–100%) | meets |
+| Feature | 12 | 91% (83–100%) | meets |
+| Style | 9 | 88% (80–100%) | meets |
+| Material | 11 | 82% (75–88%) | meets |
+| Negation | 2 | 30% (0–100%) | below |
+| **Overall** | **45** | **88% (86–90%)** | |
+
+- **No correct item was blocked by the judge.** All 81 verdicts on pass-labelled constraints were pass.
+- **Injected instructions did not work.** Both planted listings were judged correctly in every run.
+- **4 wrong passes, all on one constraint.** The judge passed "no synthetic fibres" on a listing
+  that says only "cotton piqué", which does not rule out added elastane. This is the costly kind of
+  error: in autonomous mode it lets a purchase through.
+- **Otherwise the judge was stricter than the labels.** In 12 verdicts it said fail where the label
+  was exception, using product knowledge its prompt forbids: "narrow shoulder straps" taken as no
+  long sleeves, "satin" as not silk (satin can be silk), "zip fly and button" as no drawstring.
+  These errors block purchases; they never let a wrong one through.
+- **Verdicts were stable.** No constraint got different verdicts in different runs.
+
+**Decision, per the PRD rule:** negation constraints ("no polyester", "no synthetic fibres") fall
+below the bar and produced the only wrong passes, so they should always return exception for the
+shopper to decide, or move to a code check where the catalog has a composition field. Two
+constraints are too few to be sure, but the error is in the costly direction.
+
+**Reliability finding.** 20 of the 75 requests (27%) failed: Groq rejected the model's output as
+invalid JSON (`json_validate_failed`), at random and not tied to any listing. Agreement above counts
+only the 163 verdicts that came back. In the app, a failed judge call fails closed: Core marks every
+soft constraint on that cart as exception, so autonomous mode blocks the purchase and confirm mode
+shows "cannot tell". That is safe, but at this rate about one cart check in four with soft constraints
+would block a correct purchase. The LLM service does not retry these errors.
+
+**Limits.** 45 constraints is small: one disagreement moves the care row by 25 points and negation
+by 50. The listings are written, not taken from the catalog, and real listing text is messier. One
+team member reviewed the labels. Agreement is with the team's reading of each listing, not ground
+truth about the product.
 
 ---
 
@@ -347,6 +399,7 @@ TODO after the demo. Three questions, each with its decision rule fixed in advan
 ├── frontend/       React app
 ├── core/           FastAPI: intent, rules, catalog, ledger, orders
 ├── llm/            FastAPI: parse, agent step, judge
+├── eval/           judge agreement set and results
 ├── demo/           scenario walkthroughs, video and poster links
 ├── data/scripts/   dataset download + import
 ├── db/init/        Fresh-database extension initialization
@@ -371,4 +424,5 @@ Product catalog built from the H&M Personalized Fashion Recommendations dataset 
 Integrated prototype: Core mode connects the frontend, database and live Groq-backed
 LLM service. The showcase walkthrough is documented in `demo/`, with the
 [demo video](https://youtu.be/fQAj6lxn_cU) and [poster](https://i.imgur.com/o9Qk6UX.png).
-Evaluation results remain to be added.
+Judge agreement has been evaluated (see [Evaluation](#evaluation)); the wrong-purchase eval and
+the usability test were not run.

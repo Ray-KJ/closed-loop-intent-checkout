@@ -6,7 +6,8 @@ SETUP_CHECK = $(COMPOSE) run --build --rm --no-deps -v "$(CURDIR)/scripts:/check
         check setup-check frontend-check core-check llm-check smoke db-password \
         native-up native-core native-down migrate local-frontend-setup local-frontend-check \
         llm-provider-check llm-parse-check llm-demo-parse-check llm-collect-check \
-        llm-demo-judge-check llm-agent-check import-catalog demo-trap demo-funds demo-reset
+        llm-demo-judge-check llm-agent-check import-catalog demo-trap demo-funds demo-reset \
+        eval-judge
 
 help:
 	@echo "make up      Build and start Frontend, Core, LLM and PostgreSQL"
@@ -121,6 +122,11 @@ llm-demo-parse-check: llm
 # Four synthetic D40 soft checks only; consumes Groq quota, never creates a cart.
 llm-demo-judge-check: llm
 	$(COMPOSE) exec -T llm uv run --frozen python -m llm_service.check_demo_judge
+
+# Judge agreement eval: live /judge verdicts vs eval/judge/cases.json labels; consumes
+# Groq quota. Pass options with EVAL_ARGS, e.g. make eval-judge EVAL_ARGS="--runs 1 --limit 2".
+eval-judge: env
+	$(COMPOSE) run --build --rm --no-deps -v "$(CURDIR)/eval:/workspace/eval" llm uv run --frozen python -m llm_service.judge_eval $(EVAL_ARGS)
 
 # Four live action proposals against synthetic history; no Core actions or purchases.
 llm-agent-check: llm
