@@ -339,13 +339,14 @@ These are constraints, not gaps:
 ## Evaluation
 
 The [PRD](docs/prd.md) fixed three questions and their decision rules in advance. The first two were
-run on a small scale; the third was not run.
+run on a small scale. The third had no participants, so a design walkthrough of the
+blocked-purchase screen stands in for it.
 
 | Question | Status |
 |---|---|
 | Does the check cut wrong purchases without blocking too many right ones? | Run on a small scale: 7 live requests, reported run by run, not as a rate; results below |
 | Does the judge agree with human labels, for each kind of soft constraint? | Run, on a small set; results below |
-| Does an itemised review screen catch planted mismatches better than a one-line summary? | Not run: no participants were available |
+| Does an itemised review screen catch planted mismatches better than a one-line summary? | Not run: no participants were available. A design walkthrough by a team member looked for problems instead; results below |
 
 ### Judge agreement
 
@@ -435,6 +436,26 @@ request behaves almost the same each time, so the repeats add little. The PRD's 
 an unchecked agent was not run separately: in these runs the agent's pick is recorded before the
 check, so the 2 blocked runs are the 2 wrong purchases an unchecked agent would have made.
 
+### Design walkthrough
+
+One team member walked through the screen for a blocked purchase (the under-$48 joggers run above)
+as a first-time shopper, step by step. Method and findings:
+[`eval/walkthrough/`](eval/walkthrough/README.md).
+
+- **Works well:** the review marks the result **"Does not match"** in words as well as red, at the
+  top and on the cotton row, and shows the quote "stretch polyester twill" without a click. The
+  section is headed "Before money moves" and says the cart cannot be purchased.
+- **Minor problems:** developer terms on the shopper's screen ("from detail_desc", "LLM judge", the
+  model name, internal ids); the failed row comes fifth of eight, with the explanation at the bottom
+  of the page; a green "Approved" badge for the authorization sits on the same page as the blocked
+  purchase; the Authorizations list shows the request as watching for a price drop, not as just blocked.
+- No serious problems: a shopper would very likely see why this purchase was blocked.
+
+**Limits.** This is not a usability test. The person walking through built the system and knew
+where to look, so it finds design problems but cannot show whether shoppers catch mismatches, or
+whether the itemised view beats the review's Summary tab. It covers the blocked-purchase screen, not
+the confirm-mode review where a shopper approves a cart with a "Cannot tell" requirement.
+
 ---
 
 ## Repository layout
@@ -468,5 +489,5 @@ Product catalog built from the H&M Personalized Fashion Recommendations dataset 
 Integrated prototype: Core mode connects the frontend, database and live Groq-backed
 LLM service. The showcase walkthrough is documented in `demo/`, with the
 [demo video](https://youtu.be/fQAj6lxn_cU) and [poster](https://i.imgur.com/o9Qk6UX.png).
-Judge agreement has been evaluated, and the agent was run live on 7 requests (see
-[Evaluation](#evaluation)); the usability test was not run.
+Judge agreement has been evaluated, the agent was run live on 7 requests, and the blocked-purchase
+screen had a design walkthrough (see [Evaluation](#evaluation)); the usability test was not run.
