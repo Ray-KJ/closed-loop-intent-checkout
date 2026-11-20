@@ -475,3 +475,75 @@ def test_observed_long_delays_fit_a_coordinated_larger_budget(monkeypatch, delay
         handler, GroqSettings(api_key="test-only-secret", call_budget_seconds=45)
     ).value.price
     assert len(calls) == 2 and clock.sleeps == [delay]
+
+
+def invalid_json_400():
+    return httpx.Response(
+        400,
+        json={
+            "error": {
+                "code": "json_validate_failed",
+                "message": "Failed to generate JSON.",
+                "failed_generation": "{results test-only-secret",
+            }
+        },
+    )
+
+
+def test_invalid_generation_is_retried_once_with_the_same_request(caplog):
+    calls = []
+
+    def handler(request):
+        calls.append(json.loads(request.content))
+        return invalid_json_400() if len(calls) == 1 else httpx.Response(200, json=envelope())
+
+    assert ask(handler).value.price == 4999
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert "Groq rejected generated JSON: attempt=1 retry=True" in caplog.text
+    assert "test-only-secret" not in caplog.text
+
+
+def test_repeated_invalid_generation_stops_after_one_retry():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return invalid_json_400()
+
+    with pytest.raises(ProviderUnavailable) as caught:
+        ask(handler)
+    assert len(calls) == 2
+    assert caught.value.reason == "invalid_generation"
+    assert caught.value.status_code == 400
+    assert "test-only-secret" not in str(caught.value)
+
+
+def test_invalid_generation_retry_shares_the_original_budget(monkeypatch):
+    clock = fake_clock(monkeypatch)
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        clock.now += SETTINGS.call_budget_seconds - 1 if len(calls) == 1 else 5
+        return invalid_json_400() if len(calls) == 1 else httpx.Response(200, json=envelope())
+
+    with pytest.raises(ProviderUnavailable, match="timeout"):
+        ask(handler)
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "body", [{"error": {"code": "invalid_request_error"}}, {"error": "x"}, "not json"]
+)
+def test_other_400s_are_not_retried(body):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if isinstance(body, str):
+            return httpx.Response(400, text=body)
+        return httpx.Response(400, json=body)
+
+    with pytest.raises(ProviderUnavailable, match="request_rejected"):
+        ask(handler)
+    assert len(calls) == 1

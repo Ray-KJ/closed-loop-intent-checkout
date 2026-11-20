@@ -79,13 +79,16 @@ useful regression fixtures.
   and any reply repair. Core waits 50 seconds; frontend chat/creation waits 60.
 - Transient 429s retry at most twice. A valid `Retry-After` is honored in full if
   it fits; a missing header uses bounded 1/2-second backoff. Daily quota and
-  oversized-request errors are not retried. Other errors are not retried.
+  oversized-request errors are not retried. Groq's 400 `json_validate_failed`, when
+  the model's output breaks the JSON Schema, is retried once within the same budget.
+  Other errors are not retried.
 
 | Safe error reason | What to check |
 |---|---|
 | `not_configured` / `authentication_failed` | Key in `llm/.env` and Groq permissions |
 | `rate_limited` / `quota_exhausted` / `request_too_large` | Token/request limits, quota window or request size |
 | `timeout` / `connection_failed` | Network and provider availability |
+| `invalid_generation` | The model broke the JSON Schema twice in a row; usually random, so retry the request |
 | `request_rejected` | Model and strict JSON Schema support |
 | `invalid_response` / `incomplete_response` / `refused` / `provider_error` | Model/provider failure; never treat it as a passing check |
 

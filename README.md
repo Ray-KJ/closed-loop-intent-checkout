@@ -162,7 +162,8 @@ the wallet; Core has no top-up route. The demo wallet is funded from the ledger'
 and simulated passkeys.
 
 Known limit: model calls can hit Groq's rate limits. The LLM service retries transient
-429s at most twice within its shared budget; an unrecovered agent failure ends the
+429s at most twice, and output Groq rejects as invalid JSON once, within its shared
+budget; an unrecovered agent failure ends the
 run `llm_unavailable`. Start the agent again to retry.
 
 ### Frontend and LLM documentation
