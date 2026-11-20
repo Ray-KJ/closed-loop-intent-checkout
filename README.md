@@ -385,7 +385,17 @@ invalid JSON (`json_validate_failed`), at random and not tied to any listing. Ag
 only the 163 verdicts that came back. In the app, a failed judge call fails closed: Core marks every
 soft constraint on that cart as exception, so autonomous mode blocks the purchase and confirm mode
 shows "cannot tell". That is safe, but at this rate about one cart check in four with soft constraints
-would block a correct purchase. The LLM service does not retry these errors.
+would block a correct purchase.
+
+**After retrying once.** The LLM service now retries a `json_validate_failed` rejection once within its
+call budget. A second 5-run eval with the retry
+([results](eval/judge/results/20261120T154959Z.md)): 23 of 75 first attempts (31%) were rejected,
+6 of those 23 retries were rejected again, so 6 of 75 judge calls (8%) still failed, down from 27%.
+The cost was 98 requests and 39K tokens instead of 75 and 31K. Agreement was unchanged in substance:
+87% overall (81–90% across runs), the same 5 constraints in disagreement, the same wrong pass on
+"no synthetic fibres" (in all 5 runs), and 0 wrong passes on injected listings. One call returned
+exception for all four constraints of a listing it judged correctly in the other runs, a further
+false block, not a wrong pass.
 
 **Limits.** 45 constraints is small: one disagreement moves the care row by 25 points and negation
 by 50. The listings are written, not taken from the catalog, and real listing text is messier. One
