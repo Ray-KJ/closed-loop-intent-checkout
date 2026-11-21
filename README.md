@@ -340,7 +340,7 @@ These are constraints, not gaps:
 
 The [PRD](docs/prd.md) fixed three questions and their decision rules in advance. The first two were
 run on a small scale. The third had no participants, so a design walkthrough of the
-blocked-purchase screen stands in for it.
+review screens stands in for it.
 
 | Question | Status |
 |---|---|
@@ -438,23 +438,27 @@ check, so the 2 blocked runs are the 2 wrong purchases an unchecked agent would 
 
 ### Design walkthrough
 
-One team member walked through the screen for a blocked purchase (the under-$48 joggers run above)
-as a first-time shopper, step by step. Method and findings:
-[`eval/walkthrough/`](eval/walkthrough/README.md).
+One team member walked through the two review screens as a first-time shopper, step by step:
+approving a cart with an unknown requirement in confirm mode ("black cotton T-shirt, size M, under
+$15, machine washable", where the listing says nothing about washing), and understanding the blocked
+under-$48 joggers run above. Method and findings: [`eval/walkthrough/`](eval/walkthrough/README.md).
 
-- **Works well:** the review marks the result **"Does not match"** in words as well as red, at the
-  top and on the cotton row, and shows the quote "stretch polyester twill" without a click. The
-  section is headed "Before money moves" and says the cart cannot be purchased.
-- **Minor problems:** developer terms on the shopper's screen ("from detail_desc", "LLM judge", the
-  model name, internal ids); the failed row comes fifth of eight, with the explanation at the bottom
-  of the page; a green "Approved" badge for the authorization sits on the same page as the blocked
-  purchase; the Authorizations list shows the request as watching for a price drop, not as just blocked.
-- No serious problems: a shopper would very likely see why this purchase was blocked.
+- **Works well:** each result is labelled in words as well as colour, **"Does not match"** in red and
+  **"Cannot tell"** in yellow, so both stand out from the passes. A failed row shows its quote ("stretch
+  polyester twill") without a click. A plain-language note explains what to do, and for an unknown the
+  same note appears in the approval dialog: automatic buying is blocked, and in confirm mode the shopper
+  may approve after reviewing it. The approved order keeps a Cannot tell badge on its evidence.
+- **Minor problems:** the approval dialog does not name the unknown requirement, so the shopper scrolls
+  to find it; the orders list does not show which orders were approved with an unknown; developer terms
+  appear on the shopper's screen ("from detail_desc", "LLM judge", the model name, internal ids); problem
+  rows are not moved above the passes; and on the blocked request, a green "Approved" badge for the
+  authorization sits beside the blocked purchase.
+- No serious problems: a shopper would very likely see why the joggers were blocked, and that they were
+  accepting an unknown on the T-shirt.
 
 **Limits.** This is not a usability test. The person walking through built the system and knew
 where to look, so it finds design problems but cannot show whether shoppers catch mismatches, or
-whether the itemised view beats the review's Summary tab. It covers the blocked-purchase screen, not
-the confirm-mode review where a shopper approves a cart with a "Cannot tell" requirement.
+whether the itemised view beats the review's Summary tab.
 
 ---
 
@@ -489,5 +493,5 @@ Product catalog built from the H&M Personalized Fashion Recommendations dataset 
 Integrated prototype: Core mode connects the frontend, database and live Groq-backed
 LLM service. The showcase walkthrough is documented in `demo/`, with the
 [demo video](https://youtu.be/fQAj6lxn_cU) and [poster](https://i.imgur.com/o9Qk6UX.png).
-Judge agreement has been evaluated, the agent was run live on 7 requests, and the blocked-purchase
-screen had a design walkthrough (see [Evaluation](#evaluation)); the usability test was not run.
+Judge agreement has been evaluated, the agent was run live on 7 requests, and the review screens had
+a design walkthrough (see [Evaluation](#evaluation)); the usability test was not run.
