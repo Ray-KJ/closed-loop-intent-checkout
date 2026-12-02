@@ -2,6 +2,8 @@
 
 Shopping agents buy the wrong thing. Ask for "navy cotton joggers, size M, under $60, relaxed fit", and an agent that gets four of those five right has still bought the wrong product. One benchmark of 100 purchase requests found about 29% wrong-product purchases when nothing checked the agent's choice ([Delta Network](https://blog.delta.network/); the vendor's own figure, not independently replicated). This project checks the agent's cart against what the shopper actually asked for before any money moves, and holds the payment in escrow until delivery matches. It does not make the agent better at shopping. It stops a wrong pick from becoming a wrong payment.
 
+Built by a three-person team ([Team](#team)) and demoed at NUS STePS, the School of Computing's project showcase (600+ registered participants), on 11 November 2026.
+
 **Who it is for:** a shopper handing a single purchase to an agent, on a marketplace that runs the agent, the catalog and the wallet itself.
 
 **Why not just a search bar, or trust the agent:** a search bar is enough when the top result fits. Requests with several constraints are where it fails, especially when the deciding detail is buried in the listing text ("slim fit", when the shopper asked for relaxed). Trusting the agent is the 29% problem above.
@@ -203,11 +205,11 @@ make check
 make smoke
 ```
 
-`make import-catalog` loads SY's catalog from `data/catalog/` (not in Git; the folder comes from SY's prepare step) and is refused on a database that already holds catalog rows.
+`make import-catalog` loads the prepared catalog from `data/catalog/` (not in Git; [Data](#data) explains how to build it) and is refused on a database that already holds catalog rows.
 `make demo-trap` plants the trap listing that scenario 4 uses; it needs the catalog.
 `make demo-funds` credits each demo user SGD 200 once from the ledger's `seed` account; a second run credits nothing.
 
-Product photos come with the catalog folder: SY's prepare step writes them to `data/catalog/images/` (one `<first 3 digits>/<article_id>.jpg` per colour). Compose mounts `data/catalog/images/` read-only into Core, which serves them at `/api/catalog/images/<article_id>.jpg`. Put the folder in place before `make up` (if it is missing, Docker creates an empty one there), and run `make up` once after pulling this change so Core gets the mount; files added later show without a restart. Without the folder the pages draw outlines. Run natively, Core reads `../data/catalog/images` from `core/`, or `CATALOG_IMAGES_DIR` if set.
+Product photos come with the catalog folder: the prepare step writes them to `data/catalog/images/` (one `<first 3 digits>/<article_id>.jpg` per colour). Compose mounts `data/catalog/images/` read-only into Core, which serves them at `/api/catalog/images/<article_id>.jpg`. Put the folder in place before `make up` (if it is missing, Docker creates an empty one there), and run `make up` once after pulling this change so Core gets the mount; files added later show without a restart. Without the folder the pages draw outlines. Run natively, Core reads `../data/catalog/images` from `core/`, or `CATALOG_IMAGES_DIR` if set.
 
 `make up` generates missing local configuration, builds locked images and waits for
 service readiness. `make migrate` explicitly applies Core's versioned database
@@ -478,15 +480,23 @@ whether the itemised view beats the review's Summary tab.
 
 ## Data
 
-Product catalog built from the H&M Personalized Fashion Recommendations dataset (Kaggle), used for non-commercial academic purposes under the competition's rules. The dataset is **not** redistributed in this repo; `data/scripts/` downloads it locally. Prices, sizes, stock, sellers and planted near-miss listings are generated on top.
+The product catalog is built from the [H&M Personalized Fashion Recommendations](https://www.kaggle.com/competitions/h-and-m-personalized-fashion-recommendations/data) dataset on Kaggle, used for non-commercial academic purposes under the competition's rules. The dataset is **not** in this repo, and nothing downloads it automatically. To build the catalog:
+
+1. Sign in to Kaggle, accept the competition's rules, and download the data. Only `articles.csv` and `images/` are used.
+2. Run `data/scripts/prepare_catalog.py` with `--raw` pointing at the extracted folder ([steps](data/scripts/README.md)). It samples 600 products (200 trousers, 200 T-shirts, 200 dresses) and generates prices, sizes, stock and sellers on top.
+3. Put the output folder at `data/catalog/`, with its `images/` folder inside, before `make up`. Then run `make import-catalog`.
+
+The near-miss trap listing used in scenario 4 is not part of the catalog; `make demo-trap` plants it.
 
 ## Team
 
-| Contributor | Matriculation number | Responsibilities |
-|---|---|---|
-| Huang Kuan-Hsin |  | Frontend design, pages and Core API integration; Groq-backed LLM parsing, requirement collection, agent proposals and judgement |
-| Chang Kai-Jie |  | Core API, database integration, agent orchestration, hard checks, passkeys, ledger, orders and contracts |
-| Yu Ching-Tang |  | Data generation, video recording and business analysis |
+Three-person team; demoed at NUS STePS on 11 November 2026.
+
+| Contributor | Responsibilities |
+|---|---|
+| [Ray-KJ](https://github.com/Ray-KJ) | Product spec (PRD, API contracts, decision log); Core API, database integration, agent orchestration, hard checks, passkeys, ledger and orders; designed and ran the evaluation |
+| [vern-h](https://github.com/vern-h) | Frontend design, pages and Core API integration; Groq-backed LLM parsing, requirement collection, agent proposals and judgement |
+| [syb-y](https://github.com/syb-y) | Data generation, video recording and business analysis |
 
 ## Status
 

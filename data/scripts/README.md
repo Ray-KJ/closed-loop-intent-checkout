@@ -10,8 +10,6 @@ traps and runtime demo actions are not included.
 
 Download raw data from: https://www.kaggle.com/competitions/h-and-m-personalized-fashion-recommendations/data
 
-In case you cannot download raw data, this is the filtered catalog_data.zip: https://nusu-my.sharepoint.com/:u:/g/personal/e1553802_u_nus_edu/IQDplwk9FQMURqky_L6XQmc-AVF5MlOvlyVS1d7V0dM8Ht0?e=GGfSO2
-
 ## Alignment with D18
 
 [D18 — Dataset: H&M with a generated layer](../../docs/decisions.md) states:
